@@ -11,6 +11,7 @@ import {
   DESKTOP_FOLDER_SURFACE_CLASS,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderSharedLayoutId,
+  getFolderHeaderSharedLayoutId,
   scaledRadius,
   type DesktopFolderTileMetrics,
 } from './folderVisualPolicy'
@@ -30,6 +31,7 @@ interface FolderTileContentsProps {
   folderPreview: boolean
   folderOpen: boolean
   sharedLayoutActive: boolean
+  sharedLayoutSource?: boolean
   selectionMode: boolean
   rtl: boolean
   onOpenFolder: (id: string) => void
@@ -42,6 +44,7 @@ interface FolderTileContentsProps {
 export function FolderTileContents(props: FolderTileContentsProps) {
   const { folder, metrics, folderPreview, folderOpen, sharedLayoutActive, selectionMode, rtl } =
     props
+  const sharedLayoutSource = props.sharedLayoutSource ?? true
   const menuFocused = useItemMenuFocused()
   const reducedMotion = useReducedMotion() ?? false
   const display = useFolderResizeMotion(metrics, reducedMotion)
@@ -66,14 +69,19 @@ export function FolderTileContents(props: FolderTileContentsProps) {
         <FolderDropReceiver display={display} active={folderPreview} />
         <motion.div
           data-folder-body-hitbox
-          layoutId={sharedLayoutActive ? getFolderSharedLayoutId(folder.id) : undefined}
+          // Motion registers shared destinations on mount, before a folder is clicked.
+          layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
+          layoutCrossfade={false}
+          layout={sharedLayoutActive}
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           className={`${DESKTOP_FOLDER_SURFACE_CLASS} absolute left-0 top-0 z-10 ${
             folderOpen
               ? 'border-border/70 bg-background/72 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_10px_26px_rgba(15,23,42,0.14)] dark:border-white/40 dark:bg-black/40 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_10px_26px_rgba(0,0,0,0.26)]'
               : ''
           }`}
-          style={{ position: 'absolute', x, y, width, height, borderRadius }}
+          // Keep the resting offset in layout coordinates, not in the transform
+          // that Motion also uses to project the expanded panel back to this box.
+          style={{ position: 'absolute', left: x, top: y, width, height, borderRadius }}
         />
         <FolderTilePreview
           folder={folder}
@@ -81,11 +89,14 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           rtl={rtl}
           selectionMode={selectionMode}
           reducedMotion={reducedMotion}
+          sharedLayoutSource={sharedLayoutSource}
           onOpenFolder={props.onOpenFolder}
           onLaunchIcon={props.onLaunchIcon}
         />
         <FolderTileTitle
           display={display}
+          layoutId={sharedLayoutSource ? getFolderHeaderSharedLayoutId(folder.id) : undefined}
+          reducedMotion={reducedMotion}
           name={folder.name}
           titleLineCount={props.titleLineCount}
         />
@@ -108,10 +119,14 @@ export function FolderTileContents(props: FolderTileContentsProps) {
 
 function FolderTileTitle({
   display,
+  layoutId,
+  reducedMotion,
   name,
   titleLineCount,
 }: {
   display: MotionValue<DesktopFolderTileMetrics>
+  layoutId?: string
+  reducedMotion: boolean
   name: string
   titleLineCount: TitleLineCount
 }) {
@@ -124,11 +139,14 @@ function FolderTileTitle({
   const title = getIconGridTitleMetrics(titleLineCount)
   return (
     <motion.button
+      layoutId={layoutId}
+      layoutCrossfade={false}
+      transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
       type="button"
       aria-label={name}
       title={name}
       className="absolute left-0 top-0 z-20 flex items-start justify-center overflow-hidden rounded-md border-none bg-transparent p-0 text-center text-[11px] font-medium leading-[13px] text-foreground shadow-none transition-colors hover:text-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 active:bg-transparent"
-      style={{ x: titleX, y: titleY, width: titleWidth, height: title.height }}
+      style={{ left: titleX, top: titleY, width: titleWidth, height: title.height }}
     >
       <span
         className="icon-label block w-full text-[11px] leading-[13px] text-foreground drop-shadow-md"

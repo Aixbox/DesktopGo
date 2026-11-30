@@ -1,5 +1,5 @@
 import { AppWindow } from 'lucide-react'
-import { motion, type MotionValue } from 'framer-motion'
+import { motion, type MotionValue, type Transition } from 'framer-motion'
 import type { DesktopIcon } from '../../../types'
 import { getIconBackgroundStyle } from '../../../lib/iconBackground'
 import { useIconDominantColor } from '../hooks/useIconDominantColor'
@@ -13,6 +13,9 @@ export function IconArtwork({
   imageSize,
   displaySize,
   name = icon.name,
+  artworkLayoutId,
+  artworkTransition,
+  artworkCrossfade = false,
 }: {
   icon: DesktopIcon
   enlarged: boolean
@@ -20,6 +23,9 @@ export function IconArtwork({
   imageSize?: number
   displaySize?: MotionValue<number>
   name?: string
+  artworkLayoutId?: string
+  artworkTransition?: Transition
+  artworkCrossfade?: boolean
 }) {
   const color = useIconDominantColor(enlarged ? icon.icon_base64 : undefined)
   const roundedImage = useRoundedIcon(enlarged ? icon.icon_base64 : undefined)
@@ -55,6 +61,9 @@ export function IconArtwork({
       ) : null}
       {icon.icon_base64 ? (
         <motion.img
+          layoutId={artworkLayoutId}
+          layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
+          transition={artworkTransition}
           src={roundedImage ?? icon.icon_base64}
           alt={name}
           draggable={false}
@@ -63,6 +72,9 @@ export function IconArtwork({
         />
       ) : (
         <motion.span
+          layoutId={artworkLayoutId}
+          layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
+          transition={artworkTransition}
           className="launchpad-icon-artwork relative shrink-0 text-foreground/60"
           style={{ width: displaySize ?? fallbackSize, height: displaySize ?? fallbackSize }}
         >

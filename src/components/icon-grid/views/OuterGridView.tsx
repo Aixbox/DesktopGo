@@ -62,7 +62,7 @@ interface OuterGridViewProps {
   selectionMode: boolean
   selectedSet: Set<string>
   openFolderId: string | null
-  activeFolderSharedLayoutId: string | null
+  activeFolderSharedLayoutIds: ReadonlySet<string>
   onToggleSelectIcon: (key: string) => void
   onTilePointerDown: (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => void
   onTileClickCapture: (event: ReactMouseEvent<HTMLDivElement>) => void
@@ -94,6 +94,8 @@ interface OuterGridViewProps {
   onHoverPage?: (page: number | null) => void
   onSwitchPage?: (page: number) => void
 }
+
+const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
 
 export function OuterGridView({
   pageSwipe,
@@ -130,7 +132,7 @@ export function OuterGridView({
   selectionMode,
   selectedSet,
   openFolderId,
-  activeFolderSharedLayoutId,
+  activeFolderSharedLayoutIds = EMPTY_SHARED_LAYOUT_IDS,
   onToggleSelectIcon,
   onTilePointerDown,
   onTileClickCapture,
@@ -206,7 +208,7 @@ export function OuterGridView({
     selectionMode,
     selectedSet,
     openFolderId,
-    activeFolderSharedLayoutId,
+    activeFolderSharedLayoutIds,
     onToggleSelectIcon,
     onTilePointerDown,
     onTileClickCapture,

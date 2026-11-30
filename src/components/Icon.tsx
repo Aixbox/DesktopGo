@@ -12,6 +12,10 @@ import { useIconRename } from './icons/useIconRename'
 import { IconResizeHandle } from './icon-grid/views/IconResizeHandle'
 import { folderSizeFromSpan } from './icon-grid/domain/folderResizePolicy'
 import { IconArtwork } from './icon-grid/views/IconArtwork'
+import {
+  FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderChildLabelLayoutId,
+} from './icon-grid/views/folderVisualPolicy'
 import { useIconTileMotion } from './icon-grid/hooks/useIconTileMotion'
 import {
   ENLARGED_ICON_SURFACE_CLASS,
@@ -24,6 +28,8 @@ import { Check } from 'lucide-react'
 import { memo } from 'react'
 
 interface IconProps {
+  artworkLayoutId?: string
+  artworkCrossfade?: boolean
   gridTile?: IconGridTileConfig
   icon: DesktopIcon
   selectionKey: string
@@ -36,6 +42,8 @@ interface IconProps {
 }
 
 export const Icon = memo(function Icon({
+  artworkLayoutId,
+  artworkCrossfade,
   gridTile,
   icon,
   selectionKey,
@@ -108,7 +116,7 @@ export const Icon = memo(function Icon({
   const layerClass = selectionMode ? (selected ? 'z-30' : 'z-10') : 'z-10 hover:z-20'
   const usesScrollMotion = motionProfile === 'scroll'
   const imageMotionClass =
-    selectionMode || isRenaming || enlarged
+    selectionMode || isRenaming || enlarged || artworkLayoutId
       ? ''
       : usesScrollMotion
         ? 'scroll-grid-icon-surface'
@@ -166,8 +174,8 @@ export const Icon = memo(function Icon({
           ) : null}
 
           <motion.div
-            className={`icon-image flex flex-1 items-center justify-center overflow-hidden ${
-              usesScrollMotion ? '' : 'transition-all duration-200'
+            className={`icon-image flex ${artworkLayoutId ? 'shrink-0 grow-0 overflow-visible' : 'flex-1 overflow-hidden'} items-center justify-center ${
+              usesScrollMotion || artworkLayoutId ? '' : 'transition-all duration-200'
             } ${imageMotionClass} ${enlarged ? ENLARGED_ICON_SURFACE_CLASS : ''}`}
             style={
               metrics
@@ -187,6 +195,15 @@ export const Icon = memo(function Icon({
             <IconArtwork
               icon={icon}
               name={displayName}
+              artworkLayoutId={artworkLayoutId}
+              artworkCrossfade={artworkCrossfade}
+              artworkTransition={
+                artworkLayoutId
+                  ? reducedMotion
+                    ? { duration: 0 }
+                    : FOLDER_SHARED_LAYOUT_TRANSITION
+                  : undefined
+              }
               enlarged={enlarged}
               imageSize={metrics ? (foregroundSize ?? config.imgSize) : foregroundSize}
               displaySize={metrics ? tileMotion.foregroundSize : undefined}
@@ -223,6 +240,15 @@ export const Icon = memo(function Icon({
             />
           ) : (
             <motion.span
+              layoutId={artworkLayoutId ? getFolderChildLabelLayoutId(artworkLayoutId) : undefined}
+              layoutCrossfade={artworkLayoutId ? true : undefined}
+              transition={
+                artworkLayoutId
+                  ? reducedMotion
+                    ? { duration: 0 }
+                    : FOLDER_SHARED_LAYOUT_TRANSITION
+                  : undefined
+              }
               className="icon-label text-[11px] text-center leading-[15px] text-foreground drop-shadow-md"
               style={{
                 // 标题不受磁贴左右 padding 限制，和 hover 背景保持同宽。

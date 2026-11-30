@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { HTMLProjectionNode, calcBoxDelta } from 'framer-motion/projection'
 import * as metrics from '../domain/folderPreviewMetrics.ts'
 import * as geometry from './folderTilePreviewGeometry.ts'
 import * as motionPolicy from './folderResizeMotion.ts'
@@ -15,7 +16,7 @@ const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': require('lucide-react'),
   'framer-motion': {
-    motion: { div: 'div', span: 'span', button: 'button' },
+    motion: { div: 'div', span: 'span', button: 'button', img: 'img' },
     useReducedMotion: () => false,
     useTransform: (value, transform) => transform(value),
   },
@@ -23,6 +24,7 @@ const modules = {
   './folderTilePreviewGeometry': geometry,
   './folderResizeMotion': motionPolicy,
   './folderVisualPolicy': visualPolicy,
+  './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
   '../../../types': types,
   '../hooks/useFolderResizeMotion': { useFolderResizeMotion: value => value },
   '../../icons/focusedItemMenuContext': { useItemMenuFocused: () => false },
@@ -69,7 +71,11 @@ function fixture(size, count, options = {}) {
       children: Array.from({ length: count }, (_, index) => ({
         kind: 'icon',
         key: `app-${index}`,
-        icon: { name: `应用 ${index}`, path: `C:/Apps/app-${index}.exe` },
+        icon: {
+          name: `应用 ${index}`,
+          path: `C:/Apps/app-${index}.exe`,
+          icon_base64: options.withImage ? `original-image-${index}` : undefined,
+        },
       })),
     },
     span: { cols, rows },
@@ -105,6 +111,279 @@ function click(button, body) {
   if (!stopped) body.props.onClick(event)
   assert.equal(stopped, true, 'a preview click must not also open the parent folder')
 }
+
+test('folder shell keeps its shared layout source mounted before and during opening', () => {
+  const closed = fixture('1x1', 6, { sharedLayoutActive: false }).body
+  const opened = fixture('1x1', 6, { sharedLayoutActive: true, folderOpen: true }).body
+  const getShell = body => collect(body, node => node.props['data-folder-body-hitbox'])[0]
+  const closedShell = getShell(closed)
+  const openedShell = getShell(opened)
+  const sharedLayoutId = visualPolicy.getFolderSharedLayoutId('folder-test')
+  assert.equal(closedShell.props.layoutId, sharedLayoutId)
+  assert.equal(openedShell.props.layoutId, sharedLayoutId)
+  assert.equal(closedShell.props.layoutCrossfade, false)
+  assert.equal(openedShell.props.layoutCrossfade, false)
+  assert.equal(closedShell.props.layout, false)
+  assert.equal(openedShell.props.layout, true)
+})
+
+test('folder return destinations include their offsets in layout rather than a second transform', () => {
+  for (const size of ['1x1', '1x2', '2x1', '2x2']) {
+    const { body, props } = fixture(size, 6)
+    const shell = collect(body, node => node.props['data-folder-body-hitbox'])[0]
+    const { style } = shell.props
+    assert.equal(style.x, undefined)
+    assert.equal(style.y, undefined)
+    assert.equal(style.left, (props.metrics.footprintWidth - props.metrics.shapeWidth) / 2)
+    assert.equal(
+      style.top,
+      types.ICON_GRID_TILE_PADDING_Y + (props.metrics.bodyHeight - props.metrics.shapeHeight) / 2
+    )
+  }
+})
+
+test('Motion finds the shell snapshot on first open and returns to the same shell on close', () => {
+  const { body } = fixture('1x1', 6, { sharedLayoutActive: false })
+  const shell = collect(body, node => node.props['data-folder-body-hitbox'])[0]
+  const root = new HTMLProjectionNode({}, null)
+  const source = new HTMLProjectionNode({}, root)
+  source.setOptions({ layoutId: shell.props.layoutId, crossfade: shell.props.layoutCrossfade })
+  source.mount({ style: {} })
+  const layoutId = visualPolicy.getFolderSharedLayoutId('folder-test')
+  assert.equal(root.sharedNodes.get(layoutId)?.lead, source)
+  const box = { x: { min: 40, max: 100 }, y: { min: 80, max: 140 } }
+  source.snapshot = { layoutBox: box, measuredBox: box, latestValues: {}, source: source.id }
+  const panel = new HTMLProjectionNode({ opacity: 1 }, root)
+  panel.setOptions({ layoutId, crossfade: shell.props.layoutCrossfade })
+  panel.mount({ style: {} })
+  assert.equal(panel.resumeFrom, source)
+  assert.equal(panel.snapshot.layoutBox, box)
+  assert.equal(source.isVisible, false, 'only one material samples the backdrop during handoff')
+  const expanded = { x: { min: 190, max: 810 }, y: { min: 230, max: 430 } }
+  panel.layout = { layoutBox: expanded, source: panel.id }
+  const delta = { x: {}, y: {} }
+  calcBoxDelta(delta, expanded, box)
+  panel.setAnimationOrigin(delta)
+  for (const progress of [0, 250, 500, 950, 999, 1000]) {
+    panel.mixTargetDelta(progress)
+    assert.equal(panel.animationValues.opacity, 1, 'live blur must never gain an opacity root')
+    assert.equal(panel.animationValues.opacityExit, undefined)
+  }
+  panel.isPresent = false
+  assert.equal(panel.relegate(), true)
+  assert.equal(root.sharedNodes.get(layoutId).lead, source)
+  assert.equal(source.isVisible, true)
+  assert.equal(panel.isVisible, false)
+})
+
+test('drag replicas cannot take over the shell or artwork return destinations', () => {
+  const { body, props } = fixture('2x2', 6, { sharedLayoutSource: false })
+  const shell = collect(body, node => node.props['data-folder-body-hitbox'])[0]
+  assert.equal(shell.props.layoutId, undefined)
+  const artworks = collect(FolderTilePreview(props), node => typeof node.type === 'function')
+  assert.equal(artworks.length, 6)
+  for (const artwork of artworks) {
+    const [image, anchor] = artwork.type(artwork.props).props.children
+    assert.equal(image.props.layoutId, undefined)
+    assert.equal(anchor.props.artworkLayoutId, undefined)
+  }
+})
+
+test('desktop artwork owns the return flight without leaving a painted modal copy', () => {
+  for (const size of ['1x1', '2x1']) {
+    const { buttons } = fixture(size, 6)
+    const artwork = buttons[0].props.children
+    const wrapper = artwork.type(artwork.props)
+    const shared = wrapper.props.children[0].props
+    const root = new HTMLProjectionNode({}, null)
+    const source = new HTMLProjectionNode({}, root)
+    source.setOptions({ layoutId: shared.layoutId, crossfade: shared.layoutCrossfade })
+    source.mount({ style: {} })
+    const small = {
+      x: { min: 40, max: 40 + wrapper.props.style.width },
+      y: { min: 80, max: 80 + wrapper.props.style.height },
+    }
+    source.layout = { layoutBox: small, source: source.id }
+    source.snapshot = {
+      layoutBox: small,
+      measuredBox: small,
+      latestValues: {},
+      source: source.id,
+    }
+    const modal = new HTMLProjectionNode({}, root)
+    modal.setOptions({ layoutId: shared.layoutId, crossfade: shared.layoutCrossfade })
+    modal.mount({ style: {} })
+    assert.equal(source.isVisible, false)
+
+    // This can be a fully expanded or interrupted position; the desktop lead
+    // resumes from the last painted modal bounds in either case.
+    const expanded = { x: { min: 300, max: 348 }, y: { min: 240, max: 288 } }
+    modal.snapshot = {
+      layoutBox: expanded,
+      measuredBox: expanded,
+      latestValues: {},
+      source: modal.id,
+    }
+    modal.isPresent = false
+    assert.equal(modal.relegate(), true)
+    assert.equal(source.resumeFrom, modal)
+    assert.equal(source.isVisible, true, 'the desktop copy must paint the return animation')
+    assert.equal(modal.isVisible, false, 'the modal copy must not leave a stationary afterimage')
+    assert.equal(source.snapshot.layoutBox, expanded)
+
+    const delta = { x: {}, y: {} }
+    calcBoxDelta(delta, small, expanded)
+    source.setAnimationOrigin(delta)
+    source.mixTargetDelta(0)
+    assert.ok(Math.abs(source.targetDelta.x.translate) > 0)
+    assert.ok(source.targetDelta.x.scale > 1)
+    source.mixTargetDelta(1000)
+    for (const axis of ['x', 'y']) {
+      assert.equal(source.targetDelta[axis].translate, 0)
+      assert.equal(source.targetDelta[axis].scale, 1)
+    }
+  }
+})
+
+test('every overflow child has an invisible source and a visible moving return copy', () => {
+  for (const size of ['1x1', '1x2', '2x1', '2x2']) {
+    const { buttons } = fixture(size, 40, { withImage: true })
+    assert.equal(buttons.length, 40, 'children after index 12 also need shared destinations')
+    const ids = new Set()
+    for (const [index, button] of buttons.entries()) {
+      const wrapper = button.props.children.type(button.props.children.props)
+      const [artwork, caption] = wrapper.props.children
+      ids.add(artwork.props.layoutId)
+      assert.equal(caption.props.artworkLayoutId, artwork.props.layoutId)
+      if (!button.props.disabled) continue
+      assert.equal(
+        button.props.animate.opacity,
+        1,
+        'a transparent ancestor would suppress the return'
+      )
+      assert.equal(button.props.style.pointerEvents, 'none')
+      assert.equal(artwork.props['data-folder-hidden-artwork-anchor'], true)
+      assert.equal(artwork.props.src, undefined, 'hidden sources do not decode duplicate bitmaps')
+      assert.equal(artwork.props.style.opacity, 0)
+      assert.equal(artwork.props.layoutCrossfade, true)
+
+      const root = new HTMLProjectionNode({}, null)
+      const source = new HTMLProjectionNode({ opacity: 0 }, root)
+      source.setOptions({ layoutId: artwork.props.layoutId, crossfade: true })
+      source.mount({ style: {} })
+      const small = { x: { min: 40, max: 48 }, y: { min: 80, max: 88 } }
+      source.layout = { layoutBox: small, source: source.id }
+      source.snapshot = {
+        measuredBox: small,
+        layoutBox: small,
+        latestValues: { opacity: 0 },
+        source: source.id,
+      }
+      const modal = new HTMLProjectionNode({ opacity: 1 }, root)
+      modal.setOptions({ layoutId: artwork.props.layoutId, crossfade: true })
+      modal.mount({ style: {} })
+      const big = { x: { min: 300 + index, max: 348 + index }, y: { min: 240, max: 288 } }
+      modal.layout = { layoutBox: big, source: modal.id }
+      const delta = { x: {}, y: {} }
+      calcBoxDelta(delta, big, small)
+      modal.setAnimationOrigin(delta)
+      modal.mixTargetDelta(250)
+      assert.ok(modal.targetDelta.x.translate !== 0)
+      assert.ok(modal.animationValues.opacity > 0, 'overflow artwork appears during entry')
+      modal.snapshot = {
+        measuredBox: big,
+        layoutBox: big,
+        latestValues: { opacity: 1 },
+        source: modal.id,
+      }
+      modal.isPresent = false
+      assert.equal(modal.relegate(), true)
+      assert.equal(modal.isVisible, true, 'the modal copy must paint the shrinking return')
+      calcBoxDelta(delta, small, big)
+      source.setAnimationOrigin(delta)
+      source.mixTargetDelta(750)
+      assert.ok(source.targetDelta.y.translate !== 0)
+      assert.ok(source.animationValues.opacityExit > 0 && source.animationValues.opacityExit < 1)
+      source.mixTargetDelta(1000)
+      assert.equal(source.animationValues.opacityExit, 0)
+    }
+    assert.equal(ids.size, 40)
+  }
+})
+
+test('preview flights use actual artwork bounds without transformed ancestors at every size', () => {
+  for (const size of ['1x1', '1x2', '2x1', '2x2']) {
+    for (const rtl of [false, true]) {
+      const { props, buttons } = fixture(size, 12, { rtl })
+      const slots = geometry.getFolderTilePreviewGeometry({
+        folderSize: size,
+        childCount: 12,
+        width: props.metrics.shapeWidth,
+        height: props.metrics.shapeHeight,
+        panelBase: props.metrics.panelBase,
+        rtl,
+      }).icons
+      buttons.forEach((button, index) => {
+        const artwork = button.props.children.type(button.props.children.props)
+        assert.equal(artwork.props.layoutId, undefined)
+        assert.equal(artwork.props.children[0].props.layoutCrossfade, !slots[index].visible)
+        const anchor = artwork.props.children[1]
+        assert.equal(anchor.type, 'label-anchor')
+        assert.equal(anchor.props.artworkLayoutId, artwork.props.children[0].props.layoutId)
+        assert.equal(anchor.props.artworkSize, artwork.props.style.width)
+        for (const key of ['x', 'y', 'scale']) {
+          assert.equal(button.props.animate[key], undefined)
+          assert.equal(artwork.props.style[key], undefined)
+        }
+        const { width, height, left, top } = artwork.props.style
+        assert.equal(width, height)
+        assert.equal(left + width / 2, slots[index].size / 2)
+        assert.equal(top + height / 2, slots[index].size / 2)
+      })
+    }
+  }
+})
+
+test('bitmap preview flights register the original image itself, never a differently sized wrapper', () => {
+  for (const size of ['1x1', '2x1']) {
+    const { buttons } = fixture(size, 12, { withImage: true })
+    buttons.forEach((button, index) => {
+      const wrapper = button.props.children.type(button.props.children.props)
+      const image = wrapper.props.children[0]
+      if (!button.props.disabled) {
+        assert.equal(image.type, 'img')
+        assert.equal(image.props.src, `original-image-${index}`)
+      } else {
+        assert.equal(image.props['data-folder-hidden-artwork-anchor'], true)
+        assert.equal(image.props.style.opacity, 0)
+      }
+      assert.equal(
+        image.props.layoutId,
+        visualPolicy.getFolderChildSharedLayoutId('folder-test', `app-${index}`)
+      )
+      assert.equal(image.props.layoutCrossfade, button.props.disabled)
+      assert.equal(wrapper.props.layoutId, undefined)
+    })
+  }
+})
+
+test('header uses a shared destination with layout offsets and the same spring as the shell', () => {
+  for (const size of ['1x1', '1x2', '2x1', '2x2']) {
+    const { body } = fixture(size, 6)
+    const title = collect(
+      body,
+      node => typeof node.type === 'function' && node.props.name === '工具'
+    )[0]
+    const header = title.type(title.props)
+    assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('folder-test'))
+    assert.equal(header.props.layoutCrossfade, false)
+    assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
+    assert.equal(header.props.style.x, undefined)
+    assert.equal(header.props.style.y, undefined)
+    assert.ok(Number.isFinite(header.props.style.left))
+    assert.ok(Number.isFinite(header.props.style.top))
+  }
+})
 
 for (const size of ['1x2', '2x1', '2x2']) {
   for (const rtl of [false, true]) {

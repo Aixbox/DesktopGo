@@ -267,6 +267,68 @@ test('workspace icon wires size actions and renders its handle outside the activ
     ['commit', 'app', '2x2'],
     'cancel',
   ])
+  const sharedIcon = Icon({
+    artworkLayoutId: 'folder-child-app',
+    icon: { name: 'App', path: '/app', icon_base64: 'image' },
+    selectionKey: 'app',
+    selectionMode: false,
+    selected: false,
+    onToggleSelect() {},
+  })
+  const sharedImage = sharedIcon.props.children.props.children[0].props.children.find(child =>
+    child?.props?.className?.includes('icon-image')
+  )
+  assert.equal(
+    sharedImage.props.layoutId,
+    undefined,
+    'the image box must not own a second projection'
+  )
+  const sharedArtwork = sharedImage.props.children.type(sharedImage.props.children.props).props
+    .children[1]
+  assert.equal(sharedArtwork.props.layoutId, 'folder-child-app')
+  assert.equal(sharedArtwork.props.layoutCrossfade, false)
+  assert.equal(
+    sharedArtwork.props.src,
+    'image',
+    'folder flights keep the original bitmap, as drag previews do'
+  )
+  assert.doesNotMatch(sharedImage.props.className, /flex-1|transition-all/)
+  assert.match(sharedImage.props.className, /shrink-0 grow-0/)
+  assert.match(sharedImage.props.className, /overflow-visible/)
+  assert.doesNotMatch(sharedImage.props.className, /overflow-hidden/)
+  assert.equal(sharedImage.props.style.height, types.ICON_SIZE_CONFIG.medium.imgSize)
+  const sharedLabel = sharedIcon.props.children.props.children[0].props.children.find(child =>
+    child?.props?.className?.startsWith('icon-label ')
+  )
+  assert.equal(sharedLabel.props.layoutId, visuals.getFolderChildLabelLayoutId('folder-child-app'))
+  assert.equal(sharedLabel.props.layoutCrossfade, true)
+  assert.equal(sharedLabel.props.transition, visuals.FOLDER_SHARED_LAYOUT_TRANSITION)
+  for (const state of ['initial', 'animate', 'exit']) {
+    assert.equal(
+      sharedLabel.props[state],
+      undefined,
+      'the shared flight owns both movement and opacity'
+    )
+  }
+  const fallback = Icon({
+    artworkLayoutId: 'fallback',
+    icon: { name: 'Fallback', path: '/fallback' },
+    selectionKey: 'fallback',
+    selectionMode: false,
+    selected: false,
+    onToggleSelect() {},
+  })
+  const fallbackBox = fallback.props.children.props.children[0].props.children.find(child =>
+    child?.props?.className?.includes('icon-image')
+  )
+  const fallbackArtwork = fallbackBox.props.children.type(fallbackBox.props.children.props).props
+    .children[1]
+  assert.equal(fallbackArtwork.props.layoutId, 'fallback')
+  assert.equal(
+    fallbackArtwork.props.style.width,
+    32,
+    'project the glyph rather than its 48px container'
+  )
 })
 
 test('only a focused resize handle prepares icon assets, and it reuses the surface animation', () => {

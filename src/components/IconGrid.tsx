@@ -1,3 +1,4 @@
+import { useFolderOpenMotion } from './icon-grid/hooks/useFolderOpenMotion'
 import { useWheelPageStep } from './icon-grid/hooks/useWheelPageStep'
 import { useMousePageSwipe } from './icon-grid/hooks/useMousePageSwipe'
 import { LayoutGroup } from 'framer-motion'
@@ -62,7 +63,6 @@ import {
   DRAG_LONG_PRESS_MS,
   DRAG_PENDING_MOVE_TOLERANCE,
   EVASION_REARM_DISTANCE,
-  FOLDER_SHARED_LAYOUT_WINDOW_MS,
   GRID_GAP,
   OUTER_DRAG_RULES,
   PAGINATION_ACTIVE_WIDTH,
@@ -108,8 +108,6 @@ export function IconGrid({
   const dockContainerRef = useRef<HTMLDivElement>(null)
   const dockGridRef = useRef<HTMLDivElement>(null)
   const dockSlotRefs = useRef<Map<number, HTMLDivElement>>(new Map())
-  const folderSharedLayoutTimerRef = useRef<number | null>(null)
-  const folderCloseRafRef = useRef<number | null>(null)
 
   const columnWidth = ICON_SIZE_CONFIG[iconSize].columnWidth
   const rowHeight = getIconGridRowHeight(iconSize, titleLineCount)
@@ -121,8 +119,14 @@ export function IconGrid({
     getPagedGridGeometrySuffix(titleLineCount)
   )
   const [hoverPage, setHoverPage] = useState<number | null>(null)
-  const [openFolderId, setOpenFolderId] = useState<string | null>(null)
-  const [activeFolderSharedLayoutId, setActiveFolderSharedLayoutId] = useState<string | null>(null)
+  const {
+    openFolderId,
+    setOpenFolderId,
+    activeFolderSharedLayoutIds,
+    closeFolderWithAnimation,
+    closeFolderImmediately,
+    releaseExitedFolders,
+  } = useFolderOpenMotion()
   const reorderAnimationRefs = usePagedGridReorderAnimationRefs()
   const { tileRefs, folderTileRefs, dockItemRefs, capturePagedGridItemPositions } =
     reorderAnimationRefs
@@ -170,54 +174,12 @@ export function IconGrid({
     onBeforeLayoutChange: capturePagedGridItemPositions,
   })
 
-  const clearFolderSharedLayoutTimer = () => {
-    if (folderSharedLayoutTimerRef.current === null) return
-    window.clearTimeout(folderSharedLayoutTimerRef.current)
-    folderSharedLayoutTimerRef.current = null
-  }
-
-  const cancelPendingFolderClose = () => {
-    if (folderCloseRafRef.current === null) return
-    window.cancelAnimationFrame(folderCloseRafRef.current)
-    folderCloseRafRef.current = null
-  }
-
-  const scheduleFolderSharedLayoutRelease = (folderId: string) => {
-    clearFolderSharedLayoutTimer()
-    folderSharedLayoutTimerRef.current = window.setTimeout(() => {
-      setActiveFolderSharedLayoutId(current => (current === folderId ? null : current))
-      folderSharedLayoutTimerRef.current = null
-    }, FOLDER_SHARED_LAYOUT_WINDOW_MS)
-  }
   const openFolderWithAnimation = (folderId: string) => {
-    cancelPendingFolderClose()
     resetFolderGridMeasurement()
-    setActiveFolderSharedLayoutId(folderId)
     setOpenFolderId(folderId)
-    scheduleFolderSharedLayoutRelease(folderId)
-  }
-
-  const closeFolderWithAnimation = () => {
-    if (!openFolderId) return
-
-    cancelPendingFolderClose()
-    clearFolderSharedLayoutTimer()
-    const folderId = openFolderId
-    setActiveFolderSharedLayoutId(folderId)
-    folderCloseRafRef.current = window.requestAnimationFrame(() => {
-      folderCloseRafRef.current = null
-      setOpenFolderId(current => (current === folderId ? null : current))
-      scheduleFolderSharedLayoutRelease(folderId)
-    })
   }
   const closeFolderFromKeyboard = useEffectEvent(closeFolderWithAnimation)
 
-  const closeFolderImmediately = () => {
-    cancelPendingFolderClose()
-    clearFolderSharedLayoutTimer()
-    setActiveFolderSharedLayoutId(null)
-    setOpenFolderId(null)
-  }
   const itemById = useMemo(() => {
     const map = new Map<string, GridItem>()
     items.forEach(item => map.set(getId(item), item))
@@ -250,7 +212,7 @@ export function IconGrid({
     return found && found.kind === 'folder' ? found : null
   }, [items, openFolderId])
   const visibleOpenFolderId = openFolder?.id ?? null
-  const visibleActiveFolderSharedLayoutId = visibleOpenFolderId ? activeFolderSharedLayoutId : null
+  const visibleActiveFolderSharedLayoutIds = activeFolderSharedLayoutIds
 
   const folderItemById = useMemo(() => {
     const map = new Map<string, IconItem>()
@@ -610,8 +572,6 @@ export function IconGrid({
   })
   useEffect(() => {
     return () => {
-      clearFolderSharedLayoutTimer()
-      cancelPendingFolderClose()
       clearEdgeSwitchTimer()
     }
   }, [clearEdgeSwitchTimer])
@@ -728,7 +688,7 @@ export function IconGrid({
             selectionMode={selectionMode}
             selectedSet={selectedSet}
             openFolderId={visibleOpenFolderId}
-            activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             onToggleSelectIcon={toggleSelectIcon}
             onTilePointerDown={handleTilePointerDown}
             onTileClickCapture={handleTileClickCapture}
@@ -845,7 +805,7 @@ export function IconGrid({
             selectedSet={selectedSet}
             onToggleSelectIcon={toggleSelectIcon}
             openFolderId={visibleOpenFolderId}
-            activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             bindDockContainerRef={node => {
               dockContainerRef.current = node
             }}
@@ -894,8 +854,9 @@ export function IconGrid({
         ) : null}
 
         <FolderModalView
+          previewInDock={!!openFolder && activeDockKeys.includes(`folder:${openFolder.id}`)}
           openFolder={openFolder}
-          activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+          onExitComplete={releaseExitedFolders}
           dragContext={dragState?.context === 'dock' ? null : (dragState?.context ?? null)}
           selectionMode={selectionMode}
           selectedSet={selectedSet}

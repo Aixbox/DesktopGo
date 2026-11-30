@@ -1,4 +1,5 @@
 import { AppWindow } from 'lucide-react'
+import { motion } from 'framer-motion'
 import { memo } from 'react'
 import type { DesktopIcon } from '../../../types'
 import { ICON_GRID_TILE_PADDING_Y } from '../../../types'
@@ -7,6 +8,7 @@ import type { GridSpan } from '../model'
 import { folderSizeFromSpan } from '../domain/folderResizePolicy'
 import { useDocumentDirection } from '../hooks/useDocumentDirection'
 import { getFolderTilePreviewGeometry } from './folderTilePreviewGeometry'
+import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
 import {
   DESKTOP_FOLDER_SURFACE_CLASS,
   FOLDER_PREVIEW_EASING,
@@ -15,6 +17,8 @@ import {
   FOLDER_PREVIEW_PADDING,
   FOLDER_PREVIEW_TOP_OFFSET,
   FOLDER_SURFACE_CLASS,
+  FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderHeaderSharedLayoutId,
   FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
   FOLDER_PREVIEW_ICON_SCALE,
   getDesktopFolderTileMetrics,
@@ -203,6 +207,8 @@ export const FolderCreatePreview = memo(function FolderCreatePreview({
 
 interface FolderIconVisualProps {
   icons: DesktopIcon[]
+  artworkLayoutIds?: string[]
+  reducedMotion?: boolean
   imgSize: number
   /** Extra children kept outside the active preview page, shown as a stack. */
   stackedIcons?: DesktopIcon[]
@@ -214,16 +220,44 @@ interface FolderIconVisualProps {
   withSurface?: boolean
 }
 
+/** Dock folders have no caption, but the modal header still needs a return destination. */
+export function FolderHeaderAnchor({
+  folderId,
+  size,
+  reducedMotion,
+}: {
+  folderId: string
+  size: number
+  reducedMotion: boolean
+}) {
+  return (
+    <motion.span
+      aria-hidden="true"
+      layoutId={getFolderHeaderSharedLayoutId(folderId)}
+      layoutCrossfade={false}
+      transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+      className="pointer-events-none absolute"
+      style={{ width: size, height: size, opacity: 0 }}
+    />
+  )
+}
+
 function FolderPreviewArtwork({
   icon,
   size,
+  layoutId,
+  reducedMotion = false,
   minimumSize = 5,
   fallbackMinimumSize = minimumSize,
+  hidden = false,
 }: {
   icon: DesktopIcon
   size: number
+  layoutId?: string
+  reducedMotion?: boolean
   minimumSize?: number
   fallbackMinimumSize?: number
+  hidden?: boolean
 }) {
   const artworkSize = getFolderPreviewArtworkSize(
     size,
@@ -231,16 +265,86 @@ function FolderPreviewArtwork({
     icon.icon_base64 ? minimumSize : fallbackMinimumSize
   )
 
-  return icon.icon_base64 ? (
-    <img
-      src={icon.icon_base64}
-      alt=""
-      className="launchpad-icon-artwork object-contain"
-      style={{ width: artworkSize, height: artworkSize }}
-      draggable={false}
-    />
-  ) : (
-    <AppWindow className="text-foreground/70" style={{ width: artworkSize, height: artworkSize }} />
+  const transition = reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
+  if (hidden) {
+    return (
+      <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
+        <motion.span
+          aria-hidden="true"
+          data-folder-hidden-artwork-anchor
+          layoutId={layoutId}
+          layoutCrossfade
+          transition={transition}
+          className="h-full w-full"
+          style={{ opacity: 0 }}
+        />
+        <FolderChildLabelAnchor
+          artworkLayoutId={layoutId}
+          artworkSize={artworkSize}
+          hasImage={Boolean(icon.icon_base64)}
+          reducedMotion={reducedMotion}
+        />
+      </span>
+    )
+  }
+  if (icon.icon_base64) {
+    const image = (
+      <img
+        src={icon.icon_base64}
+        alt=""
+        className="launchpad-icon-artwork object-contain"
+        style={{ width: artworkSize, height: artworkSize }}
+        draggable={false}
+      />
+    )
+    if (!layoutId) return image
+    return (
+      <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
+        <motion.img
+          layoutId={layoutId}
+          layoutCrossfade={false}
+          transition={transition}
+          src={icon.icon_base64}
+          alt=""
+          className="launchpad-icon-artwork object-contain"
+          style={{ width: artworkSize, height: artworkSize }}
+          draggable={false}
+        />
+        <FolderChildLabelAnchor
+          artworkLayoutId={layoutId}
+          artworkSize={artworkSize}
+          hasImage
+          reducedMotion={reducedMotion}
+        />
+      </span>
+    )
+  }
+  if (!layoutId) {
+    return (
+      <AppWindow
+        className="text-foreground/70"
+        style={{ width: artworkSize, height: artworkSize }}
+      />
+    )
+  }
+  return (
+    <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
+      <motion.span
+        layoutId={layoutId}
+        layoutCrossfade={false}
+        transition={transition}
+        className="flex items-center justify-center text-foreground/70"
+        style={{ width: artworkSize, height: artworkSize }}
+      >
+        <AppWindow className="h-full w-full" />
+      </motion.span>
+      <FolderChildLabelAnchor
+        artworkLayoutId={layoutId}
+        artworkSize={artworkSize}
+        hasImage={false}
+        reducedMotion={reducedMotion}
+      />
+    </span>
   )
 }
 
@@ -291,6 +395,8 @@ function StackedFolderPreview({
 
 export function FolderIconVisual({
   icons,
+  artworkLayoutIds,
+  reducedMotion,
   imgSize,
   stackedIcons = [],
   previewLayout,
@@ -360,6 +466,8 @@ export function FolderIconVisual({
                 }}
               >
                 <FolderPreviewArtwork
+                  layoutId={artworkLayoutIds?.[idx]}
+                  reducedMotion={reducedMotion}
                   icon={icon}
                   size={slotSize}
                   minimumSize={20}
@@ -376,6 +484,32 @@ export function FolderIconVisual({
               showHolders={showStackedHolders}
             />
           ) : null}
+          {artworkLayoutIds
+            ? icons.slice(previewLayout?.visibleIconCount ?? 4).map((icon, offset) => {
+                const index = (previewLayout?.visibleIconCount ?? 4) + offset
+                const position = getSlotPosition(stackIndex ?? columns * rows - 1)
+                return (
+                  <div
+                    key={`hidden-${icon.id}-${index}`}
+                    className="pointer-events-none absolute flex items-center justify-center"
+                    style={{
+                      left: position.left,
+                      top: position.top,
+                      width: slotSize,
+                      height: slotSize,
+                    }}
+                  >
+                    <FolderPreviewArtwork
+                      hidden
+                      icon={icon}
+                      size={slotSize / 2}
+                      layoutId={artworkLayoutIds[index]}
+                      reducedMotion={reducedMotion}
+                    />
+                  </div>
+                )
+              })
+            : null}
         </div>
       </div>
     </div>

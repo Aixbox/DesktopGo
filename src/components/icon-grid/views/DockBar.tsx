@@ -1,6 +1,6 @@
 import { useDockReorderAnimation } from '../hooks/useDockReorderAnimation'
 import { Check } from 'lucide-react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import {
   useCallback,
   useLayoutEffect,
@@ -25,9 +25,10 @@ import {
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getDesktopSingleSlotFolderMetrics,
   getFolderSharedLayoutId,
+  getFolderChildSharedLayoutId,
   scaledRadius,
 } from './folderVisualPolicy'
-import { FolderIconVisual } from './FolderVisuals'
+import { FolderHeaderAnchor, FolderIconVisual } from './FolderVisuals'
 import { DockFolderCreatePreview } from './DockFolderCreatePreview'
 import { WidgetTile } from './WidgetTile'
 import {
@@ -59,7 +60,7 @@ interface DockBarProps {
   selectedSet: Set<string>
   onToggleSelectIcon: (key: string) => void
   openFolderId: string | null
-  activeFolderSharedLayoutId: string | null
+  activeFolderSharedLayoutIds: ReadonlySet<string>
   bindDockContainerRef: (node: HTMLDivElement | null) => void
   bindDockGridRef: (node: HTMLDivElement | null) => void
   bindDockSlotRef: (index: number, node: HTMLDivElement | null) => void
@@ -73,6 +74,8 @@ interface DockBarProps {
   onOpenFolder: (folderId: string) => void
   onRemoveItem: (id: string) => void
 }
+
+const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
 
 const DOCK_CONTAINER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const DOCK_CONTAINER_TRANSITION_MS = 220
@@ -148,7 +151,7 @@ export function DockBar({
   selectedSet,
   onToggleSelectIcon,
   openFolderId,
-  activeFolderSharedLayoutId,
+  activeFolderSharedLayoutIds = EMPTY_SHARED_LAYOUT_IDS,
   bindDockContainerRef,
   bindDockGridRef,
   bindDockSlotRef,
@@ -163,6 +166,7 @@ export function DockBar({
   onRemoveItem,
 }: DockBarProps) {
   useI18n()
+  const prefersReducedMotion = useReducedMotion() ?? false
   const documentDirection = useDocumentDirection()
   const customNames = useIconStore(state => state.customNames)
 
@@ -702,7 +706,7 @@ export function DockBar({
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
               const sharedLayoutActive =
-                item?.kind === 'folder' && activeFolderSharedLayoutId === item.id
+                item?.kind === 'folder' && activeFolderSharedLayoutIds.has(item.id)
               const selectableIcon = item?.kind === 'icon'
 
               return (
@@ -846,13 +850,11 @@ export function DockBar({
                               style={{ width: dockButtonSize, height: dockButtonSize }}
                             >
                               <motion.div data-item-focus-visual
-                                layoutId={
-                                  sharedLayoutActive
-                                    ? getFolderSharedLayoutId(item.id)
-                                    : undefined
-                                }
-                                transition={FOLDER_SHARED_LAYOUT_TRANSITION}
-                                className={`${DOCK_FOLDER_SURFACE_CLASS} flex items-center justify-center transition-all duration-150 ${
+                                layoutId={getFolderSharedLayoutId(item.id)}
+                                layoutCrossfade={false}
+                                layout={sharedLayoutActive}
+                                transition={prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+                                className={`${DOCK_FOLDER_SURFACE_CLASS} flex items-center justify-center transition-colors duration-150 ${
                                   folderPreview || folderOpen
                                     ? DOCK_FOLDER_SURFACE_ACTIVE_CLASS
                                     : ''
@@ -865,10 +867,15 @@ export function DockBar({
                               >
                                 <FolderIconVisual
                                   icons={item.children.map(child => child.icon)}
+                                  artworkLayoutIds={item.children.map(child =>
+                                    getFolderChildSharedLayoutId(item.id, child.key)
+                                  )}
+                                  reducedMotion={prefersReducedMotion}
                                   imgSize={singleSlotFolderMetrics.previewSize}
                                   withSurface={false}
                                 />
                               </motion.div>
+                              <FolderHeaderAnchor folderId={item.id} size={singleSlotFolderMetrics.surfaceSize} reducedMotion={prefersReducedMotion} />
                             </div>
                           </button>
                         </div>

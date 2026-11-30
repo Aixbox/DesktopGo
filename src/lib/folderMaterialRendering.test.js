@@ -159,3 +159,56 @@ test('folder hover, drag and landing wrappers keep live backdrop sampling availa
     assert.ok(!filter.important, 'the frost wrapper override must win for hover and press')
   }
 })
+
+test('projected folder surfaces never lag behind Motion through a CSS geometry transition', () => {
+  for (const selector of [
+    "[data-folder-material='coloros'] .folder-icon-surface[data-folder-body-hitbox]",
+    "[data-folder-material='coloros'] .folder-icon-surface[data-item-focus-visual]",
+  ]) {
+    const rule = material.nodes.find(
+      node => node.selector && postcss.list.comma(node.selector).includes(selector)
+    )
+    assert.ok(rule)
+    const properties = postcss.list.comma(declaration(rule, 'transition-property').value)
+    assert.deepEqual(properties, ['background-color', 'border-color', 'box-shadow'])
+    assert.equal(declaration(rule, 'backdrop-filter'), undefined)
+  }
+})
+
+test('folder entry hides transient scrollbars without changing the reserved grid width', () => {
+  const moving = globals.nodes.find(
+    node =>
+      node.selector ===
+      ".launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll"
+  )
+  assert.equal(
+    declaration(moving, 'overflow')?.value,
+    'visible',
+    'the shared artwork must not be clipped during its flight'
+  )
+  assert.equal(
+    declaration(moving, 'padding-right')?.value,
+    undefined,
+    'the flight must keep the final content gutter unchanged'
+  )
+  const viewport = globals.nodes.find(node => node.selector === '.folder-modal-scroll')
+  assert.equal(declaration(viewport, 'scrollbar-gutter')?.value, 'stable')
+  assert.equal(
+    declaration(viewport, 'padding-right')?.value,
+    'max(0px, calc(20px - var(--native-scrollbar-rail-size)))'
+  )
+})
+
+test('CSS never delays or hides moving captions based on the panel phase', () => {
+  globals.walkRules(rule => {
+    if (!rule.selector.includes('launchpad-folder-panel') || !rule.selector.includes('icon-label'))
+      return
+    for (const property of ['opacity', 'visibility', 'transition', 'animation']) {
+      assert.equal(
+        declaration(rule, property),
+        undefined,
+        `${property} must stay with shared layout`
+      )
+    }
+  })
+})

@@ -399,8 +399,10 @@ test('reduced motion snaps all geometry and cancels any in-flight animation', ()
 })
 
 const { FolderTilePreview } = loadModule('./FolderTilePreview.tsx', {
+  './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
   'framer-motion': { motion: new Proxy({}, { get: (_, name) => `motion.${name}` }) },
   './folderResizeMotion': motionPolicy,
+  './folderVisualPolicy': visualPolicy,
   './folderTilePreviewGeometry': previewPolicy,
   '../domain/folderPreviewMetrics': previewMetrics,
   '../../../types': { ICON_GRID_TILE_PADDING_Y },
@@ -434,8 +436,12 @@ test('compact preview renders four separated ordinary artworks at every desktop 
         assert.equal(node.props['data-folder-preview-slot'], 'standard')
         const artwork = node.props.children
         const wrapper = artwork.type(artwork.props)
-        const size = wrapper.props.animate.scale * 40
-        return { x: node.props.animate.x, y: node.props.animate.y, size }
+        const size = wrapper.props.style.width
+        return {
+          x: node.props.animate.left + node.props.animate.width / 2,
+          y: node.props.animate.top + node.props.animate.height / 2,
+          size,
+        }
       })
       const horizontalGap = bounds[1].x - bounds[0].x - (bounds[0].size + bounds[1].size) / 2
       const verticalGap = bounds[2].y - bounds[0].y - (bounds[0].size + bounds[2].size) / 2

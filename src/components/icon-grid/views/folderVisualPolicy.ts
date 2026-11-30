@@ -20,6 +20,8 @@ export const FOLDER_SHARED_LAYOUT_TRANSITION = {
   stiffness: COLOROS_MOTION.spring.stiffness,
   damping: COLOROS_MOTION.spring.damping,
   mass: 1,
+  restDelta: 0.001,
+  restSpeed: 0.01,
 } as const
 export const FOLDER_SURFACE_CLASS =
   'folder-icon-surface relative h-full w-full overflow-hidden rounded-[var(--radius-folder-surface)] border border-border/35 bg-background/42 shadow-[0_4px_12px_rgba(15,23,42,0.1)] backdrop-blur-lg dark:border-white/14 dark:bg-black/24 dark:shadow-[0_4px_12px_rgba(0,0,0,0.18)]'
@@ -48,6 +50,10 @@ const getDesktopSingleSlotPreviewInset = (panelBase: number) =>
   Math.round(clampNumber(panelBase * 0.06, 3, 5))
 
 export const getFolderSharedLayoutId = (folderId: string) => `folder-shell-${folderId}`
+export const getFolderHeaderSharedLayoutId = (folderId: string) => `folder-header-${folderId}`
+export const getFolderChildSharedLayoutId = (folderId: string, childKey: string) =>
+  `folder-child-${folderId}-${childKey}`
+export const getFolderChildLabelLayoutId = (artworkLayoutId: string) => `${artworkLayoutId}-label`
 
 export interface DesktopFolderTileMetrics {
   footprintWidth: number

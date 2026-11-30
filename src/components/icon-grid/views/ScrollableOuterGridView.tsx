@@ -64,7 +64,7 @@ interface ScrollableOuterGridViewProps {
   selectionMode: boolean
   selectedSet: Set<string>
   openFolderId: string | null
-  activeFolderSharedLayoutId: string | null
+  activeFolderSharedLayoutIds: ReadonlySet<string>
   onActivePageChange: (page: number) => void
   onAddGroup: (meta: Pick<ScrollGroupMeta, 'name' | 'icon'>) => void
   onEditGroup: (page: number, meta: Pick<ScrollGroupMeta, 'name' | 'icon'>) => void
@@ -92,6 +92,8 @@ interface ScrollableOuterGridViewProps {
   externalGridFlipPositionsRef: MutableRefObject<Map<string, GridItemPosition> | null>
   reorderAnimationMs: number
 }
+
+const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
 
 interface SortableGridItemBindings {
   attributes: ReturnType<typeof useSortable>['attributes']
@@ -142,7 +144,7 @@ export function ScrollableOuterGridView({
   selectionMode,
   selectedSet,
   openFolderId,
-  activeFolderSharedLayoutId,
+  activeFolderSharedLayoutIds = EMPTY_SHARED_LAYOUT_IDS,
   onActivePageChange,
   onAddGroup,
   onEditGroup,
@@ -395,7 +397,9 @@ export function ScrollableOuterGridView({
                                   gridGap={gridGap}
                                   folderPreview={folderPreview}
                                   folderOpen={openFolderId === entry.item.id}
-                                  sharedLayoutActive={activeFolderSharedLayoutId === entry.item.id}
+                                  sharedLayoutActive={activeFolderSharedLayoutIds.has(
+                                    entry.item.id
+                                  )}
                                   selectionMode={selectionMode}
                                   onPointerDown={NOOP}
                                   onClickCapture={NOOP}
@@ -460,6 +464,7 @@ export function ScrollableOuterGridView({
                             folderPreview={false}
                             folderOpen={false}
                             sharedLayoutActive={false}
+                            sharedLayoutSource={false}
                             selectionMode={false}
                             onPointerDown={NOOP}
                             onClickCapture={NOOP}

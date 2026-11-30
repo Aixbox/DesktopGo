@@ -92,7 +92,7 @@ export function getFolderTilePreviewGeometry(input: PreviewInput) {
     stacked: true,
     visible: true,
   })
-  const icons = Array.from({ length: Math.min(input.childCount, 12) }, (_, index) => {
+  const icons = Array.from({ length: input.childCount }, (_, index) => {
     if (index < layout.standardIconCount) return slotAt(index)
     if (index < layout.visibleIconCount) return miniAt(index - layout.standardIconCount)
     // Keep hidden preview children mounted so revealing them doesn't replace their DOM identity.

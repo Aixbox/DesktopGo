@@ -68,6 +68,7 @@ async function moduleFactory(path) {
 }
 
 const loadGrid = await moduleFactory('../../IconGrid.tsx')
+const loadFolderMotion = await moduleFactory('./useFolderOpenMotion.ts')
 const loadResize = await moduleFactory('./useGridItemResizeController.ts')
 const loadAnimation = await moduleFactory('./usePagedGridReorderAnimations.ts')
 
@@ -204,6 +205,7 @@ function fixture(t, kind, reduced = false) {
   }
   const { id, layout } = createLayout(kind)
   const modules = { react: runtime.react }
+  modules['./icon-grid/hooks/useFolderOpenMotion'] = loadFolderMotion(modules, window)
   modules['./icon-grid/hooks/useGridItemResizeController'] = loadResize(modules, window)
   modules['./icon-grid/hooks/usePagedGridReorderAnimations'] = loadAnimation(modules, window)
   let beforeRestore

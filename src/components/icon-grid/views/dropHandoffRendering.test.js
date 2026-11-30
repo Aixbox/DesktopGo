@@ -6,12 +6,15 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as gridTypes from '../../../types/index.ts'
 import * as visualPolicy from './folderVisualPolicy.ts'
+import * as previewPolicy from './folderPreviewPolicy.ts'
 import * as iconMetrics from './iconTileMetrics.ts'
 import * as slots from '../domain/slots.ts'
 import * as widgetResize from '../domain/widgetResize.ts'
 
 const require = createRequire(import.meta.url)
 const noop = () => {}
+let folderPresent = true
+let reducedMotion = false
 const react = {
   ...require('react'),
   memo: component => component,
@@ -27,7 +30,8 @@ const modules = {
   'framer-motion': {
     AnimatePresence: 'presence',
     motion: { div: 'div' },
-    useReducedMotion: () => false,
+    useIsPresent: () => folderPresent,
+    useReducedMotion: () => reducedMotion,
   },
   '@dnd-kit/core': { DndContext: 'dnd', DragOverlay: 'overlay', useDroppable: () => ({}) },
   '@dnd-kit/sortable': { SortableContext: 'sortable', useSortable: () => ({}) },
@@ -48,6 +52,7 @@ const modules = {
   '@/components/ui/input': { Input: 'input' },
   '../../../types': gridTypes,
   './folderVisualPolicy': visualPolicy,
+  './folderPreviewPolicy': previewPolicy,
   './iconTileMetrics': iconMetrics,
   '../domain/widgetResize': widgetResize,
   '../domain/slots': slots,
@@ -65,7 +70,7 @@ function loadView(name) {
   const exports = {}
   runInNewContext(code, {
     exports,
-    window: { innerWidth: 1000 },
+    window: { innerWidth: 1000, innerHeight: 800 },
     require: key => modules[key] ?? require(key),
   })
   return exports[name]
@@ -150,6 +155,180 @@ test('folder contents swap with their drag preview without fading the original a
     const tile = nodes(tree).find(node => node.props['data-folder-rank'] === 0)
     assertImmediateVisibility(tile, hidden)
   }
+})
+
+function folderModalProps(id = 'a') {
+  const icon = { kind: 'icon', key: 'app', icon: {} }
+  return {
+    openFolder: { ...items[2], id, children: [icon] },
+    onExitComplete: noop,
+    folderRenderOrder: ['app'],
+    folderItemById: new Map([['app', icon]]),
+    hiddenItemIds: new Set(),
+    selectedSet: new Set(),
+    folderColumns: 1,
+    folderItemWidth: 96,
+    folderItemHeight: 110,
+    maxModalWidth: 620,
+    maxModalHeight: 480,
+    folderPanelRef: { current: null },
+    folderGridContainerRef: { current: null },
+    folderGridRef: { current: null },
+  }
+}
+
+test('modal overflow classification agrees with desktop and Dock preview capacity for all children', () => {
+  const View = loadView('FolderModalView')
+  const icons = Array.from({ length: 40 }, (_, index) => ({
+    kind: 'icon',
+    key: `app-${index}`,
+    icon: {},
+  }))
+  for (const size of ['1x1', '1x2', '2x1', '2x2'])
+    for (const previewInDock of [false, true]) {
+      const props = folderModalProps()
+      const tree = nodes(
+        View({
+          ...props,
+          previewInDock,
+          openFolder: { ...props.openFolder, size, children: icons },
+          folderRenderOrder: [...icons.map(icon => icon.key)].reverse(),
+          folderItemById: new Map(icons.map(icon => [icon.key, icon])),
+        })
+      )
+      const visibleCount = previewInDock
+        ? 4
+        : previewPolicy.getClosedFolderPreviewLayout(size, 40).visibleIconCount
+      const rendered = tree.filter(node => node.type === 'icon')
+      assert.equal(rendered.length, 40)
+      for (const icon of rendered) {
+        const originalIndex = Number(icon.props.selectionKey.slice(4))
+        assert.equal(icon.props.artworkCrossfade, originalIndex >= visibleCount)
+      }
+    }
+})
+
+test('the material shell shares its flight while content keeps independent viewport coordinates', () => {
+  const View = loadView('FolderModalView')
+  const tree = nodes(View(folderModalProps()))
+  const dialog = tree.find(node => node.props.role === 'dialog')
+  assert.ok(dialog)
+  assert.equal(dialog.props.layoutId, undefined)
+
+  const contents = nodes(dialog.props.children)
+  const panel = contents.find(node => node.props.className?.includes('launchpad-folder-panel'))
+  assert.ok(panel)
+  assert.equal(panel.props.layoutId, undefined)
+  const shell = contents.find(node => node.props.className?.includes('launchpad-folder-shell'))
+  assert.equal(shell.props.layoutId, visualPolicy.getFolderSharedLayoutId('a'))
+  assert.equal(shell.props.layoutCrossfade, false)
+  assert.equal(shell.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
+  assert.ok(!nodes(shell).some(node => node.type === 'icon'))
+  assert.ok(nodes(panel).some(node => node.type === 'icon'))
+  assert.ok(contents.some(node => node.props['aria-label'] === '关闭文件夹'))
+  assert.equal(tree.filter(node => node.props.layoutId === shell.props.layoutId).length, 1)
+})
+
+test('folder blur stays outside presence and animates numeric values from the click state', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps()
+  for (const openFolder of [null, props.openFolder, null]) {
+    const tree = View({ ...props, openFolder })
+    const [backdrop, presence] = tree.props.children
+    assert.match(backdrop.props.className, /launchpad-overlay-backdrop/)
+    assert.equal(backdrop.props.initial['--folder-backdrop-blur'], '0px')
+    assert.equal(backdrop.props.animate['--folder-backdrop-blur'], openFolder ? '18px' : '0px')
+    assert.ok(backdrop.props.transition.duration > 0)
+    assert.equal(backdrop.props.transition.delay, undefined)
+    assert.equal(presence.type, 'presence')
+  }
+})
+
+test('exiting folder immediately releases mouse and keyboard input and can reverse', () => {
+  const View = loadView('FolderModalView')
+  try {
+    for (const present of [true, false, true]) {
+      folderPresent = present
+      const modal = nodes(View(folderModalProps())).find(node => node.props['data-folder-modal'])
+      assert.equal(modal.props.inert, !present)
+      assert.equal(modal.props.style.pointerEvents, present ? 'auto' : 'none')
+      const content = nodes(modal).find(node => node.props['data-folder-exit-content'])
+      assert.equal(
+        content.props.style.opacity,
+        undefined,
+        'a hidden ancestor must not suppress shared artwork'
+      )
+    }
+  } finally {
+    folderPresent = true
+  }
+})
+
+test('panel scroll phase follows layout completion, interruption and reduced motion', () => {
+  const View = loadView('FolderModalView')
+  const dialog = nodes(View(folderModalProps())).find(node => node.props.role === 'dialog')
+  const panel = dialog.props.children[1]
+  const originalUseState = react.useState
+  let settled = false
+  react.useState = () => [
+    settled,
+    value => {
+      settled = value
+    },
+  ]
+  try {
+    const render = () => panel.type(panel.props)
+    assert.equal(render().props['data-folder-motion'], 'opening')
+    const shell = render().props.children[0]
+    shell.props.onLayoutAnimationComplete()
+    assert.equal(render().props['data-folder-motion'], 'open')
+    shell.props.onLayoutAnimationStart()
+    assert.equal(render().props['data-folder-motion'], 'opening')
+    folderPresent = false
+    assert.equal(render().props['data-folder-motion'], 'closing')
+    assert.equal(render().props.children[1].props.style.opacity, undefined)
+    folderPresent = true
+    reducedMotion = true
+    assert.equal(render().props['data-folder-motion'], 'open')
+  } finally {
+    folderPresent = true
+    reducedMotion = false
+    react.useState = originalUseState
+  }
+})
+
+test('name and close button move as one shared header while the viewport tracks scroll', () => {
+  const View = loadView('FolderModalView')
+  const tree = nodes(View(folderModalProps()))
+  const dialog = tree.find(node => node.props.role === 'dialog')
+  const title = dialog.props.children[0]
+  assert.equal(title.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('a'))
+  assert.equal(title.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
+  assert.equal(title.props.layoutCrossfade, false)
+  assert.equal(title.props.initial, undefined)
+  assert.equal(title.props.exit, undefined)
+  assert.ok(nodes(title).some(node => node.props['aria-label'] === '关闭文件夹'))
+  assert.match(title.props.className, /h-8/)
+  const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))
+  assert.equal(scroll.props.layoutScroll, true)
+  assert.match(scroll.props.className, /overflow-x-hidden/)
+})
+
+test('old panel cleanup cannot clear a newer panel ref during parallel folder transitions', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps('a')
+  const panel = tree =>
+    nodes(tree).find(node => node.props.className?.includes('launchpad-folder-panel'))
+  const oldPanel = panel(View(props))
+  const oldNode = { folder: 'a' }
+  const cleanupOld = oldPanel.props.ref(oldNode)
+  const nextPanel = panel(View({ ...props, openFolder: { ...props.openFolder, id: 'b' } }))
+  const nextNode = { folder: 'b' }
+  const cleanupNext = nextPanel.props.ref(nextNode)
+  cleanupOld()
+  assert.equal(props.folderPanelRef.current, nextNode)
+  cleanupNext()
+  assert.equal(props.folderPanelRef.current, null)
 })
 
 test('widget preview keeps its normal fill opacity while disabling resize controls', () => {

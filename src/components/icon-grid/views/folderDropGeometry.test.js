@@ -327,6 +327,7 @@ test('folder creation preview retains enlarged icon bounds and matches the commi
   for (const titleLineCount of ['one', 'two']) {
     for (const direction of ['ltr', 'rtl']) {
       const { FolderCreatePreview } = loadModule('./FolderVisuals.tsx', {
+        './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
         ...sharedModules,
         react: { ...require('react'), memo: component => component },
         '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount }) },
@@ -414,4 +415,41 @@ test('folder creation preview retains enlarged icon bounds and matches the commi
       }
     }
   }
+})
+
+test('Dock registers artwork and caption destinations for all children beyond its four previews', () => {
+  const { FolderIconVisual } = loadModule('./FolderVisuals.tsx', {
+    ...sharedModules,
+    './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
+    react: { ...require('react'), memo: component => component },
+    '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount: 'two' }) },
+    '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
+    '../domain/folderResizePolicy': folderResizePolicy,
+    '../domain/folderPreviewThemePolicy': folderPreviewTheme,
+    './folderTilePreviewGeometry': folderTileGeometry,
+  })
+  const icons = Array.from({ length: 40 }, (_, index) => ({
+    id: `app-${index}`,
+    icon_base64: `image-${index}`,
+  }))
+  const ids = icons.map(icon => `child-${icon.id}`)
+  const tree = nodes(
+    FolderIconVisual({ icons, artworkLayoutIds: ids, imgSize: 48, withSurface: false })
+  )
+  const artwork = tree.filter(node => node.props?.layoutId?.startsWith('child-'))
+  assert.deepEqual(
+    artwork.map(node => node.props.layoutId),
+    ids
+  )
+  assert.equal(artwork.filter(node => node.props['data-folder-hidden-artwork-anchor']).length, 36)
+  for (const node of artwork.slice(4)) {
+    assert.equal(node.props.style.opacity, 0)
+    assert.equal(node.props.layoutCrossfade, true)
+    assert.equal(node.props.src, undefined)
+  }
+  const labels = tree.filter(node => node.type === 'label-anchor')
+  assert.deepEqual(
+    labels.map(node => node.props.artworkLayoutId),
+    ids
+  )
 })

@@ -23,6 +23,7 @@ interface OuterFolderTileProps {
   folderPreview: boolean
   folderOpen: boolean
   sharedLayoutActive: boolean
+  sharedLayoutSource?: boolean
   selectionMode: boolean
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   onClickCapture: (event: ReactMouseEvent<HTMLDivElement>) => void
@@ -47,6 +48,7 @@ function OuterFolderTileComponent({
   folderPreview,
   folderOpen,
   sharedLayoutActive,
+  sharedLayoutSource = true,
   selectionMode,
   onPointerDown,
   onClickCapture,
@@ -97,6 +99,7 @@ function OuterFolderTileComponent({
             folderPreview={folderPreview}
             folderOpen={folderOpen}
             sharedLayoutActive={sharedLayoutActive}
+            sharedLayoutSource={sharedLayoutSource}
             selectionMode={selectionMode}
             rtl={direction === 'rtl'}
             onOpenFolder={onOpenFolder}
@@ -148,6 +151,7 @@ export const OuterFolderTile = memo(
     previous.folderPreview === next.folderPreview &&
     previous.folderOpen === next.folderOpen &&
     previous.sharedLayoutActive === next.sharedLayoutActive &&
+    previous.sharedLayoutSource === next.sharedLayoutSource &&
     previous.selectionMode === next.selectionMode &&
     previous.onPointerDown === next.onPointerDown &&
     previous.onClickCapture === next.onClickCapture &&

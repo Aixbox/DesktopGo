@@ -1,3 +1,4 @@
+import { useFolderOpenMotion } from '../hooks/useFolderOpenMotion'
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import type { GridItem, HotseatEntry, IconItem } from '../model'
 import type { DragState } from '../state/types'
@@ -7,7 +8,6 @@ import { dissolveFolderInTopLevelLayout } from '../domain/folderPolicy'
 import { getDefaultFolderColumnCount } from '../domain/gridGeometry'
 import type { LayoutDimensionsTracker } from '../state/layoutDimensionsTracker'
 import { FOLDER_MODAL_MAX_WIDTH } from '../views/folderVisualPolicy'
-import { FOLDER_SHARED_LAYOUT_WINDOW_MS } from '../constants'
 
 interface UseScrollableFolderControllerParams {
   items: GridItem[]
@@ -79,10 +79,14 @@ export function useScrollableFolderController({
   const folderPanelRef = useRef<HTMLDivElement>(null)
   const folderGridContainerRef = useRef<HTMLDivElement>(null)
   const folderGridRef = useRef<HTMLDivElement>(null)
-  const folderSharedLayoutTimerRef = useRef<number | null>(null)
-  const folderCloseRafRef = useRef<number | null>(null)
-  const [openFolderId, setOpenFolderId] = useState<string | null>(null)
-  const [activeFolderSharedLayoutId, setActiveFolderSharedLayoutId] = useState<string | null>(null)
+  const {
+    openFolderId,
+    setOpenFolderId,
+    activeFolderSharedLayoutIds,
+    closeFolderWithAnimation,
+    closeFolderImmediately,
+    releaseExitedFolders,
+  } = useFolderOpenMotion()
   const [folderItemWidth, setFolderItemWidth] = useState(columnWidth)
   const [folderItemHeight, setFolderItemHeight] = useState(rowHeight)
   const [folderColumns, setFolderColumns] = useState(() =>
@@ -94,7 +98,7 @@ export function useScrollableFolderController({
     return found && found.kind === 'folder' ? found : null
   }, [items, openFolderId])
   const visibleOpenFolderId = openFolder?.id ?? null
-  const visibleActiveFolderSharedLayoutId = visibleOpenFolderId ? activeFolderSharedLayoutId : null
+  const visibleActiveFolderSharedLayoutIds = activeFolderSharedLayoutIds
   const folderItemById = useMemo(() => {
     const map = new Map<string, IconItem>()
     openFolder?.children.forEach(child => map.set(child.key, child))
@@ -105,49 +109,11 @@ export function useScrollableFolderController({
     [openFolder]
   )
 
-  const clearFolderSharedLayoutTimer = () => {
-    if (folderSharedLayoutTimerRef.current === null) return
-    window.clearTimeout(folderSharedLayoutTimerRef.current)
-    folderSharedLayoutTimerRef.current = null
-  }
-  const cancelPendingFolderClose = () => {
-    if (folderCloseRafRef.current === null) return
-    window.cancelAnimationFrame(folderCloseRafRef.current)
-    folderCloseRafRef.current = null
-  }
-  const scheduleFolderSharedLayoutRelease = (folderId: string) => {
-    clearFolderSharedLayoutTimer()
-    folderSharedLayoutTimerRef.current = window.setTimeout(() => {
-      setActiveFolderSharedLayoutId(current => (current === folderId ? null : current))
-      folderSharedLayoutTimerRef.current = null
-    }, FOLDER_SHARED_LAYOUT_WINDOW_MS)
-  }
   const openFolderWithAnimation = (folderId: string) => {
-    cancelPendingFolderClose()
     setFolderItemWidth(columnWidth)
     setFolderItemHeight(rowHeight)
     setFolderColumns(getDefaultFolderColumnCount(columnWidth, FOLDER_MODAL_MAX_WIDTH))
-    setActiveFolderSharedLayoutId(folderId)
     setOpenFolderId(folderId)
-    scheduleFolderSharedLayoutRelease(folderId)
-  }
-  const closeFolderWithAnimation = () => {
-    if (!openFolderId) return
-    cancelPendingFolderClose()
-    clearFolderSharedLayoutTimer()
-    const folderId = openFolderId
-    setActiveFolderSharedLayoutId(folderId)
-    folderCloseRafRef.current = window.requestAnimationFrame(() => {
-      folderCloseRafRef.current = null
-      setOpenFolderId(current => (current === folderId ? null : current))
-      scheduleFolderSharedLayoutRelease(folderId)
-    })
-  }
-  const closeFolderImmediately = () => {
-    cancelPendingFolderClose()
-    clearFolderSharedLayoutTimer()
-    setActiveFolderSharedLayoutId(null)
-    setOpenFolderId(null)
   }
 
   useEffect(() => {
@@ -176,14 +142,6 @@ export function useScrollableFolderController({
       window.removeEventListener('resize', schedule)
     }
   }, [columnWidth, folderOrder.length, openFolder, rowHeight])
-
-  useEffect(
-    () => () => {
-      clearFolderSharedLayoutTimer()
-      cancelPendingFolderClose()
-    },
-    []
-  )
 
   const itemResize = useGridItemResizeController({
     items,
@@ -227,6 +185,7 @@ export function useScrollableFolderController({
   return {
     closeFolderImmediately,
     closeFolderWithAnimation,
+    releaseExitedFolders,
     folderColumns,
     folderGridContainerRef,
     folderGridRef,
@@ -243,7 +202,7 @@ export function useScrollableFolderController({
     openFolderId,
     openFolderWithAnimation,
     setOpenFolderId,
-    visibleActiveFolderSharedLayoutId,
+    visibleActiveFolderSharedLayoutIds,
     visibleOpenFolderId,
   }
 }

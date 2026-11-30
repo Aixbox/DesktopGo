@@ -19,7 +19,7 @@ function loadDock() {
       useLayoutEffect() {},
     },
     'lucide-react': { Check: 'check' },
-    'framer-motion': { motion: { div: 'motion-div' } },
+    'framer-motion': { motion: { div: 'motion-div' }, useReducedMotion: () => false },
     '@/lib/i18n': { useI18n() {}, translate: value => value },
     '@/stores/iconStore': { useIconStore: () => ({}) },
     '@/components/icons/IconContextMenu': { IconContextMenu: 'menu' },

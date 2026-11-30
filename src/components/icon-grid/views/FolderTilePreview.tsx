@@ -1,5 +1,5 @@
-import { AppWindow } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { AppWindow } from 'lucide-react'
 import type { FolderItem, IconItem } from '../model'
 import {
   FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
@@ -11,8 +11,13 @@ import {
   type FolderTilePreviewSlot,
 } from './folderTilePreviewGeometry'
 import { FOLDER_RESIZE_REDUCED_TRANSITION, FOLDER_RESIZE_TRANSITION } from './folderResizeMotion'
-import type { DesktopFolderTileMetrics } from './folderVisualPolicy'
+import {
+  FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderChildSharedLayoutId,
+  type DesktopFolderTileMetrics,
+} from './folderVisualPolicy'
 import { ICON_GRID_TILE_PADDING_Y } from '../../../types'
+import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
 
 interface FolderTilePreviewProps {
   folder: FolderItem
@@ -20,18 +25,23 @@ interface FolderTilePreviewProps {
   rtl: boolean
   selectionMode: boolean
   reducedMotion: boolean
+  sharedLayoutSource?: boolean
   onOpenFolder: (id: string) => void
   onLaunchIcon: (path: string) => void
 }
 
 function PreviewArtwork({
+  folderId,
   child,
   slot,
   reducedMotion,
+  sharedLayoutSource,
 }: {
+  folderId: string
   child: IconItem
   slot: FolderTilePreviewSlot
   reducedMotion: boolean
+  sharedLayoutSource: boolean
 }) {
   const image = child.icon.icon_base64
   const artworkSize = getFolderPreviewArtworkSize(
@@ -39,26 +49,63 @@ function PreviewArtwork({
     image ? FOLDER_PREVIEW_ICON_SCALE : FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
     slot.stacked ? 5 : image ? 20 : 16
   )
-  // A fixed canvas keeps scale transitions uniform as an icon enters/leaves the stack.
+  // Shared bounds match the painted artwork; preview ancestors have no scale
+  // or translation that could be reapplied at the end of a shared flight.
   return (
-    <motion.span
-      className="pointer-events-none absolute left-1/2 top-1/2 -ml-5 -mt-5 flex h-10 w-10 items-center justify-center"
-      initial={false}
-      animate={{ scale: artworkSize / 40 }}
-      style={{ transformOrigin: 'center' }}
-      transition={reducedMotion ? FOLDER_RESIZE_REDUCED_TRANSITION : FOLDER_RESIZE_TRANSITION}
+    <span
+      className="pointer-events-none absolute flex items-center justify-center"
+      style={{
+        left: (slot.size - artworkSize) / 2,
+        top: (slot.size - artworkSize) / 2,
+        width: artworkSize,
+        height: artworkSize,
+      }}
     >
-      {image ? (
-        <img
+      {!slot.visible ? (
+        <motion.span
+          aria-hidden="true"
+          data-folder-hidden-artwork-anchor
+          layoutId={
+            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
+          }
+          layoutCrossfade
+          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          className="h-full w-full"
+          style={{ opacity: 0 }}
+        />
+      ) : image ? (
+        <motion.img
+          layoutId={
+            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
+          }
+          layoutCrossfade={sharedLayoutSource ? false : undefined}
+          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           src={image}
           alt=""
           className="launchpad-icon-artwork h-full w-full object-contain"
           draggable={false}
         />
       ) : (
-        <AppWindow className="h-full w-full text-foreground/55 dark:text-white/70" />
+        <motion.span
+          layoutId={
+            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
+          }
+          layoutCrossfade={sharedLayoutSource ? false : undefined}
+          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          className="h-full w-full text-foreground/55 dark:text-white/70"
+        >
+          <AppWindow className="h-full w-full" />
+        </motion.span>
       )}
-    </motion.span>
+      <FolderChildLabelAnchor
+        artworkLayoutId={
+          sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
+        }
+        artworkSize={artworkSize}
+        hasImage={Boolean(image)}
+        reducedMotion={reducedMotion}
+      />
+    </span>
   )
 }
 
@@ -76,9 +123,13 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
   const top = ICON_GRID_TILE_PADDING_Y + (metrics.bodyHeight - metrics.shapeHeight) / 2
   const transition = reducedMotion ? FOLDER_RESIZE_REDUCED_TRANSITION : FOLDER_RESIZE_TRANSITION
   const position = (slot: FolderTilePreviewSlot) => ({
-    x: left + slot.left + slot.size / 2,
-    y: top + slot.top + slot.size / 2,
-    opacity: slot.visible ? 1 : 0,
+    left: left + slot.left,
+    top: top + slot.top,
+    width: slot.size,
+    height: slot.size,
+    // Invisible artwork owns its own opacity so its exiting modal copy can
+    // continue painting while returning. Never hide the projection's ancestor.
+    opacity: 1,
   })
   return (
     <motion.div
@@ -91,9 +142,9 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
         <motion.span
           key={`holder-${index}`}
           aria-hidden="true"
-          className="absolute left-0 top-0 -ml-5 -mt-5 h-10 w-10 rounded-icon-tile bg-foreground/[0.04] dark:bg-white/[0.06]"
+          className="absolute rounded-icon-tile bg-foreground/[0.04] dark:bg-white/[0.06]"
           initial={false}
-          animate={{ ...position(slot), scale: slot.size / 40 }}
+          animate={position(slot)}
           transition={transition}
         />
       ))}
@@ -111,13 +162,9 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
             disabled={!slot.visible}
             aria-label={launchable && !slot.stacked ? child.icon.name : folder.name}
             title={launchable && !slot.stacked ? child.icon.name : folder.name}
-            className="absolute left-0 top-0 border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+            className="absolute border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
             style={{
               pointerEvents: slot.visible ? 'auto' : 'none',
-              width: slot.size,
-              height: slot.size,
-              marginLeft: -slot.size / 2,
-              marginTop: -slot.size / 2,
             }}
             initial={false}
             animate={position(slot)}
@@ -132,7 +179,13 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
               else onOpenFolder(folder.id)
             }}
           >
-            <PreviewArtwork child={child} slot={slot} reducedMotion={reducedMotion} />
+            <PreviewArtwork
+              folderId={folder.id}
+              child={child}
+              slot={slot}
+              reducedMotion={reducedMotion}
+              sharedLayoutSource={props.sharedLayoutSource ?? true}
+            />
           </motion.button>
         )
       })}

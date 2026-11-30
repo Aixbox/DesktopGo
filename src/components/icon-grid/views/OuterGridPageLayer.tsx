@@ -93,7 +93,7 @@ interface OuterGridPageLayerProps {
   selectionMode: boolean
   selectedSet: Set<string>
   openFolderId: string | null
-  activeFolderSharedLayoutId: string | null
+  activeFolderSharedLayoutIds: ReadonlySet<string>
   onToggleSelectIcon: (key: string) => void
   onTilePointerDown: (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => void
   onTileClickCapture: (event: ReactMouseEvent<HTMLDivElement>) => void
@@ -111,6 +111,7 @@ interface OuterGridPageLayerProps {
 
 const noop = () => undefined
 const EMPTY_ORDER: Array<string | null> = []
+const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
 
 export function OuterGridPageLayer({
   data,
@@ -127,7 +128,7 @@ export function OuterGridPageLayer({
   selectionMode,
   selectedSet,
   openFolderId,
-  activeFolderSharedLayoutId,
+  activeFolderSharedLayoutIds = EMPTY_SHARED_LAYOUT_IDS,
   onToggleSelectIcon,
   onTilePointerDown,
   onTileClickCapture,
@@ -251,7 +252,7 @@ export function OuterGridPageLayer({
             gridGap={gridGap}
             folderPreview={folderPreview}
             folderOpen={openFolderId === entry.item.id}
-            sharedLayoutActive={activeFolderSharedLayoutId === entry.item.id}
+            sharedLayoutActive={activeFolderSharedLayoutIds.has(entry.item.id)}
             selectionMode={selectionMode}
             onPointerDown={itemInteractive ? event => onTilePointerDown(event, entry.id) : noop}
             onClickCapture={itemInteractive ? onTileClickCapture : noop}

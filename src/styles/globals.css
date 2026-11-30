@@ -1052,11 +1052,18 @@ body:focus-visible {
 }
 
 .launchpad-bg[data-edit-mode='true']::before,
-.launchpad-bg:has([data-single-item-dragging='true'])::before,
-.launchpad-bg .launchpad-overlay-backdrop {
+.launchpad-bg:has([data-single-item-dragging='true'])::before {
   opacity: 1;
   -webkit-backdrop-filter: blur(18px) saturate(135%) !important;
   backdrop-filter: blur(18px) saturate(135%) !important;
+}
+
+.launchpad-bg .launchpad-overlay-backdrop {
+  /* Keep the compatibility reset while Motion animates numeric filter values. */
+  -webkit-backdrop-filter: blur(var(--folder-backdrop-blur, 0px))
+    saturate(var(--folder-backdrop-saturation, 100%)) !important;
+  backdrop-filter: blur(var(--folder-backdrop-blur, 0px))
+    saturate(var(--folder-backdrop-saturation, 100%)) !important;
 }
 
 .launchpad-edit-grid-motion {
@@ -1244,6 +1251,17 @@ body:focus-visible {
 }
 
 /* 文件夹弹层里的名称落在浅色玻璃面板上，仍用主题前景色。 */
+.launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll {
+  overflow: visible;
+}
+
+/* Reserve the same gutter while artwork flies outside the viewport. Projection
+ * transforms must not create transient scrollbars or displace the final grid. */
+.folder-modal-scroll {
+  scrollbar-gutter: stable;
+  padding-right: max(0px, calc(20px - var(--native-scrollbar-rail-size)));
+}
+
 [data-launchpad-background='custom'] .launchpad-folder-panel .icon-label {
   color: var(--foreground);
   text-shadow: none;

@@ -38,7 +38,11 @@ for (const size of sizes) {
         expected.stackedIconCount
       )
       assert.equal(holders.length, expected.stackedIconCount ? 4 - expected.stackedIconCount : 0)
-      assert.equal(icons.length, Math.min(12, count))
+      assert.equal(
+        icons.length,
+        count,
+        'every child needs a source even beyond the preview capacity'
+      )
       for (const slot of [...icons, ...holders]) {
         assert.ok(slot.size > 0)
         assert.ok(slot.left >= 0 && slot.top >= 0)

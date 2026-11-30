@@ -19,6 +19,31 @@ export const getFolderPreviewArtworkSize = (
   return Math.min(slotSize, Math.max(minimum, Math.floor(slotSize * scale)))
 }
 
+/** The caption keeps the same position relative to its artwork at either endpoint. */
+export function getFolderPreviewLabelBounds({
+  previewArtworkSize,
+  imageSize,
+  artworkSize,
+  labelWidth,
+  labelHeight,
+  titleGap,
+}: {
+  previewArtworkSize: number
+  imageSize: number
+  artworkSize: number
+  labelWidth: number
+  labelHeight: number
+  titleGap: number
+}) {
+  const scale = previewArtworkSize / artworkSize
+  return {
+    left: (previewArtworkSize - labelWidth * scale) / 2,
+    top: ((imageSize + artworkSize) / 2 + titleGap) * scale,
+    width: labelWidth * scale,
+    height: labelHeight * scale,
+  }
+}
+
 export interface FolderStackedPreviewMetrics {
   padding: number
   gap: number

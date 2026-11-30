@@ -191,6 +191,7 @@ export function ScrollableIconGrid({
   const {
     closeFolderImmediately,
     closeFolderWithAnimation,
+    releaseExitedFolders,
     folderColumns,
     folderGridContainerRef,
     folderGridRef,
@@ -206,7 +207,7 @@ export function ScrollableIconGrid({
     openFolder,
     openFolderWithAnimation,
     setOpenFolderId,
-    visibleActiveFolderSharedLayoutId,
+    visibleActiveFolderSharedLayoutIds,
     visibleOpenFolderId,
   } = useScrollableFolderController({
     items,
@@ -743,7 +744,7 @@ export function ScrollableIconGrid({
             selectionMode={selectionMode}
             selectedSet={selectedSet}
             openFolderId={visibleOpenFolderId}
-            activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             onActivePageChange={handleScrollGridActivePageChange}
             onAddGroup={handleAddScrollGroup}
             onEditGroup={handleEditScrollGroup}
@@ -826,7 +827,7 @@ export function ScrollableIconGrid({
                 selectionMode={selectionMode}
                 selectedSet={selectedSet}
                 openFolderId={visibleOpenFolderId}
-                activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+                activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
                 onToggleSelectIcon={toggleSelectIcon}
                 onTilePointerDown={handleTilePointerDown}
                 onTileClickCapture={handleTileClickCapture}
@@ -890,7 +891,7 @@ export function ScrollableIconGrid({
             selectedSet={selectedSet}
             onToggleSelectIcon={toggleSelectIcon}
             openFolderId={visibleOpenFolderId}
-            activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             bindDockContainerRef={node => {
               dockContainerRef.current = node
             }}
@@ -923,8 +924,9 @@ export function ScrollableIconGrid({
         ) : null}
 
         <FolderModalView
+          previewInDock={!!openFolder && activeDockKeys.includes(`folder:${openFolder.id}`)}
           openFolder={openFolder}
-          activeFolderSharedLayoutId={visibleActiveFolderSharedLayoutId}
+          onExitComplete={releaseExitedFolders}
           dragContext={dragState?.context === 'dock' ? null : (dragState?.context ?? null)}
           selectionMode={selectionMode}
           selectedSet={selectedSet}
