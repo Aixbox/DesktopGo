@@ -9,6 +9,7 @@ import type { TitleLineCount } from '../../../types'
 import { useFolderResizeMotion } from '../hooks/useFolderResizeMotion'
 import {
   DESKTOP_FOLDER_SURFACE_CLASS,
+  folderTileOpacity,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderSharedLayoutId,
   getFolderHeaderSharedLayoutId,
@@ -65,23 +66,26 @@ export function FolderTileContents(props: FolderTileContentsProps) {
         props.onOpenFolder(folder.id)
       }}
     >
-      <div className="absolute inset-0 isolate">
+      <div className="absolute inset-0 isolate" style={{ opacity: sharedLayoutSource ? folderTileOpacity(folderOpen, props.sharedLayoutActive) : 1 }}>
         <FolderDropReceiver display={display} active={folderPreview} />
         <motion.div
           data-folder-body-hitbox
+          data-folder-return-shell={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
           // Motion registers shared destinations on mount, before a folder is clicked.
           layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
-          layoutCrossfade={false}
+          layoutCrossfade
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
-          className={`${DESKTOP_FOLDER_SURFACE_CLASS} absolute left-0 top-0 z-10 ${
-            folderOpen
-              ? 'border-border/70 bg-background/72 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_10px_26px_rgba(15,23,42,0.14)] dark:border-white/40 dark:bg-black/40 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_10px_26px_rgba(0,0,0,0.26)]'
-              : ''
-          }`}
+          className="absolute left-0 top-0 z-10"
           // Keep the resting offset in layout coordinates, not in the transform
           // that Motion also uses to project the expanded panel back to this box.
           style={{ position: 'absolute', left: x, top: y, width, height, borderRadius }}
-        />
+        >
+          <div data-folder-tile-material aria-hidden="true" className={`${DESKTOP_FOLDER_SURFACE_CLASS} pointer-events-none ${
+            folderOpen
+              ? 'border-border/70 bg-background/72 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_10px_26px_rgba(15,23,42,0.14)] dark:border-white/40 dark:bg-black/40 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_10px_26px_rgba(0,0,0,0.26)]'
+              : ''
+          }`} style={{ position: 'absolute', inset: 0, borderRadius: 'inherit' }} />
+        </motion.div>
         <FolderTilePreview
           folder={folder}
           metrics={metrics}
@@ -138,9 +142,10 @@ function FolderTileTitle({
   const title = getIconGridTitleMetrics(titleLineCount)
   return (
     <motion.button
+      // The header flight needs both position and size so its controls originate
+      // at the closed folder instead of snapping to the final panel width.
       layoutId={layoutId}
-      layout="position"
-      layoutCrossfade={false}
+      layoutCrossfade
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
       type="button"
       aria-label={name}

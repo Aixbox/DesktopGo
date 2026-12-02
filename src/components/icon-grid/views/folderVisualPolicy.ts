@@ -5,7 +5,7 @@ import {
   ICON_GRID_TITLE_GAP,
 } from '../../../types/index'
 import type { FolderSize, GridSpan } from '../model'
-import { COLOROS_MOTION, MOTION_SPRING_EASING } from '../constants'
+import { MOTION_SPRING_EASING } from '../constants'
 
 export const FOLDER_PREVIEW_PADDING = 4
 export const FOLDER_PREVIEW_GAP = 2
@@ -14,14 +14,17 @@ export const FOLDER_PREVIEW_EASING = MOTION_SPRING_EASING
 export const FOLDER_PREVIEW_TOP_OFFSET = 12
 export const FOLDER_MODAL_MAX_WIDTH = 620
 export const FOLDER_MODAL_MAX_HEIGHT = 480
+export const folderTileOpacity = (open: boolean, active: boolean) =>
+  open ? 0 : active ? 'var(--folder-return-tile-opacity, 1)' : 1
 export const FOLDER_MODAL_TRANSITION_EASING = [0.22, 1, 0.36, 1] as const
+// Shared layout elements need one visual duration. A physics-only spring settles
+// large panel bounds later than small artwork bounds, leaving the frame and icons
+// out of phase while the folder travels across the workspace. Keep the duration
+// close to the ColorOS folder-open baseline rather than a fast modal tween.
 export const FOLDER_SHARED_LAYOUT_TRANSITION = {
   type: 'spring',
-  stiffness: COLOROS_MOTION.spring.stiffness,
-  damping: COLOROS_MOTION.spring.damping,
-  mass: 1,
-  restDelta: 0.001,
-  restSpeed: 0.01,
+  duration: 0.6,
+  bounce: 0.08,
 } as const
 export const FOLDER_SURFACE_CLASS =
   'folder-icon-surface relative h-full w-full overflow-hidden rounded-[var(--radius-folder-surface)] border border-border/35 bg-background/42 shadow-[0_4px_12px_rgba(15,23,42,0.1)] backdrop-blur-lg dark:border-white/14 dark:bg-black/24 dark:shadow-[0_4px_12px_rgba(0,0,0,0.18)]'

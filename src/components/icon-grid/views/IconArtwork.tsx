@@ -61,6 +61,7 @@ export function IconArtwork({
       ) : null}
       {icon.icon_base64 ? (
         <motion.img
+          data-folder-open-artwork={artworkLayoutId}
           layoutId={artworkLayoutId}
           layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
           transition={artworkTransition}
@@ -72,6 +73,7 @@ export function IconArtwork({
         />
       ) : (
         <motion.span
+          data-folder-open-artwork={artworkLayoutId}
           layoutId={artworkLayoutId}
           layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
           transition={artworkTransition}

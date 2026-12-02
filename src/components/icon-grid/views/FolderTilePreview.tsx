@@ -44,6 +44,7 @@ function PreviewArtwork({
   sharedLayoutSource: boolean
 }) {
   const image = child.icon.icon_base64
+  const layoutId = sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
   const artworkSize = getFolderPreviewArtworkSize(
     slot.size,
     image ? FOLDER_PREVIEW_ICON_SCALE : FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
@@ -65,9 +66,8 @@ function PreviewArtwork({
         <motion.span
           aria-hidden="true"
           data-folder-hidden-artwork-anchor
-          layoutId={
-            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
-          }
+          layoutId={layoutId}
+          data-folder-return-artwork={layoutId}
           layoutCrossfade
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           className="h-full w-full"
@@ -75,10 +75,9 @@ function PreviewArtwork({
         />
       ) : image ? (
         <motion.img
-          layoutId={
-            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
-          }
-          layoutCrossfade={sharedLayoutSource ? false : undefined}
+          layoutId={layoutId}
+          data-folder-return-artwork={layoutId}
+          layoutCrossfade={sharedLayoutSource || undefined}
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           src={image}
           alt=""
@@ -87,10 +86,9 @@ function PreviewArtwork({
         />
       ) : (
         <motion.span
-          layoutId={
-            sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
-          }
-          layoutCrossfade={sharedLayoutSource ? false : undefined}
+          layoutId={layoutId}
+          data-folder-return-artwork={layoutId}
+          layoutCrossfade={sharedLayoutSource || undefined}
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           className="h-full w-full text-foreground/55 dark:text-white/70"
         >
@@ -98,9 +96,7 @@ function PreviewArtwork({
         </motion.span>
       )}
       <FolderChildLabelAnchor
-        artworkLayoutId={
-          sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
-        }
+        artworkLayoutId={layoutId}
         artworkSize={artworkSize}
         hasImage={Boolean(image)}
         reducedMotion={reducedMotion}

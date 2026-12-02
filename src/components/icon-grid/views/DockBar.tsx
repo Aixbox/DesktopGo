@@ -22,6 +22,7 @@ import { DOCK_GAP, getDockButtonSize } from '../domain/dock'
 import {
   DOCK_FOLDER_SURFACE_ACTIVE_CLASS,
   DOCK_FOLDER_SURFACE_CLASS,
+  folderTileOpacity,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getDesktopSingleSlotFolderMetrics,
   getFolderSharedLayoutId,
@@ -59,6 +60,7 @@ interface DockBarProps {
   selectionMode: boolean
   selectedSet: Set<string>
   onToggleSelectIcon: (key: string) => void
+  activeFolderSharedLayoutIds: ReadonlySet<string>
   openFolderId: string | null
   bindDockContainerRef: (node: HTMLDivElement | null) => void
   bindDockGridRef: (node: HTMLDivElement | null) => void
@@ -148,6 +150,7 @@ export function DockBar({
   selectedSet,
   onToggleSelectIcon,
   openFolderId,
+  activeFolderSharedLayoutIds,
   bindDockContainerRef,
   bindDockGridRef,
   bindDockSlotRef,
@@ -840,24 +843,26 @@ export function DockBar({
                             }}
                           >
                             <div
-                              className="flex items-center justify-center transition-opacity duration-150"
-                              style={{ width: dockButtonSize, height: dockButtonSize }}
+                              className="flex items-center justify-center"
+                              style={{ width: dockButtonSize, height: dockButtonSize, opacity: folderTileOpacity(folderOpen, activeFolderSharedLayoutIds.has(item.id)) }}
                             >
                               <motion.div data-item-focus-visual
+                                data-folder-return-shell={getFolderSharedLayoutId(item.id)}
                                 layoutId={getFolderSharedLayoutId(item.id)}
-                                layoutCrossfade={false}
+                                layoutCrossfade
                                 transition={prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
-                                className={`${DOCK_FOLDER_SURFACE_CLASS} flex items-center justify-center transition-colors duration-150 ${
-                                  folderPreview || folderOpen
-                                    ? DOCK_FOLDER_SURFACE_ACTIVE_CLASS
-                                    : ''
-                                }`}
+                                className="relative flex items-center justify-center overflow-hidden"
                                 style={{
                                   width: `${singleSlotFolderMetrics.surfaceSize}px`,
                                   height: `${singleSlotFolderMetrics.surfaceSize}px`,
                                   borderRadius: scaledRadius(singleSlotFolderMetrics.surfaceRadius),
                                 }}
                               >
+                                <div data-folder-tile-material aria-hidden="true" className={`${DOCK_FOLDER_SURFACE_CLASS} pointer-events-none ${
+                                  folderPreview || folderOpen
+                                    ? DOCK_FOLDER_SURFACE_ACTIVE_CLASS
+                                    : ''
+                                }`} style={{ position: 'absolute', inset: 0, borderRadius: 'inherit' }} />
                                 <FolderIconVisual
                                   icons={item.children.map(child => child.icon)}
                                   artworkLayoutIds={item.children.map(child =>

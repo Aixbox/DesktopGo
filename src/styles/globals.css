@@ -1251,17 +1251,56 @@ body:focus-visible {
 }
 
 /* 文件夹弹层里的名称落在浅色玻璃面板上，仍用主题前景色。 */
-.launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll {
-  overflow: visible;
+/* Motion uses the tile as the return destination. Keep the corresponding
+ * visible artwork on the modal layer until the handoff has finished. */
+[data-folder-exiting] [data-folder-modal-header] {
+  opacity: 1 !important;
 }
 
-/* A large folder still needs a real viewport during the shared flight. Letting
- * the whole grid escape while the panel grows paints rows below the final
- * bounds before the scrollbar takes over. */
-.launchpad-folder-panel:not([data-folder-motion='open'])
-  .folder-modal-scroll[data-folder-scrollable='true'] {
-  overflow-x: hidden;
-  overflow-y: auto;
+[data-folder-exiting] [data-folder-preview-visible] .launchpad-icon-artwork {
+  opacity: var(--launchpad-icon-opacity, 1) !important;
+}
+
+/* Keep the originals measurable until the modal hands off to the tile. */
+[data-folder-return-original] {
+  visibility: hidden !important;
+}
+
+/* A dissolved or unmounted target has no material to lend. Otherwise only the
+ * original material paints; never composite the modal glass beneath it. */
+.folder-return-material:has(> [data-folder-tile-material]) > .launchpad-material-surface {
+  display: none;
+}
+
+.folder-modal-viewport-scrollable {
+  /* Keep the vertical viewport clipped even after the shell reports settled;
+   * shared child artwork can still be finishing its own projection. */
+  overflow: hidden;
+}
+
+.launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-viewport-scrollable {
+  /* Use a real static clip box. It is wider than the panel so shared artwork
+   * may cross left/right edges, while its height remains the folder viewport. */
+  box-sizing: border-box;
+  width: calc(100% + 200vw);
+  margin-left: -100vw;
+  padding-inline: 100vw;
+}
+
+.launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll {
+  overflow: visible;
+  /* Let shared artwork cross the left/right edges while keeping lower rows
+   * inside the temporary folder viewport during the flight. */
+}
+
+/* Keep scrollTop when relinquishing input. An overflow:visible scroller
+ * would paint row zero on exit even if the user closed it halfway down. */
+.launchpad-folder-panel[data-folder-motion='closing'] .folder-modal-scroll[data-folder-scrollable] {
+  overflow: hidden;
+  margin-left: -100vw;
+  margin-right: calc(-100vw - 1.25rem);
+  padding-left: 100vw;
+  padding-right: calc(100vw + max(0px, 20px - var(--native-scrollbar-rail-size)));
 }
 
 /* Keep the shared artwork flight visible while the shell is moving. Once the

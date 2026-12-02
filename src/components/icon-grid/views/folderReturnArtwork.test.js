@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mountFolderReturnArtwork } from './folderReturnArtwork.ts'
+
+const rect = (left, top, width, height) => ({ left, top, width, height, bottom: top + height })
+function source(key, top, preview) {
+  return {
+    dataset: { folderOpenArtwork: key },
+    attributes: new Set(),
+    getBoundingClientRect: () => rect(310, top, 48, 48),
+    closest: selector => selector === '[data-folder-preview-visible]' && preview,
+    setAttribute(name) {
+      this.attributes.add(name)
+    },
+    removeAttribute(name) {
+      this.attributes.delete(name)
+    },
+    cloneNode() {
+      return {
+        style: { opacity: '0', visibility: 'hidden', transform: 'scale(.4)' },
+        removeAttribute(name) {
+          if (name === 'style') this.style = {}
+        },
+        remove() {
+          this.removed = true
+        },
+      }
+    },
+  }
+}
+
+test('visible preview and overflow rows keep painted artwork until the return handoff', () => {
+  const sources = [
+    source('preview', 110, true),
+    source('overflow', 350, false),
+    source('offscreen', 500, false),
+  ]
+  let targetBox = rect(35, 60, 18, 18)
+  const targets = sources.map(s => ({
+    dataset: { folderReturnArtwork: s.dataset.folderOpenArtwork },
+    hasAttribute: name =>
+      name === 'data-folder-hidden-artwork-anchor' && s.dataset.folderOpenArtwork === 'overflow',
+    cloneNode: () => s.cloneNode(),
+    isConnected: true,
+    getBoundingClientRect: () => targetBox,
+  }))
+  const copies = []
+  const flight = mountFolderReturnArtwork(
+    { appendChild: c => copies.push(c) },
+    {
+      querySelectorAll: () => sources,
+      querySelector: () => ({ getBoundingClientRect: () => rect(300, 100, 240, 280) }),
+    },
+    { querySelectorAll: () => targets }
+  )
+  assert.equal(
+    copies.length,
+    3,
+    'restore a missing preview slot after scrolling without painting its offscreen modal row'
+  )
+  flight.paint(rect(300, 100, 240, 280), true)
+  assert.equal(copies[2].style.transform, 'scale(0)')
+  assert.equal(copies[1].style.height, `${(48 / 280) * 100}%`)
+  for (const [bounds, target] of [
+    [rect(100, 80, 160, 160), rect(120, 192, 32, 32)],
+    [rect(20, 50, 60, 60), rect(35, 65, 18, 18)],
+  ]) {
+    targetBox = target
+    flight.paint(bounds, false)
+    for (const copy of copies) {
+      assert.equal(copy.style.opacity, undefined)
+      assert.equal(copy.style.visibility, undefined)
+      assert.equal(copy.style.top, `${((target.top - bounds.top) / bounds.height) * 100}%`)
+      assert.equal(copy.removed, undefined)
+    }
+  }
+  assert.equal(copies[0].style.zIndex, '1', 'preview stays above extras as their slots converge')
+  flight.paint(rect(20, 50, 60, 60), false, 1)
+  assert.equal(copies[1].style.transform, 'scale(0)')
+  assert.equal(copies[2].style.transform, 'scale(1)')
+  flight.dispose()
+  assert.ok(copies.every(copy => copy.removed))
+  assert.ok(sources.every(s => !s.attributes.has('data-folder-return-original')))
+})

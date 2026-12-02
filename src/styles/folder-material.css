@@ -25,8 +25,13 @@
 
 /* Motion owns each projected transform. A CSS transition on that transform
  * trails every frame, then catches up when the projection is removed. */
-[data-folder-material='coloros'] .folder-icon-surface[data-folder-body-hitbox],
-[data-folder-material='coloros'] .folder-icon-surface[data-item-focus-visual] {
+[data-folder-material='coloros'] [data-folder-tile-material] {
+  transition-property: background-color, border-color, box-shadow;
+}
+
+/* The modal shell is projected by Motion too. Keep its material fill from
+ * applying a second geometry transition to the shared frame. */
+[data-folder-material='coloros'] [data-folder-modal='true'] .launchpad-material-surface {
   transition-property: background-color, border-color, box-shadow;
 }
 
@@ -34,7 +39,7 @@
  * drag and landing. Keep brightness on the surface and motion on the wrapper. */
 [data-folder-material='coloros'] .folder-tile-body,
 [data-folder-material='coloros']
-  .launchpad-dock-motion:has(.folder-icon-surface[data-item-focus-visual]),
+  .launchpad-dock-motion:has([data-item-focus-visual]),
 [data-folder-material='coloros'] .launchpad-drag-ghost:has(.folder-icon-surface),
 [data-folder-material='coloros'] .launchpad-drop-flight:has(.folder-icon-surface) {
   filter: none !important;

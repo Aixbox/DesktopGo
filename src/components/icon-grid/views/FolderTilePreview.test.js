@@ -121,8 +121,8 @@ test('folder shell keeps its shared layout source mounted before and during open
   const sharedLayoutId = visualPolicy.getFolderSharedLayoutId('folder-test')
   assert.equal(closedShell.props.layoutId, sharedLayoutId)
   assert.equal(openedShell.props.layoutId, sharedLayoutId)
-  assert.equal(closedShell.props.layoutCrossfade, false)
-  assert.equal(openedShell.props.layoutCrossfade, false)
+  assert.equal(closedShell.props.layoutCrossfade, true)
+  assert.equal(openedShell.props.layoutCrossfade, true)
   assert.equal(closedShell.props.layout, undefined)
   assert.equal(openedShell.props.layout, undefined)
 })
@@ -154,7 +154,7 @@ test('Motion finds the shell snapshot on first open and returns to the same shel
   const box = { x: { min: 40, max: 100 }, y: { min: 80, max: 140 } }
   source.snapshot = { layoutBox: box, measuredBox: box, latestValues: {}, source: source.id }
   const panel = new HTMLProjectionNode({ opacity: 1 }, root)
-  panel.setOptions({ layoutId, crossfade: shell.props.layoutCrossfade })
+  panel.setOptions({ layoutId, crossfade: false })
   panel.mount({ style: {} })
   assert.equal(panel.resumeFrom, source)
   assert.equal(panel.snapshot.layoutBox, box)
@@ -173,7 +173,7 @@ test('Motion finds the shell snapshot on first open and returns to the same shel
   assert.equal(panel.relegate(), true)
   assert.equal(root.sharedNodes.get(layoutId).lead, source)
   assert.equal(source.isVisible, true)
-  assert.equal(panel.isVisible, false)
+  assert.equal(panel.isVisible, true, 'the modal shell must follow the shrinking return bounds')
 })
 
 test('drag replicas cannot take over the shell or artwork return destinations', () => {
@@ -189,7 +189,7 @@ test('drag replicas cannot take over the shell or artwork return destinations', 
   }
 })
 
-test('desktop artwork owns the return flight without leaving a painted modal copy', () => {
+test('the modal artwork remains projectable while the measured desktop destination is transparent', () => {
   for (const size of ['1x1', '2x1']) {
     const { buttons } = fixture(size, 6)
     const artwork = buttons[0].props.children
@@ -211,7 +211,7 @@ test('desktop artwork owns the return flight without leaving a painted modal cop
       source: source.id,
     }
     const modal = new HTMLProjectionNode({}, root)
-    modal.setOptions({ layoutId: shared.layoutId, crossfade: shared.layoutCrossfade })
+    modal.setOptions({ layoutId: shared.layoutId, crossfade: false })
     modal.mount({ style: {} })
     assert.equal(source.isVisible, false)
 
@@ -227,8 +227,11 @@ test('desktop artwork owns the return flight without leaving a painted modal cop
     modal.isPresent = false
     assert.equal(modal.relegate(), true)
     assert.equal(source.resumeFrom, modal)
-    assert.equal(source.isVisible, true, 'the desktop copy must paint the return animation')
-    assert.equal(modal.isVisible, false, 'the modal copy must not leave a stationary afterimage')
+    assert.equal(modal.isVisible, true, 'Motion must continue updating the modal artwork on exit')
+    for (const active of [true, false]) {
+      const { body } = fixture(size, 6, { folderOpen: false, sharedLayoutActive: active })
+      assert.equal(body.props.children[0].props.style.opacity, visualPolicy.folderTileOpacity(false, active))
+    }
     assert.equal(source.snapshot.layoutBox, expanded)
 
     const delta = { x: {}, y: {} }
@@ -326,7 +329,7 @@ test('preview flights use actual artwork bounds without transformed ancestors at
       buttons.forEach((button, index) => {
         const artwork = button.props.children.type(button.props.children.props)
         assert.equal(artwork.props.layoutId, undefined)
-        assert.equal(artwork.props.children[0].props.layoutCrossfade, !slots[index].visible)
+        assert.equal(artwork.props.children[0].props.layoutCrossfade, true)
         const anchor = artwork.props.children[1]
         assert.equal(anchor.type, 'label-anchor')
         assert.equal(anchor.props.artworkLayoutId, artwork.props.children[0].props.layoutId)
@@ -361,13 +364,13 @@ test('bitmap preview flights register the original image itself, never a differe
         image.props.layoutId,
         visualPolicy.getFolderChildSharedLayoutId('folder-test', `app-${index}`)
       )
-      assert.equal(image.props.layoutCrossfade, button.props.disabled)
+      assert.equal(image.props.layoutCrossfade, true)
       assert.equal(wrapper.props.layoutId, undefined)
     })
   }
 })
 
-test('header uses a shared destination with layout offsets and the same spring as the shell', () => {
+test('header keeps the complete shared bounds so controls start at the folder origin', () => {
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     const { body } = fixture(size, 6)
     const title = collect(
@@ -376,8 +379,8 @@ test('header uses a shared destination with layout offsets and the same spring a
     )[0]
     const header = title.type(title.props)
     assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('folder-test'))
-    assert.equal(header.props.layout, 'position')
-    assert.equal(header.props.layoutCrossfade, false)
+    assert.equal(header.props.layout, undefined)
+    assert.equal(header.props.layoutCrossfade, true)
     assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
     assert.equal(header.props.style.x, undefined)
     assert.equal(header.props.style.y, undefined)

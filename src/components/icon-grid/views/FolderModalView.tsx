@@ -1,7 +1,8 @@
-import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'framer-motion'
+import { AnimatePresence, cancelFrame, frame, motion, useIsPresent, useReducedMotion } from 'framer-motion'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -15,6 +16,8 @@ import { Icon } from '../../Icon'
 import { DRAG_HOLE_ID } from '../domain/slots'
 import type { FolderItem, IconItem } from '../model'
 import { getClosedFolderPreviewLayout } from './folderPreviewPolicy'
+import { mountFolderReturnArtwork } from './folderReturnArtwork'
+import { beginFolderReturnHandoff } from './folderReturnHandoff'
 import {
   FOLDER_MODAL_TRANSITION_EASING,
   FOLDER_SHARED_LAYOUT_TRANSITION,
@@ -67,6 +70,7 @@ function FolderModalPresence(props: ComponentProps<typeof motion.div>) {
   return (
     <motion.div
       {...props}
+      data-folder-exiting={!isPresent || undefined}
       inert={!isPresent}
       aria-hidden={!isPresent || undefined}
       style={{ pointerEvents: isPresent ? 'auto' : 'none' }}
@@ -79,15 +83,92 @@ function FolderModalPresence(props: ComponentProps<typeof motion.div>) {
 function FolderModalPanel({
   layoutId,
   transition,
+  clipContentDuringMotion = false,
   children,
   ...props
-}: Omit<ComponentProps<typeof motion.div>, 'children'> & { children: ReactNode }) {
+}: Omit<ComponentProps<typeof motion.div>, 'children'> & {
+  children: ReactNode
+  clipContentDuringMotion?: boolean
+}) {
   const isPresent = useIsPresent()
   const reducedMotion = useReducedMotion()
   const [settled, setSettled] = useState(false)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const returnSurfaceRef = useRef<HTMLDivElement>(null)
+  const returnMaterialRef = useRef<HTMLDivElement>(null)
+  const returnArtworkRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    const content = contentRef.current
+    const panel = shell?.parentElement
+    const surface = returnSurfaceRef.current
+    if (
+      !shell ||
+      !panel ||
+      !content ||
+      (isPresent && (!clipContentDuringMotion || reducedMotion || settled))
+    ) {
+      return
+    }
+
+    const grid = panel.closest('[data-edge-paging-viewport]')
+    const destination =
+      !isPresent && grid
+        ? Array.from(grid.querySelectorAll<HTMLElement>('[data-folder-return-shell]')).find(
+            node => node.dataset.folderReturnShell === layoutId
+          )
+        : undefined
+    const artwork = surface && destination?.parentElement && returnArtworkRef.current && !reducedMotion
+      ? mountFolderReturnArtwork(returnArtworkRef.current, content, destination.parentElement)
+      : null
+    const dialog = panel.closest<HTMLElement>('[role="dialog"]')
+    const handoff = returnMaterialRef.current && destination && dialog
+      ? beginFolderReturnHandoff(destination, returnMaterialRef.current, dialog, !!reducedMotion)
+      : null
+    const paint = (bounds: DOMRect, firstFrame = false, landing = 0) => {
+      if (surface) {
+        const box = panel.getBoundingClientRect()
+        if (!box.width || !box.height) return
+        const sx = panel.offsetWidth / box.width
+        const sy = panel.offsetHeight / box.height
+        surface.style.transform = `translate(${(bounds.left - box.left) * sx}px, ${(bounds.top - box.top) * sy}px)`
+        surface.style.width = `${bounds.width * sx}px`
+        surface.style.height = `${bounds.height * sy}px`
+        artwork?.paint(bounds, firstFrame, landing)
+      }
+      if (clipContentDuringMotion) {
+        const box = content.getBoundingClientRect()
+        if (!box.height) return
+        const localScale = content.offsetHeight / box.height
+        const top = (bounds.top - box.top) * localScale
+        const bottom = (box.bottom - bounds.bottom) * localScale
+        content.style.clipPath = `inset(${top}px -100vw ${bottom}px -100vw)`
+      }
+    }
+    // Begin at the last modal frame, including when opening was interrupted.
+    paint(shell.getBoundingClientRect(), true)
+    const sync = () => {
+      paint((destination?.isConnected ? destination : shell).getBoundingClientRect(), false, handoff?.update() ?? 0)
+    }
+    if (!reducedMotion) frame.postRender(sync, true)
+    return () => {
+      cancelFrame(sync)
+      handoff?.dispose()
+      artwork?.dispose()
+      content.style.clipPath = ''
+    }
+  }, [clipContentDuringMotion, isPresent, layoutId, reducedMotion, settled])
+
+  const material = (
+    <div className="launchpad-glass-panel-strong launchpad-material-surface absolute inset-0 rounded-[inherit]" />
+  )
+
   return (
     <motion.div
       {...props}
+      data-folder-content-clip={clipContentDuringMotion ? 'true' : undefined}
       data-folder-motion={!isPresent ? 'closing' : settled || reducedMotion ? 'open' : 'opening'}
     >
       <motion.div
@@ -97,14 +178,32 @@ function FolderModalPanel({
         transition={transition}
         onLayoutAnimationStart={() => setSettled(false)}
         onLayoutAnimationComplete={() => setSettled(true)}
-        className="launchpad-folder-shell pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+        ref={shellRef}
+        className="launchpad-folder-shell pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[inherit]"
         style={{ borderRadius: props.style?.borderRadius }}
       >
-        <div className="launchpad-glass-panel-strong launchpad-material-surface absolute inset-0 rounded-[inherit]" />
+        {isPresent ? material : null}
       </motion.div>
-      <div data-folder-exit-content style={{ pointerEvents: isPresent ? undefined : 'none' }}>
+      <div
+        data-folder-exit-content
+        className="relative z-10"
+        ref={contentRef}
+        style={{ pointerEvents: isPresent ? undefined : 'none' }}
+      >
         {children}
       </div>
+      {!isPresent && (
+        <div
+          ref={returnSurfaceRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-0 z-0 h-full w-full rounded-[inherit]"
+        >
+          <div ref={returnMaterialRef} className="folder-return-material absolute inset-0 rounded-[inherit]">
+            {material}
+          </div>
+          <div ref={returnArtworkRef} className="absolute inset-0" style={{ clipPath: 'inset(0 -100vw)' }} />
+        </div>
+      )}
     </motion.div>
   )
 }
@@ -319,12 +418,13 @@ export function FolderModalView({
   const folderGridContentHeight =
     folderRowCount * folderItemHeight + Math.max(0, folderRowCount - 1) * GRID_GAP
   const folderScrolls = folderGridContentHeight > folderViewportMaxHeight
+  const scrollPanelHeight = folderViewportMaxHeight + PANEL_PADDING * 2
 
   return (
     <>
       <motion.div
         aria-hidden="true"
-        className="launchpad-overlay-backdrop pointer-events-none absolute inset-0 z-40"
+        className="launchpad-overlay-backdrop pointer-events-none absolute inset-0 z-[45]"
         initial={clearBackdrop}
         animate={openFolder ? blurredBackdrop : clearBackdrop}
         transition={backdropTransition}
@@ -340,7 +440,7 @@ export function FolderModalView({
           <FolderModalPresence
             key={openFolder.id}
             data-folder-modal="true"
-            className="absolute inset-0 z-40 flex items-center justify-center"
+            className="absolute inset-0 z-[45] flex items-center justify-center"
             initial={false}
             animate={{ opacity: 1 }}
             exit={{ opacity: 1 }}
@@ -367,8 +467,10 @@ export function FolderModalView({
             >
               {/* Title bar - name centered, X button right-aligned, same width as panel */}
               <motion.div
+                // Keep the full shared bounds animation: the title and close control
+                // must expand out of the folder's source position together.
+                data-folder-modal-header
                 layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
-                layout="position"
                 layoutCrossfade={false}
                 transition={
                   prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
@@ -439,6 +541,7 @@ export function FolderModalView({
                 transition={
                   prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
                 }
+                clipContentDuringMotion={folderScrolls}
                 data-icon
                 ref={node => {
                   folderPanelRef.current = node
@@ -446,34 +549,53 @@ export function FolderModalView({
                     if (folderPanelRef.current === node) folderPanelRef.current = null
                   }
                 }}
-                className="launchpad-folder-panel relative p-5"
+                className={`launchpad-folder-panel relative px-5 ${folderScrolls ? 'py-0' : 'py-5'}`}
                 style={{
                   width: `${panelWidth}px`,
                   maxHeight: `min(80vh, ${maxModalHeight}px)`,
+                  ...(folderScrolls ? { height: `${scrollPanelHeight}px` } : {}),
                   borderRadius: scaledRadius(32),
                 }}
                 onPointerDown={onPanelPointerDown}
                 onClick={onPanelClick}
               >
-                <div className="folder-modal-contents relative flex max-h-full flex-col">
+                <div
+                  className={`folder-modal-contents relative flex max-h-full flex-col ${
+                    folderScrolls ? 'h-full' : ''
+                  }`}
+                >
                   <p className="sr-only" aria-live="polite">
                     {translate('文件夹共 {count} 项，可滚动浏览', { count: folderItemCount })}
                   </p>
-                  <NativeScrollArea asChild>
-                    <motion.div
-                      layoutScroll
-                      ref={node => {
-                        folderGridContainerRef.current = node
-                        return () => {
-                          if (folderGridContainerRef.current === node)
-                            folderGridContainerRef.current = null
-                        }
-                      }}
-                      data-folder-scrollable={folderScrolls ? 'true' : undefined}
-                      className="folder-modal-scroll -mr-5 overflow-x-hidden overflow-y-auto"
-                      style={{ maxHeight: `calc(min(80vh, ${maxModalHeight}px) - 48px)` }}
-                      onKeyDown={handleFolderGridKeyDown}
-                    >
+                  <div
+                    className={`folder-modal-viewport ${
+                      folderScrolls ? 'folder-modal-viewport-scrollable' : ''
+                    }`}
+                    style={{
+                      height: folderScrolls ? `${scrollPanelHeight}px` : undefined,
+                      maxHeight: folderScrolls
+                        ? `${scrollPanelHeight}px`
+                        : `calc(min(80vh, ${maxModalHeight}px) - 48px)`,
+                    }}
+                  >
+                    <NativeScrollArea asChild>
+                      <motion.div
+                        layoutScroll
+                        ref={node => {
+                          folderGridContainerRef.current = node
+                          return () => {
+                            if (folderGridContainerRef.current === node)
+                              folderGridContainerRef.current = null
+                          }
+                        }}
+                        data-folder-scrollable={folderScrolls ? 'true' : undefined}
+                        className="folder-modal-scroll -mr-5 overflow-x-hidden overflow-y-auto"
+                        style={{
+                          height: '100%',
+                          maxHeight: '100%',
+                        }}
+                        onKeyDown={handleFolderGridKeyDown}
+                      >
                       <div
                         ref={node => {
                           folderGridRef.current = node
@@ -481,7 +603,9 @@ export function FolderModalView({
                             if (folderGridRef.current === node) folderGridRef.current = null
                           }
                         }}
-                        className="grid content-start justify-items-center gap-2"
+                        className={`grid content-start justify-items-center gap-2 ${
+                          folderScrolls ? 'py-5' : ''
+                        }`}
                         style={{
                           gridTemplateColumns: `repeat(${Math.max(1, folderColumns)}, ${folderItemWidth}px)`,
                         }}
@@ -522,6 +646,7 @@ export function FolderModalView({
                                 }
                               }}
                               data-folder-grid-item
+                              data-folder-preview-visible={visiblePreviewKeys.has(item.key) || undefined}
                               data-folder-rank={index}
                               className={`relative touch-none ${
                                 hiddenItem ? 'pointer-events-none opacity-0' : 'opacity-100'
@@ -549,8 +674,9 @@ export function FolderModalView({
                           )
                         })}
                       </div>
-                    </motion.div>
-                  </NativeScrollArea>
+                      </motion.div>
+                    </NativeScrollArea>
+                  </div>
                 </div>
               </FolderModalPanel>
             </div>

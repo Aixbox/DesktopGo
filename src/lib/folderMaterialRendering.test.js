@@ -119,7 +119,7 @@ test('search focus and filter-button states remain available with the new surfac
 test('folder hover, drag and landing wrappers keep live backdrop sampling available', () => {
   const wrapperSelectors = [
     "[data-folder-material='coloros'] .folder-tile-body",
-    "[data-folder-material='coloros'] .launchpad-dock-motion:has(.folder-icon-surface[data-item-focus-visual])",
+    "[data-folder-material='coloros'] .launchpad-dock-motion:has([data-item-focus-visual])",
     "[data-folder-material='coloros'] .launchpad-drag-ghost:has(.folder-icon-surface)",
     "[data-folder-material='coloros'] .launchpad-drop-flight:has(.folder-icon-surface)",
   ]
@@ -162,8 +162,7 @@ test('folder hover, drag and landing wrappers keep live backdrop sampling availa
 
 test('projected folder surfaces never lag behind Motion through a CSS geometry transition', () => {
   for (const selector of [
-    "[data-folder-material='coloros'] .folder-icon-surface[data-folder-body-hitbox]",
-    "[data-folder-material='coloros'] .folder-icon-surface[data-item-focus-visual]",
+    "[data-folder-material='coloros'] [data-folder-tile-material]",
   ]) {
     const rule = material.nodes.find(
       node => node.selector && postcss.list.comma(node.selector).includes(selector)
@@ -173,9 +172,17 @@ test('projected folder surfaces never lag behind Motion through a CSS geometry t
     assert.deepEqual(properties, ['background-color', 'border-color', 'box-shadow'])
     assert.equal(declaration(rule, 'backdrop-filter'), undefined)
   }
+  const modalSurfaceSelector =
+    "[data-folder-material='coloros'] [data-folder-modal='true'] .launchpad-material-surface"
+  const modalSurface = material.nodes.find(node => node.selector === modalSurfaceSelector)
+  assert.ok(modalSurface)
+  assert.deepEqual(
+    postcss.list.comma(declaration(modalSurface, 'transition-property').value),
+    ['background-color', 'border-color', 'box-shadow']
+  )
 })
 
-test('folder entry hides transient scrollbars without changing the reserved grid width', () => {
+test('folder entry keeps moving artwork visible without changing the reserved grid width', () => {
   const moving = globals.nodes.find(
     node =>
       node.selector ===
@@ -186,13 +193,27 @@ test('folder entry hides transient scrollbars without changing the reserved grid
     'visible',
     'the shared artwork must not be clipped during its flight'
   )
-  const movingScrollable = globals.nodes.find(
+  const movingViewport = globals.nodes.find(
     node =>
-      node.selector?.replace(/\s+/g, ' ').trim() ===
-      ".launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll[data-folder-scrollable='true']"
+      node.selector ===
+      ".launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-viewport-scrollable"
   )
-  assert.equal(declaration(movingScrollable, 'overflow-y')?.value, 'auto')
-  assert.equal(declaration(movingScrollable, 'overflow-x')?.value, 'hidden')
+  assert.equal(declaration(movingViewport, 'width')?.value, 'calc(100% + 200vw)')
+  assert.equal(declaration(movingViewport, 'margin-left')?.value, '-100vw')
+  assert.equal(declaration(movingViewport, 'padding-inline')?.value, '100vw')
+  const staticViewport = globals.nodes.find(
+    node => node.selector === '.folder-modal-viewport-scrollable'
+  )
+  assert.equal(declaration(staticViewport, 'overflow')?.value, 'hidden')
+  assert.equal(
+    globals.nodes.some(
+      node =>
+        node.selector?.replace(/\s+/g, ' ').trim() ===
+        ".launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll[data-folder-scrollable='true']"
+    ),
+    false,
+    'long folders must not add a horizontal clip during the shared flight'
+  )
   const thumb = globals.nodes.find(
     node => node.selector === '.folder-modal-scroll::-webkit-scrollbar-thumb'
   )

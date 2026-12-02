@@ -234,7 +234,7 @@ export function FolderHeaderAnchor({
     <motion.span
       aria-hidden="true"
       layoutId={getFolderHeaderSharedLayoutId(folderId)}
-      layoutCrossfade={false}
+      layoutCrossfade
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
       className="pointer-events-none absolute"
       style={{ width: size, height: size, opacity: 0 }}
@@ -272,6 +272,7 @@ function FolderPreviewArtwork({
         <motion.span
           aria-hidden="true"
           data-folder-hidden-artwork-anchor
+          data-folder-return-artwork={layoutId}
           layoutId={layoutId}
           layoutCrossfade
           transition={transition}
@@ -301,8 +302,9 @@ function FolderPreviewArtwork({
     return (
       <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
         <motion.img
+          data-folder-return-artwork={layoutId}
           layoutId={layoutId}
-          layoutCrossfade={false}
+          layoutCrossfade
           transition={transition}
           src={icon.icon_base64}
           alt=""
@@ -330,8 +332,9 @@ function FolderPreviewArtwork({
   return (
     <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
       <motion.span
+        data-folder-return-artwork={layoutId}
         layoutId={layoutId}
-        layoutCrossfade={false}
+        layoutCrossfade
         transition={transition}
         className="flex items-center justify-center text-foreground/70"
         style={{ width: artworkSize, height: artworkSize }}

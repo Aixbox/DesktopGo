@@ -6,6 +6,8 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as gridTypes from '../../../types/index.ts'
 import * as visualPolicy from './folderVisualPolicy.ts'
+import * as returnArtwork from './folderReturnArtwork.ts'
+import * as returnHandoff from './folderReturnHandoff.ts'
 import * as previewPolicy from './folderPreviewPolicy.ts'
 import * as iconMetrics from './iconTileMetrics.ts'
 import * as slots from '../domain/slots.ts'
@@ -23,6 +25,7 @@ const react = {
   useRef: value => ({ current: value }),
   useState: value => [value, noop],
   useEffect: noop,
+  useLayoutEffect: noop,
 }
 const modules = {
   react,
@@ -52,6 +55,8 @@ const modules = {
   '@/components/ui/input': { Input: 'input' },
   '../../../types': gridTypes,
   './folderVisualPolicy': visualPolicy,
+  './folderReturnArtwork': returnArtwork,
+  './folderReturnHandoff': returnHandoff,
   './folderPreviewPolicy': previewPolicy,
   './iconTileMetrics': iconMetrics,
   '../domain/widgetResize': widgetResize,
@@ -228,6 +233,40 @@ test('long folders keep a clipped scroll viewport throughout the shared flight',
   assert.equal(scroll.props['data-folder-scrollable'], 'true')
 })
 
+test('scrollable folders move vertical padding into the scroll content while keeping frame height', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps()
+  const icons = Array.from({ length: 40 }, (_, index) => ({
+    kind: 'icon',
+    key: `app-${index}`,
+    icon: {},
+  }))
+  const tree = nodes(
+    View({
+      ...props,
+      openFolder: { ...props.openFolder, children: icons },
+      folderRenderOrder: icons.map(icon => icon.key),
+      folderItemById: new Map(icons.map(icon => [icon.key, icon])),
+    })
+  )
+  const panel = tree.find(node => node.props.className?.includes('launchpad-folder-panel'))
+  assert.match(panel.props.className, /\bpx-5\b/)
+  assert.match(panel.props.className, /\bpy-0\b/)
+  assert.equal(panel.props.style.height, '472px')
+  const contents = tree.find(node => node.props.className?.includes('folder-modal-contents'))
+  assert.match(contents.props.className, /\bh-full\b/)
+  const viewport = tree.find(node =>
+    node.props.className?.includes('folder-modal-viewport-scrollable')
+  )
+  assert.equal(viewport.props.style.height, '472px')
+  const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))
+  assert.equal(scroll.props.style.height, '100%')
+  const grid = tree.find(node => node.props.className?.includes('grid content-start'))
+  assert.match(grid.props.className, /\bpy-5\b/)
+  const panelMotion = tree.find(node => node.props['data-folder-content-clip'] === 'true')
+  assert.ok(panelMotion)
+})
+
 test('the material shell shares its flight while content keeps independent viewport coordinates', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
@@ -242,6 +281,10 @@ test('the material shell shares its flight while content keeps independent viewp
   const shell = contents.find(node => node.props.className?.includes('launchpad-folder-shell'))
   assert.equal(shell.props.layoutId, visualPolicy.getFolderSharedLayoutId('a'))
   assert.equal(shell.props.layoutCrossfade, false)
+  assert.match(shell.props.className, /\bz-0\b/)
+  const exitContent = contents.find(node => node.props['data-folder-exit-content'])
+  assert.match(exitContent.props.className, /\brelative\b/)
+  assert.match(exitContent.props.className, /\bz-10\b/)
   assert.equal(shell.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
   assert.ok(!nodes(shell).some(node => node.type === 'icon'))
   assert.ok(nodes(panel).some(node => node.type === 'icon'))
@@ -317,15 +360,118 @@ test('panel scroll phase follows layout completion, interruption and reduced mot
   }
 })
 
-test('the shared header moves name and close button without scaling either control', () => {
+test('closing folders paint the material and clip tall content to the same projected return bounds', t => {
+  const View = loadView('FolderModalView')
+  const dialog = nodes(View(folderModalProps())).find(node => node.props.role === 'dialog')
+  const panel = dialog.props.children[1]
+  const motion = modules['framer-motion']
+  let layoutEffect, afterRender
+  t.mock.method(react, 'useLayoutEffect', callback => {
+    layoutEffect = callback
+  })
+  motion.frame = {
+    postRender: callback => {
+      afterRender = callback
+    },
+  }
+  motion.cancelFrame = callback => {
+    if (afterRender === callback) afterRender = undefined
+  }
+  folderPresent = false
+  t.after(() => {
+    folderPresent = true
+    delete motion.frame
+    delete motion.cancelFrame
+  })
+  for (const scrollable of [false, true]) {
+    const [shell, content, surface] = panel.type({
+      ...panel.props,
+      clipContentDuringMotion: scrollable,
+    }).props.children
+    assert.equal(shell.props.children, null)
+    assert.match(surface.props.children[0].props.className, /folder-return-material/)
+    const box = { left: 200, width: 600, top: 100, bottom: 572, height: 472 }
+    let bounds = box
+    const properties = () => {
+      const values = new Map()
+      return { values, setProperty: values.set.bind(values), removeProperty: values.delete.bind(values) }
+    }
+    const tileStyle = properties()
+    const dialogStyle = properties()
+    const material = { parentNode: null }
+    const materialHost = { style: {}, appendChild(node) { node.parentNode = this } }
+    surface.props.children[0].props.ref.current = materialHost
+    const destination = {
+      querySelector: () => material,
+      insertBefore(node) { node.parentNode = this },
+      dataset: { folderReturnShell: panel.props.layoutId },
+      isConnected: true,
+      parentElement: { style: tileStyle },
+      offsetWidth: 64,
+      offsetHeight: 64,
+      ownerDocument: { defaultView: {
+        getComputedStyle: () => ({ transform: bounds.width === 64 ? 'none' : 'matrix' }),
+        DOMMatrixReadOnly: class { a = bounds.width / 64; d = bounds.height / 64; e = 0; f = 0 },
+      } },
+      getBoundingClientRect: () => bounds,
+    }
+    shell.props.ref.current = {
+      getBoundingClientRect: () => box, // The outgoing Motion node can stop updating.
+      parentElement: {
+        closest: selector => selector === '[role="dialog"]' ? { style: dialogStyle } : { querySelectorAll: () => [destination] },
+        getBoundingClientRect: () => box,
+        offsetWidth: 600,
+        offsetHeight: 472,
+      },
+    }
+    const layer = { style: {}, offsetHeight: 472, getBoundingClientRect: () => box }
+    const style = {}
+    surface.props.ref.current = { style }
+    content.props.ref.current = layer
+    const cleanup = layoutEffect()
+    assert.equal(style.height, '472px')
+    assert.equal(tileStyle.values.get('--folder-return-tile-opacity'), '0')
+    for (const [left, width, top, height] of [
+      [140, 380, 150, 260],
+      [30, 64, 190, 64],
+    ]) {
+      bounds = { left, width, top, height, bottom: top + height }
+      afterRender()
+      assert.equal(style.transform, `translate(${left - box.left}px, ${top - box.top}px)`)
+      assert.equal(style.width, `${width}px`)
+      assert.equal(style.height, `${height}px`)
+      assert.equal(
+        layer.style.clipPath,
+        scrollable
+          ? `inset(${top - box.top}px -100vw ${box.bottom - bounds.bottom}px -100vw)`
+          : undefined
+      )
+    }
+    assert.equal(tileStyle.values.get('--folder-return-tile-opacity'), '1')
+    assert.equal(dialogStyle.values.get('opacity'), '0')
+    cleanup()
+    assert.equal(tileStyle.values.size, 0)
+    assert.equal(dialogStyle.values.size, 0)
+    assert.equal(afterRender, undefined)
+    assert.equal(layer.style.clipPath, '')
+  }
+})
+
+test('the shared header returns the name and close button from the folder origin', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
   const dialog = tree.find(node => node.props.role === 'dialog')
   const title = dialog.props.children[0]
   assert.equal(title.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('a'))
-  assert.equal(title.props.layout, 'position')
+  assert.equal(title.props.layout, undefined)
   assert.equal(title.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
+  assert.equal(title.props.transition.type, 'spring')
+  assert.equal(title.props.transition.duration, 0.6)
+  assert.equal(title.props.transition.bounce, 0.08)
+  assert.equal(title.props.transition.stiffness, undefined)
   assert.equal(title.props.layoutCrossfade, false)
+  assert.equal(title.props.initial, undefined)
+  assert.equal(title.props.exit, undefined)
   assert.ok(nodes(title).some(node => node.props['aria-label'] === '关闭文件夹'))
   assert.match(title.props.className, /h-8/)
   const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))

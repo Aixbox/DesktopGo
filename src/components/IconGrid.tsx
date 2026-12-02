@@ -804,6 +804,7 @@ export function IconGrid({
             selectionMode={selectionMode}
             selectedSet={selectedSet}
             onToggleSelectIcon={toggleSelectIcon}
+            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             openFolderId={visibleOpenFolderId}
             bindDockContainerRef={node => {
               dockContainerRef.current = node
