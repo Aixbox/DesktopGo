@@ -123,8 +123,8 @@ test('folder shell keeps its shared layout source mounted before and during open
   assert.equal(openedShell.props.layoutId, sharedLayoutId)
   assert.equal(closedShell.props.layoutCrossfade, false)
   assert.equal(openedShell.props.layoutCrossfade, false)
-  assert.equal(closedShell.props.layout, false)
-  assert.equal(openedShell.props.layout, true)
+  assert.equal(closedShell.props.layout, undefined)
+  assert.equal(openedShell.props.layout, undefined)
 })
 
 test('folder return destinations include their offsets in layout rather than a second transform', () => {
@@ -376,6 +376,7 @@ test('header uses a shared destination with layout offsets and the same spring a
     )[0]
     const header = title.type(title.props)
     assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('folder-test'))
+    assert.equal(header.props.layout, 'position')
     assert.equal(header.props.layoutCrossfade, false)
     assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
     assert.equal(header.props.style.x, undefined)

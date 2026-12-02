@@ -891,7 +891,6 @@ export function ScrollableIconGrid({
             selectedSet={selectedSet}
             onToggleSelectIcon={toggleSelectIcon}
             openFolderId={visibleOpenFolderId}
-            activeFolderSharedLayoutIds={visibleActiveFolderSharedLayoutIds}
             bindDockContainerRef={node => {
               dockContainerRef.current = node
             }}

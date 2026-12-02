@@ -208,6 +208,26 @@ test('modal overflow classification agrees with desktop and Dock preview capacit
     }
 })
 
+test('long folders keep a clipped scroll viewport throughout the shared flight', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps()
+  const icons = Array.from({ length: 40 }, (_, index) => ({
+    kind: 'icon',
+    key: `app-${index}`,
+    icon: {},
+  }))
+  const tree = nodes(
+    View({
+      ...props,
+      openFolder: { ...props.openFolder, children: icons },
+      folderRenderOrder: icons.map(icon => icon.key),
+      folderItemById: new Map(icons.map(icon => [icon.key, icon])),
+    })
+  )
+  const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))
+  assert.equal(scroll.props['data-folder-scrollable'], 'true')
+})
+
 test('the material shell shares its flight while content keeps independent viewport coordinates', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
@@ -297,16 +317,15 @@ test('panel scroll phase follows layout completion, interruption and reduced mot
   }
 })
 
-test('name and close button move as one shared header while the viewport tracks scroll', () => {
+test('the shared header moves name and close button without scaling either control', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
   const dialog = tree.find(node => node.props.role === 'dialog')
   const title = dialog.props.children[0]
   assert.equal(title.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('a'))
+  assert.equal(title.props.layout, 'position')
   assert.equal(title.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
   assert.equal(title.props.layoutCrossfade, false)
-  assert.equal(title.props.initial, undefined)
-  assert.equal(title.props.exit, undefined)
   assert.ok(nodes(title).some(node => node.props['aria-label'] === '关闭文件夹'))
   assert.match(title.props.className, /h-8/)
   const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))

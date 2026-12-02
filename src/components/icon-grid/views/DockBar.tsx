@@ -60,7 +60,6 @@ interface DockBarProps {
   selectedSet: Set<string>
   onToggleSelectIcon: (key: string) => void
   openFolderId: string | null
-  activeFolderSharedLayoutIds: ReadonlySet<string>
   bindDockContainerRef: (node: HTMLDivElement | null) => void
   bindDockGridRef: (node: HTMLDivElement | null) => void
   bindDockSlotRef: (index: number, node: HTMLDivElement | null) => void
@@ -74,8 +73,6 @@ interface DockBarProps {
   onOpenFolder: (folderId: string) => void
   onRemoveItem: (id: string) => void
 }
-
-const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
 
 const DOCK_CONTAINER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const DOCK_CONTAINER_TRANSITION_MS = 220
@@ -151,7 +148,6 @@ export function DockBar({
   selectedSet,
   onToggleSelectIcon,
   openFolderId,
-  activeFolderSharedLayoutIds = EMPTY_SHARED_LAYOUT_IDS,
   bindDockContainerRef,
   bindDockGridRef,
   bindDockSlotRef,
@@ -705,8 +701,6 @@ export function DockBar({
                   folderPreviewFreezeTargetId === id ||
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
-              const sharedLayoutActive =
-                item?.kind === 'folder' && activeFolderSharedLayoutIds.has(item.id)
               const selectableIcon = item?.kind === 'icon'
 
               return (
@@ -852,7 +846,6 @@ export function DockBar({
                               <motion.div data-item-focus-visual
                                 layoutId={getFolderSharedLayoutId(item.id)}
                                 layoutCrossfade={false}
-                                layout={sharedLayoutActive}
                                 transition={prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
                                 className={`${DOCK_FOLDER_SURFACE_CLASS} flex items-center justify-center transition-colors duration-150 ${
                                   folderPreview || folderOpen

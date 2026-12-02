@@ -186,6 +186,31 @@ test('folder entry hides transient scrollbars without changing the reserved grid
     'visible',
     'the shared artwork must not be clipped during its flight'
   )
+  const movingScrollable = globals.nodes.find(
+    node =>
+      node.selector?.replace(/\s+/g, ' ').trim() ===
+      ".launchpad-folder-panel:not([data-folder-motion='open']) .folder-modal-scroll[data-folder-scrollable='true']"
+  )
+  assert.equal(declaration(movingScrollable, 'overflow-y')?.value, 'auto')
+  assert.equal(declaration(movingScrollable, 'overflow-x')?.value, 'hidden')
+  const thumb = globals.nodes.find(
+    node => node.selector === '.folder-modal-scroll::-webkit-scrollbar-thumb'
+  )
+  assert.equal(declaration(thumb, 'transition')?.value, 'background-color 180ms ease')
+  const hiddenThumb = globals.nodes.find(
+    node =>
+      node.selector?.replace(/\s+/g, ' ').trim() ===
+      ".launchpad-folder-panel[data-folder-motion='opening'] .folder-modal-scroll::-webkit-scrollbar-thumb, .launchpad-folder-panel[data-folder-motion='closing'] .folder-modal-scroll::-webkit-scrollbar-thumb"
+  )
+  assert.equal(declaration(hiddenThumb, 'background-color')?.value, 'transparent')
+  const settledPanel = globals.nodes.find(
+    node => node.selector === ".launchpad-folder-panel[data-folder-motion='open']"
+  )
+  assert.equal(
+    declaration(settledPanel, 'overflow')?.value,
+    'hidden',
+    'the settled panel must clip long folder content at its final bounds'
+  )
   assert.equal(
     declaration(moving, 'padding-right')?.value,
     undefined,

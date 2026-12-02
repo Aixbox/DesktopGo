@@ -42,7 +42,7 @@ interface FolderTileContentsProps {
 }
 
 export function FolderTileContents(props: FolderTileContentsProps) {
-  const { folder, metrics, folderPreview, folderOpen, sharedLayoutActive, selectionMode, rtl } =
+  const { folder, metrics, folderPreview, folderOpen, selectionMode, rtl } =
     props
   const sharedLayoutSource = props.sharedLayoutSource ?? true
   const menuFocused = useItemMenuFocused()
@@ -72,7 +72,6 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           // Motion registers shared destinations on mount, before a folder is clicked.
           layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
           layoutCrossfade={false}
-          layout={sharedLayoutActive}
           transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
           className={`${DESKTOP_FOLDER_SURFACE_CLASS} absolute left-0 top-0 z-10 ${
             folderOpen
@@ -140,6 +139,7 @@ function FolderTileTitle({
   return (
     <motion.button
       layoutId={layoutId}
+      layout="position"
       layoutCrossfade={false}
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
       type="button"

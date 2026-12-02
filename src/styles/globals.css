@@ -1255,11 +1255,43 @@ body:focus-visible {
   overflow: visible;
 }
 
+/* A large folder still needs a real viewport during the shared flight. Letting
+ * the whole grid escape while the panel grows paints rows below the final
+ * bounds before the scrollbar takes over. */
+.launchpad-folder-panel:not([data-folder-motion='open'])
+  .folder-modal-scroll[data-folder-scrollable='true'] {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Keep the shared artwork flight visible while the shell is moving. Once the
+ * shell reaches its final bounds, clip the panel so a long folder cannot paint
+ * below the viewport for the frame before the native scrollbar is restored. */
+.launchpad-folder-panel[data-folder-motion='open'] {
+  overflow: hidden;
+}
+
 /* Reserve the same gutter while artwork flies outside the viewport. Projection
  * transforms must not create transient scrollbars or displace the final grid. */
 .folder-modal-scroll {
   scrollbar-gutter: stable;
   padding-right: max(0px, calc(20px - var(--native-scrollbar-rail-size)));
+  scrollbar-color: var(--native-scrollbar-thumb-rest) transparent;
+  transition: scrollbar-color 180ms ease;
+}
+
+.folder-modal-scroll::-webkit-scrollbar-thumb {
+  transition: background-color 180ms ease;
+}
+
+.launchpad-folder-panel[data-folder-motion='opening'] .folder-modal-scroll,
+.launchpad-folder-panel[data-folder-motion='closing'] .folder-modal-scroll {
+  scrollbar-color: transparent transparent;
+}
+
+.launchpad-folder-panel[data-folder-motion='opening'] .folder-modal-scroll::-webkit-scrollbar-thumb,
+.launchpad-folder-panel[data-folder-motion='closing'] .folder-modal-scroll::-webkit-scrollbar-thumb {
+  background-color: transparent;
 }
 
 [data-launchpad-background='custom'] .launchpad-folder-panel .icon-label {

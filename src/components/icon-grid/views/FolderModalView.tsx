@@ -311,6 +311,14 @@ export function FolderModalView({
   const fittedGridWidth = folderColumns * folderItemWidth + (folderColumns - 1) * GRID_GAP
   const fittedPanelWidth = fittedGridWidth + PANEL_PADDING * 2
   const panelWidth = Math.min(fittedPanelWidth, maxModalWidth, window.innerWidth * 0.92)
+  const folderViewportMaxHeight = Math.max(
+    0,
+    Math.min(window.innerHeight * 0.8, maxModalHeight) - 48
+  )
+  const folderRowCount = Math.ceil(folderEntries.length / Math.max(1, folderColumns))
+  const folderGridContentHeight =
+    folderRowCount * folderItemHeight + Math.max(0, folderRowCount - 1) * GRID_GAP
+  const folderScrolls = folderGridContentHeight > folderViewportMaxHeight
 
   return (
     <>
@@ -360,6 +368,7 @@ export function FolderModalView({
               {/* Title bar - name centered, X button right-aligned, same width as panel */}
               <motion.div
                 layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
+                layout="position"
                 layoutCrossfade={false}
                 transition={
                   prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
@@ -460,6 +469,7 @@ export function FolderModalView({
                             folderGridContainerRef.current = null
                         }
                       }}
+                      data-folder-scrollable={folderScrolls ? 'true' : undefined}
                       className="folder-modal-scroll -mr-5 overflow-x-hidden overflow-y-auto"
                       style={{ maxHeight: `calc(min(80vh, ${maxModalHeight}px) - 48px)` }}
                       onKeyDown={handleFolderGridKeyDown}
