@@ -11,6 +11,7 @@ import {
   DESKTOP_FOLDER_SURFACE_CLASS,
   folderTileOpacity,
   FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderCloseSharedLayoutId,
   getFolderSharedLayoutId,
   getFolderHeaderSharedLayoutId,
   scaledRadius,
@@ -43,8 +44,7 @@ interface FolderTileContentsProps {
 }
 
 export function FolderTileContents(props: FolderTileContentsProps) {
-  const { folder, metrics, folderPreview, folderOpen, selectionMode, rtl } =
-    props
+  const { folder, metrics, folderPreview, folderOpen, selectionMode, rtl } = props
   const sharedLayoutSource = props.sharedLayoutSource ?? true
   const menuFocused = useItemMenuFocused()
   const reducedMotion = useReducedMotion() ?? false
@@ -57,6 +57,14 @@ export function FolderTileContents(props: FolderTileContentsProps) {
   const width = useTransform(display, m => m.shapeWidth)
   const height = useTransform(display, m => m.shapeHeight)
   const borderRadius = useTransform(display, m => scaledRadius(m.surfaceRadius))
+  const closeLeft = useTransform(
+    display,
+    m => (m.footprintWidth - m.shapeWidth) / 2 + m.shapeWidth / 2 - 16
+  )
+  const closeTop = useTransform(
+    display,
+    m => ICON_GRID_TILE_PADDING_Y + (m.bodyHeight - m.shapeHeight) / 2 + m.shapeHeight / 2 - 16
+  )
   return (
     <div
       className="folder-tile-body absolute left-0 top-0 cursor-pointer"
@@ -66,11 +74,18 @@ export function FolderTileContents(props: FolderTileContentsProps) {
         props.onOpenFolder(folder.id)
       }}
     >
-      <div className="absolute inset-0 isolate" style={{ opacity: sharedLayoutSource ? folderTileOpacity(folderOpen, props.sharedLayoutActive) : 1 }}>
+      <div
+        className="absolute inset-0 isolate"
+        style={{
+          opacity: sharedLayoutSource ? folderTileOpacity(folderOpen, props.sharedLayoutActive) : 1,
+        }}
+      >
         <FolderDropReceiver display={display} active={folderPreview} />
         <motion.div
           data-folder-body-hitbox
-          data-folder-return-shell={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
+          data-folder-return-shell={
+            sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined
+          }
           // Motion registers shared destinations on mount, before a folder is clicked.
           layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
           layoutCrossfade
@@ -80,11 +95,16 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           // that Motion also uses to project the expanded panel back to this box.
           style={{ position: 'absolute', left: x, top: y, width, height, borderRadius }}
         >
-          <div data-folder-tile-material aria-hidden="true" className={`${DESKTOP_FOLDER_SURFACE_CLASS} pointer-events-none ${
-            folderOpen
-              ? 'border-border/70 bg-background/72 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_10px_26px_rgba(15,23,42,0.14)] dark:border-white/40 dark:bg-black/40 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_10px_26px_rgba(0,0,0,0.26)]'
-              : ''
-          }`} style={{ position: 'absolute', inset: 0, borderRadius: 'inherit' }} />
+          <div
+            data-folder-tile-material
+            aria-hidden="true"
+            className={`${DESKTOP_FOLDER_SURFACE_CLASS} pointer-events-none ${
+              folderOpen
+                ? 'border-border/70 bg-background/72 shadow-[0_0_0_1px_rgba(15,23,42,0.06),0_10px_26px_rgba(15,23,42,0.14)] dark:border-white/40 dark:bg-black/40 dark:shadow-[0_0_0_1px_rgba(255,255,255,0.16),0_10px_26px_rgba(0,0,0,0.26)]'
+                : ''
+            }`}
+            style={{ position: 'absolute', inset: 0, borderRadius: 'inherit' }}
+          />
         </motion.div>
         <FolderTilePreview
           folder={folder}
@@ -96,14 +116,33 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           onOpenFolder={props.onOpenFolder}
           onLaunchIcon={props.onLaunchIcon}
         />
-        <FolderTileTitle
-          display={display}
-          layoutId={sharedLayoutSource ? getFolderHeaderSharedLayoutId(folder.id) : undefined}
-          reducedMotion={reducedMotion}
-          name={folder.name}
-          titleLineCount={props.titleLineCount}
-        />
       </div>
+      {/* Keep shared text/anchors outside the tile opacity layer so they can fly. */}
+      <FolderTileTitle
+        display={display}
+        layoutId={sharedLayoutSource ? getFolderHeaderSharedLayoutId(folder.id) : undefined}
+        reducedMotion={reducedMotion}
+        name={folder.name}
+        titleLineCount={props.titleLineCount}
+      />
+      {sharedLayoutSource ? (
+        <motion.span
+          aria-hidden="true"
+          data-folder-close-anchor
+          layoutId={getFolderCloseSharedLayoutId(folder.id)}
+          layout="position"
+          layoutCrossfade
+          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          className="pointer-events-none absolute z-30"
+          style={{
+            left: closeLeft,
+            top: closeTop,
+            width: 32,
+            height: 32,
+            opacity: 0,
+          }}
+        />
+      ) : null}
       <FolderResizeHandle
         visible={menuFocused && !folderPreview && !folderOpen}
         span={props.span}
@@ -133,28 +172,26 @@ function FolderTileTitle({
   name: string
   titleLineCount: TitleLineCount
 }) {
-  const titleX = useTransform(display, m => (m.footprintWidth - m.bodyWidth) / 2)
+  const titleX = useTransform(display, m => (m.footprintWidth - 240) / 2)
   const titleY = useTransform(
     display,
     m => ICON_GRID_TILE_PADDING_Y + m.bodyHeight + ICON_GRID_TITLE_GAP
   )
-  const titleWidth = useTransform(display, m => m.bodyWidth)
   const title = getIconGridTitleMetrics(titleLineCount)
   return (
-    <motion.button
-      // The header flight needs both position and size so its controls originate
-      // at the closed folder instead of snapping to the final panel width.
+    <motion.span
+      // Both endpoints use the same fixed bounds; Motion only changes position.
       layoutId={layoutId}
       layoutCrossfade
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
-      type="button"
-      aria-label={name}
-      title={name}
-      className="absolute left-0 top-0 z-20 flex items-start justify-center overflow-hidden rounded-md border-none bg-transparent p-0 text-center text-[11px] font-medium leading-[13px] text-foreground shadow-none transition-colors hover:text-foreground/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 active:bg-transparent"
-      style={{ left: titleX, top: titleY, width: titleWidth, height: title.height }}
+      className="pointer-events-none absolute left-0 top-0 z-20 flex h-8 w-[240px] items-center justify-center overflow-hidden"
+      style={{ left: titleX, top: titleY }}
     >
-      <span
-        className="icon-label block w-full text-[11px] leading-[13px] text-foreground drop-shadow-md"
+      <button
+        type="button"
+        aria-label={name}
+        title={name}
+        className="icon-label pointer-events-auto block max-w-full truncate rounded-md px-3 py-1 text-center text-[12px] leading-[13px] text-foreground drop-shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
         style={{
           height: title.height,
           lineHeight: `${title.lineHeight}px`,
@@ -168,7 +205,7 @@ function FolderTileTitle({
         }}
       >
         {name}
-      </span>
-    </motion.button>
+      </button>
+    </motion.span>
   )
 }

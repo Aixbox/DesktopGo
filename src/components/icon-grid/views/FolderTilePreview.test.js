@@ -230,7 +230,10 @@ test('the modal artwork remains projectable while the measured desktop destinati
     assert.equal(modal.isVisible, true, 'Motion must continue updating the modal artwork on exit')
     for (const active of [true, false]) {
       const { body } = fixture(size, 6, { folderOpen: false, sharedLayoutActive: active })
-      assert.equal(body.props.children[0].props.style.opacity, visualPolicy.folderTileOpacity(false, active))
+      assert.equal(
+        body.props.children[0].props.style.opacity,
+        visualPolicy.folderTileOpacity(false, active)
+      )
     }
     assert.equal(source.snapshot.layoutBox, expanded)
 
@@ -370,22 +373,78 @@ test('bitmap preview flights register the original image itself, never a differe
   }
 })
 
-test('header keeps the complete shared bounds so controls start at the folder origin', () => {
+test('header keeps a fixed shape while traveling from the folder label', () => {
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
-    const { body } = fixture(size, 6)
+    const { body } = fixture(size, 6, { folderOpen: true, sharedLayoutActive: true })
     const title = collect(
       body,
       node => typeof node.type === 'function' && node.props.name === '工具'
     )[0]
+    const hiddenTileLayer = body.props.children[0]
+    assert.equal(hiddenTileLayer.props.style.opacity, 0)
+    assert.ok(body.props.children.includes(title), 'shared title stays outside the tile layer')
+    assert.equal(
+      collect(hiddenTileLayer, node => node === title).length,
+      0,
+      'opening may hide the tile artwork without hiding the shared title source'
+    )
     const header = title.type(title.props)
     assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('folder-test'))
     assert.equal(header.props.layout, undefined)
     assert.equal(header.props.layoutCrossfade, true)
     assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
-    assert.equal(header.props.style.x, undefined)
-    assert.equal(header.props.style.y, undefined)
+    assert.match(header.props.className, /w-\[240px\]/)
+    assert.match(header.props.className, /h-8/)
     assert.ok(Number.isFinite(header.props.style.left))
     assert.ok(Number.isFinite(header.props.style.top))
+  }
+})
+
+test('folder title projection translates both ways without scaling its fixed bounds', () => {
+  const layoutId = visualPolicy.getFolderHeaderSharedLayoutId('flight')
+  const closed = { x: { min: 100, max: 340 }, y: { min: 300, max: 332 } }
+  const expanded = { x: { min: 380, max: 620 }, y: { min: 180, max: 212 } }
+  for (const [from, to] of [
+    [closed, expanded],
+    [expanded, closed],
+  ]) {
+    const root = new HTMLProjectionNode({}, null)
+    const source = new HTMLProjectionNode({}, root)
+    source.setOptions({ layoutId, crossfade: true })
+    source.mount({ style: {} })
+    source.layout = { layoutBox: from, source: source.id }
+    source.snapshot = {
+      layoutBox: from,
+      measuredBox: from,
+      latestValues: {},
+      source: source.id,
+    }
+
+    const target = new HTMLProjectionNode({}, root)
+    target.setOptions({ layoutId, crossfade: true })
+    target.mount({ style: {} })
+    target.layout = { layoutBox: to, source: target.id }
+    target.snapshot = {
+      layoutBox: to,
+      measuredBox: to,
+      latestValues: {},
+      source: target.id,
+    }
+    const delta = { x: {}, y: {} }
+    calcBoxDelta(delta, to, from)
+    target.setAnimationOrigin(delta)
+
+    for (const progress of [0, 250, 500, 750, 1000]) {
+      target.mixTargetDelta(progress)
+      assert.equal(target.targetDelta.x.scale, 1)
+      assert.equal(target.targetDelta.y.scale, 1)
+      if (progress === 250) {
+        assert.notEqual(target.targetDelta.x.translate, 0)
+        assert.notEqual(target.targetDelta.y.translate, 0)
+      }
+    }
+    assert.equal(target.targetDelta.x.translate, 0)
+    assert.equal(target.targetDelta.y.translate, 0)
   }
 })
 
@@ -429,6 +488,27 @@ for (const size of ['1x2', '2x1', '2x2']) {
   }
 }
 
+test('close-control return anchors stay fixed-size and centered on every folder shell', () => {
+  for (const size of ['1x1', '1x2', '2x1', '2x2']) {
+    const { body, props } = fixture(size, 6)
+    const close = collect(body, node => node.props['data-folder-close-anchor'])[0]
+    assert.equal(close.props.layoutId, visualPolicy.getFolderCloseSharedLayoutId('folder-test'))
+    assert.equal(close.props.layout, 'position')
+    assert.equal(close.props.layoutCrossfade, true)
+    assert.equal(close.props.style.width, 32)
+    assert.equal(close.props.style.height, 32)
+    assert.equal(close.props.style.opacity, 0)
+    assert.equal(
+      close.props.style.left + close.props.style.width / 2,
+      props.metrics.footprintWidth / 2
+    )
+    assert.equal(
+      close.props.style.top + close.props.style.height / 2,
+      types.ICON_GRID_TILE_PADDING_Y + props.metrics.bodyHeight / 2
+    )
+  }
+})
+
 test('compact folder miniatures and selection mode never launch applications', () => {
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     const { body, buttons, events } = fixture(size, 12, { selectionMode: size !== '1x1' })
@@ -453,8 +533,13 @@ test('folder gaps, unused stack positions and the title keep opening the folder'
       node => typeof node.type === 'function' && node.props.name === '工具'
     )
     const title = titleComponent.type(titleComponent.props)
-    assert.equal(title.type, 'button')
-    assert.equal(title.props['aria-label'], '工具')
-    assert.equal(title.props.onClick, undefined, 'title clicks bubble to the folder body')
+    assert.equal(title.type, 'span')
+    assert.equal(title.props.children.type, 'button')
+    assert.equal(title.props.children.props['aria-label'], '工具')
+    assert.equal(
+      title.props.children.props.onClick,
+      undefined,
+      'title clicks bubble to the folder body'
+    )
   }
 })

@@ -1,4 +1,11 @@
-import { AnimatePresence, cancelFrame, frame, motion, useIsPresent, useReducedMotion } from 'framer-motion'
+import {
+  AnimatePresence,
+  cancelFrame,
+  frame,
+  motion,
+  useIsPresent,
+  useReducedMotion,
+} from 'framer-motion'
 import {
   useCallback,
   useEffect,
@@ -22,6 +29,7 @@ import {
   FOLDER_MODAL_TRANSITION_EASING,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderChildSharedLayoutId,
+  getFolderCloseSharedLayoutId,
   getFolderSharedLayoutId,
   getFolderHeaderSharedLayoutId,
   scaledRadius,
@@ -120,13 +128,15 @@ function FolderModalPanel({
             node => node.dataset.folderReturnShell === layoutId
           )
         : undefined
-    const artwork = surface && destination?.parentElement && returnArtworkRef.current && !reducedMotion
-      ? mountFolderReturnArtwork(returnArtworkRef.current, content, destination.parentElement)
-      : null
+    const artwork =
+      surface && destination?.parentElement && returnArtworkRef.current && !reducedMotion
+        ? mountFolderReturnArtwork(returnArtworkRef.current, content, destination.parentElement)
+        : null
     const dialog = panel.closest<HTMLElement>('[role="dialog"]')
-    const handoff = returnMaterialRef.current && destination && dialog
-      ? beginFolderReturnHandoff(destination, returnMaterialRef.current, dialog, !!reducedMotion)
-      : null
+    const handoff =
+      returnMaterialRef.current && destination && dialog
+        ? beginFolderReturnHandoff(destination, returnMaterialRef.current, dialog, !!reducedMotion)
+        : null
     const paint = (bounds: DOMRect, firstFrame = false, landing = 0) => {
       if (surface) {
         const box = panel.getBoundingClientRect()
@@ -150,7 +160,11 @@ function FolderModalPanel({
     // Begin at the last modal frame, including when opening was interrupted.
     paint(shell.getBoundingClientRect(), true)
     const sync = () => {
-      paint((destination?.isConnected ? destination : shell).getBoundingClientRect(), false, handoff?.update() ?? 0)
+      paint(
+        (destination?.isConnected ? destination : shell).getBoundingClientRect(),
+        false,
+        handoff?.update() ?? 0
+      )
     }
     if (!reducedMotion) frame.postRender(sync, true)
     return () => {
@@ -198,10 +212,17 @@ function FolderModalPanel({
           aria-hidden="true"
           className="pointer-events-none absolute left-0 top-0 z-0 h-full w-full rounded-[inherit]"
         >
-          <div ref={returnMaterialRef} className="folder-return-material absolute inset-0 rounded-[inherit]">
+          <div
+            ref={returnMaterialRef}
+            className="folder-return-material absolute inset-0 rounded-[inherit]"
+          >
             {material}
           </div>
-          <div ref={returnArtworkRef} className="absolute inset-0" style={{ clipPath: 'inset(0 -100vw)' }} />
+          <div
+            ref={returnArtworkRef}
+            className="absolute inset-0"
+            style={{ clipPath: 'inset(0 -100vw)' }}
+          />
         </div>
       )}
     </motion.div>
@@ -465,60 +486,62 @@ export function FolderModalView({
               tabIndex={-1}
               className="relative flex flex-col items-center focus:outline-none"
             >
-              {/* Title bar - name centered, X button right-aligned, same width as panel */}
-              <motion.div
-                // Keep the full shared bounds animation: the title and close control
-                // must expand out of the folder's source position together.
-                data-folder-modal-header
-                layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
-                layoutCrossfade={false}
-                transition={
-                  prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
-                }
-                className="mb-2 flex h-8 shrink-0 items-center"
+              {/* The header row tracks the panel; each shared control keeps fixed bounds. */}
+              <div
+                className="relative mb-2 flex h-8 shrink-0 items-center justify-center"
                 style={{ width: `${panelWidth}px` }}
                 onPointerDown={e => e.stopPropagation()}
               >
-                {/* Spacer to balance the X button */}
-                <div className="w-8" />
-                {/* Folder name - centered */}
-                <div className="flex flex-1 justify-center">
-                  {editing ? (
-                    <Input
-                      ref={inputRef}
-                      type="text"
-                      value={editName}
-                      onChange={e => setEditName(e.target.value)}
-                      maxLength={64}
-                      onBlur={commitRename}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') commitRename()
-                        if (e.key === 'Escape') setEditing(false)
-                      }}
-                      className="h-auto w-auto border-border/55 bg-background/78 py-1 text-center font-medium text-foreground shadow-sm backdrop-blur-sm focus-visible:border-ring/70 focus-visible:ring-ring/20 dark:border-white/25 dark:bg-black/50 dark:text-white/90 dark:focus-visible:border-white/40 dark:focus-visible:ring-white/10"
-                      style={{ minWidth: '80px', maxWidth: '240px' }}
-                    />
-                  ) : (
+                {editing ? (
+                  <Input
+                    ref={inputRef}
+                    type="text"
+                    value={editName}
+                    onChange={e => setEditName(e.target.value)}
+                    maxLength={64}
+                    onBlur={commitRename}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') commitRename()
+                      if (e.key === 'Escape') setEditing(false)
+                    }}
+                    className="h-auto w-auto max-w-[240px] border-border/55 bg-background/78 py-1 text-center font-medium text-foreground shadow-sm backdrop-blur-sm focus-visible:border-ring/70 focus-visible:ring-ring/20 dark:border-white/25 dark:bg-black/50 dark:text-white/90 dark:focus-visible:border-white/40 dark:focus-visible:ring-white/10"
+                    style={{ minWidth: '80px' }}
+                  />
+                ) : (
+                  <motion.span
+                    data-folder-modal-header
+                    layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
+                    layoutCrossfade
+                    transition={
+                      prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
+                    }
+                    className="pointer-events-none z-10 flex h-8 w-[240px] shrink-0 items-center justify-center overflow-hidden"
+                  >
                     <button
                       type="button"
                       aria-label={translate('重命名文件夹 {name}', { name: openFolder.name })}
-                      className="launchpad-wallpaper-text truncate rounded-md px-3 py-1 text-sm font-medium text-foreground/90 transition-colors hover:bg-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:text-white/90 dark:hover:bg-white/10"
-                      style={{ maxWidth: '240px' }}
+                      className="launchpad-wallpaper-text pointer-events-auto block max-w-full truncate rounded-md px-3 py-1 text-center text-[12px] font-medium leading-[13px] text-foreground/90 transition-colors hover:bg-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:text-white/90 dark:hover:bg-white/10"
                       title={openFolder.name}
                       onClick={() => {
                         setEditName(openFolder.name)
                         setEditing(true)
                       }}
+                      onPointerDown={e => e.stopPropagation()}
                     >
                       {openFolder.name}
                     </button>
-                  )}
-                </div>
-                {/* Close X button */}
-                <button
+                  </motion.span>
+                )}
+                <motion.button
                   type="button"
                   aria-label={translate('关闭文件夹')}
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-background/72 text-foreground/75 transition-colors hover:bg-background/92 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:bg-white/15 dark:text-white/80 dark:hover:bg-white/25 dark:hover:text-white"
+                  layoutId={getFolderCloseSharedLayoutId(openFolder.id)}
+                  layout="position"
+                  layoutCrossfade
+                  transition={
+                    prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
+                  }
+                  className="absolute right-0 top-0 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-background/72 text-foreground/75 transition-colors hover:bg-background/92 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:bg-white/15 dark:text-white/80 dark:hover:bg-white/25 dark:hover:text-white"
                   onClick={e => {
                     e.stopPropagation()
                     onClose()
@@ -531,10 +554,10 @@ export function FolderModalView({
                     fill="currentColor"
                     className="h-3 w-3"
                   >
-                    <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" />
+                    <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 1 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" />
                   </svg>
-                </button>
-              </motion.div>
+                </motion.button>
+              </div>
 
               <FolderModalPanel
                 layoutId={sharedLayoutId}
@@ -596,84 +619,87 @@ export function FolderModalView({
                         }}
                         onKeyDown={handleFolderGridKeyDown}
                       >
-                      <div
-                        ref={node => {
-                          folderGridRef.current = node
-                          return () => {
-                            if (folderGridRef.current === node) folderGridRef.current = null
-                          }
-                        }}
-                        className={`grid content-start justify-items-center gap-2 ${
-                          folderScrolls ? 'py-5' : ''
-                        }`}
-                        style={{
-                          gridTemplateColumns: `repeat(${Math.max(1, folderColumns)}, ${folderItemWidth}px)`,
-                        }}
-                      >
-                        {folderEntries.map((entry, index) => {
-                          if (entry === null || entry === DRAG_HOLE_ID) {
-                            const showDropSlot = entry === DRAG_HOLE_ID && dragContext === 'folder'
+                        <div
+                          ref={node => {
+                            folderGridRef.current = node
+                            return () => {
+                              if (folderGridRef.current === node) folderGridRef.current = null
+                            }
+                          }}
+                          className={`grid content-start justify-items-center gap-2 ${
+                            folderScrolls ? 'py-5' : ''
+                          }`}
+                          style={{
+                            gridTemplateColumns: `repeat(${Math.max(1, folderColumns)}, ${folderItemWidth}px)`,
+                          }}
+                        >
+                          {folderEntries.map((entry, index) => {
+                            if (entry === null || entry === DRAG_HOLE_ID) {
+                              const showDropSlot =
+                                entry === DRAG_HOLE_ID && dragContext === 'folder'
+                              return (
+                                <div
+                                  key={`folder-${showDropSlot ? 'drop' : 'empty'}-${index}`}
+                                  data-folder-grid-item
+                                  className={`h-full w-full rounded-icon-tile ${
+                                    showDropSlot
+                                      ? 'border border-border/60 bg-background/35 dark:border-white/20 dark:bg-white/8'
+                                      : 'border border-transparent bg-transparent'
+                                  }`}
+                                  style={{ minHeight: `${folderItemHeight}px` }}
+                                  aria-hidden="true"
+                                />
+                              )
+                            }
+
+                            const item = folderItemById.get(entry)
+                            if (!item) return null
+                            const hiddenItem = hiddenItemIds.has(entry)
+
                             return (
                               <div
-                                key={`folder-${showDropSlot ? 'drop' : 'empty'}-${index}`}
+                                key={entry}
+                                ref={node => {
+                                  const sourceKey = `${openFolder.id}:${entry}`
+                                  if (node) {
+                                    folderTileSourceRef.current.set(entry, sourceKey)
+                                    bindFolderTileRef(entry, node)
+                                  } else if (folderTileSourceRef.current.get(entry) === sourceKey) {
+                                    folderTileSourceRef.current.delete(entry)
+                                    bindFolderTileRef(entry, null)
+                                  }
+                                }}
                                 data-folder-grid-item
-                                className={`h-full w-full rounded-icon-tile ${
-                                  showDropSlot
-                                    ? 'border border-border/60 bg-background/35 dark:border-white/20 dark:bg-white/8'
-                                    : 'border border-transparent bg-transparent'
-                                }`}
-                                style={{ minHeight: `${folderItemHeight}px` }}
-                                aria-hidden="true"
-                              />
-                            )
-                          }
-
-                          const item = folderItemById.get(entry)
-                          if (!item) return null
-                          const hiddenItem = hiddenItemIds.has(entry)
-
-                          return (
-                            <div
-                              key={entry}
-                              ref={node => {
-                                const sourceKey = `${openFolder.id}:${entry}`
-                                if (node) {
-                                  folderTileSourceRef.current.set(entry, sourceKey)
-                                  bindFolderTileRef(entry, node)
-                                } else if (folderTileSourceRef.current.get(entry) === sourceKey) {
-                                  folderTileSourceRef.current.delete(entry)
-                                  bindFolderTileRef(entry, null)
+                                data-folder-preview-visible={
+                                  visiblePreviewKeys.has(item.key) || undefined
                                 }
-                              }}
-                              data-folder-grid-item
-                              data-folder-preview-visible={visiblePreviewKeys.has(item.key) || undefined}
-                              data-folder-rank={index}
-                              className={`relative touch-none ${
-                                hiddenItem ? 'pointer-events-none opacity-0' : 'opacity-100'
-                              }`}
-                              onPointerDown={event =>
-                                onFolderTilePointerDown(event, openFolder.id, entry)
-                              }
-                              onClickCapture={onTileClickCapture}
-                              onClick={e => e.stopPropagation()}
-                            >
-                              <Icon
-                                artworkCrossfade={!visiblePreviewKeys.has(item.key)}
-                                artworkLayoutId={getFolderChildSharedLayoutId(
-                                  openFolder.id,
-                                  item.key
-                                )}
-                                icon={item.icon}
-                                selectionKey={item.key}
-                                selectionMode={selectionMode}
-                                selected={selectedSet.has(item.key)}
-                                onToggleSelect={onToggleSelectIcon}
-                                onActivate={() => onActivateIcon(item)}
-                              />
-                            </div>
-                          )
-                        })}
-                      </div>
+                                data-folder-rank={index}
+                                className={`relative touch-none ${
+                                  hiddenItem ? 'pointer-events-none opacity-0' : 'opacity-100'
+                                }`}
+                                onPointerDown={event =>
+                                  onFolderTilePointerDown(event, openFolder.id, entry)
+                                }
+                                onClickCapture={onTileClickCapture}
+                                onClick={e => e.stopPropagation()}
+                              >
+                                <Icon
+                                  artworkCrossfade={!visiblePreviewKeys.has(item.key)}
+                                  artworkLayoutId={getFolderChildSharedLayoutId(
+                                    openFolder.id,
+                                    item.key
+                                  )}
+                                  icon={item.icon}
+                                  selectionKey={item.key}
+                                  selectionMode={selectionMode}
+                                  selected={selectedSet.has(item.key)}
+                                  onToggleSelect={onToggleSelectIcon}
+                                  onActivate={() => onActivateIcon(item)}
+                                />
+                              </div>
+                            )
+                          })}
+                        </div>
                       </motion.div>
                     </NativeScrollArea>
                   </div>

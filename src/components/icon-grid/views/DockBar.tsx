@@ -29,7 +29,7 @@ import {
   getFolderChildSharedLayoutId,
   scaledRadius,
 } from './folderVisualPolicy'
-import { FolderHeaderAnchor, FolderIconVisual } from './FolderVisuals'
+import { FolderCloseAnchor, FolderHeaderAnchor, FolderIconVisual } from './FolderVisuals'
 import { DockFolderCreatePreview } from './DockFolderCreatePreview'
 import { WidgetTile } from './WidgetTile'
 import {
@@ -843,7 +843,7 @@ export function DockBar({
                             }}
                           >
                             <div
-                              className="flex items-center justify-center"
+                              className="relative flex items-center justify-center"
                               style={{ width: dockButtonSize, height: dockButtonSize, opacity: folderTileOpacity(folderOpen, activeFolderSharedLayoutIds.has(item.id)) }}
                             >
                               <motion.div data-item-focus-visual
@@ -873,7 +873,8 @@ export function DockBar({
                                   withSurface={false}
                                 />
                               </motion.div>
-                              <FolderHeaderAnchor folderId={item.id} size={singleSlotFolderMetrics.surfaceSize} reducedMotion={prefersReducedMotion} />
+                              <FolderHeaderAnchor folderId={item.id} reducedMotion={prefersReducedMotion} />
+                              <FolderCloseAnchor folderId={item.id} reducedMotion={prefersReducedMotion} />
                             </div>
                           </button>
                         </div>

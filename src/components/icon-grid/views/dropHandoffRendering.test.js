@@ -394,31 +394,52 @@ test('closing folders paint the material and clip tall content to the same proje
     let bounds = box
     const properties = () => {
       const values = new Map()
-      return { values, setProperty: values.set.bind(values), removeProperty: values.delete.bind(values) }
+      return {
+        values,
+        setProperty: values.set.bind(values),
+        removeProperty: values.delete.bind(values),
+      }
     }
     const tileStyle = properties()
     const dialogStyle = properties()
     const material = { parentNode: null }
-    const materialHost = { style: {}, appendChild(node) { node.parentNode = this } }
+    const materialHost = {
+      style: {},
+      appendChild(node) {
+        node.parentNode = this
+      },
+    }
     surface.props.children[0].props.ref.current = materialHost
     const destination = {
       querySelector: () => material,
-      insertBefore(node) { node.parentNode = this },
+      insertBefore(node) {
+        node.parentNode = this
+      },
       dataset: { folderReturnShell: panel.props.layoutId },
       isConnected: true,
       parentElement: { style: tileStyle },
       offsetWidth: 64,
       offsetHeight: 64,
-      ownerDocument: { defaultView: {
-        getComputedStyle: () => ({ transform: bounds.width === 64 ? 'none' : 'matrix' }),
-        DOMMatrixReadOnly: class { a = bounds.width / 64; d = bounds.height / 64; e = 0; f = 0 },
-      } },
+      ownerDocument: {
+        defaultView: {
+          getComputedStyle: () => ({ transform: bounds.width === 64 ? 'none' : 'matrix' }),
+          DOMMatrixReadOnly: class {
+            a = bounds.width / 64
+            d = bounds.height / 64
+            e = 0
+            f = 0
+          },
+        },
+      },
       getBoundingClientRect: () => bounds,
     }
     shell.props.ref.current = {
       getBoundingClientRect: () => box, // The outgoing Motion node can stop updating.
       parentElement: {
-        closest: selector => selector === '[role="dialog"]' ? { style: dialogStyle } : { querySelectorAll: () => [destination] },
+        closest: selector =>
+          selector === '[role="dialog"]'
+            ? { style: dialogStyle }
+            : { querySelectorAll: () => [destination] },
         getBoundingClientRect: () => box,
         offsetWidth: 600,
         offsetHeight: 472,
@@ -457,23 +478,25 @@ test('closing folders paint the material and clip tall content to the same proje
   }
 })
 
-test('the shared header returns the name and close button from the folder origin', () => {
+test('the title moves by position while the close control flies to its own destination', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
-  const dialog = tree.find(node => node.props.role === 'dialog')
-  const title = dialog.props.children[0]
+  const title = tree.find(node => node.props['data-folder-modal-header'])
   assert.equal(title.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('a'))
   assert.equal(title.props.layout, undefined)
+  assert.equal(title.props.layoutCrossfade, true)
   assert.equal(title.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
   assert.equal(title.props.transition.type, 'spring')
   assert.equal(title.props.transition.duration, 0.6)
   assert.equal(title.props.transition.bounce, 0.08)
   assert.equal(title.props.transition.stiffness, undefined)
-  assert.equal(title.props.layoutCrossfade, false)
-  assert.equal(title.props.initial, undefined)
-  assert.equal(title.props.exit, undefined)
-  assert.ok(nodes(title).some(node => node.props['aria-label'] === '关闭文件夹'))
-  assert.match(title.props.className, /h-8/)
+  assert.match(title.props.className, /w-\[240px\]/)
+  const close = tree.find(node => node.props['aria-label'] === '关闭文件夹')
+  assert.equal(close.props.layoutId, visualPolicy.getFolderCloseSharedLayoutId('a'))
+  assert.equal(close.props.layout, 'position')
+  assert.equal(close.props.layoutCrossfade, true)
+  assert.match(close.props.className, /\bh-8\b/)
+  assert.match(close.props.className, /\bw-8\b/)
   const scroll = tree.find(node => node.props.className?.includes('folder-modal-scroll'))
   assert.equal(scroll.props.layoutScroll, true)
   assert.match(scroll.props.className, /overflow-x-hidden/)

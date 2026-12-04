@@ -1251,12 +1251,6 @@ body:focus-visible {
 }
 
 /* 文件夹弹层里的名称落在浅色玻璃面板上，仍用主题前景色。 */
-/* Motion uses the tile as the return destination. Keep the corresponding
- * visible artwork on the modal layer until the handoff has finished. */
-[data-folder-exiting] [data-folder-modal-header] {
-  opacity: 1 !important;
-}
-
 [data-folder-exiting] [data-folder-preview-visible] .launchpad-icon-artwork {
   opacity: var(--launchpad-icon-opacity, 1) !important;
 }
@@ -1329,7 +1323,8 @@ body:focus-visible {
 }
 
 .launchpad-folder-panel[data-folder-motion='opening'] .folder-modal-scroll::-webkit-scrollbar-thumb,
-.launchpad-folder-panel[data-folder-motion='closing'] .folder-modal-scroll::-webkit-scrollbar-thumb {
+.launchpad-folder-panel[data-folder-motion='closing']
+  .folder-modal-scroll::-webkit-scrollbar-thumb {
   background-color: transparent;
 }
 

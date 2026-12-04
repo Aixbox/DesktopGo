@@ -845,15 +845,12 @@ test('folder handles follow focus state in either selection mode, never the sele
         span: { cols: 2, rows: 2 },
         selectionMode,
       }
-      assert.equal(FolderTileContents(props).props.children[1].props.visible, menuOpen)
-      assert.equal(
-        FolderTileContents({ ...props, folderOpen: true }).props.children[1].props.visible,
-        false
-      )
-      assert.equal(
-        FolderTileContents({ ...props, folderPreview: true }).props.children[1].props.visible,
-        false
-      )
+      const handleVisibility = folderProps =>
+        FolderTileContents(folderProps).props.children.find(child => child.type === 'Handle').props
+          .visible
+      assert.equal(handleVisibility(props), menuOpen)
+      assert.equal(handleVisibility({ ...props, folderOpen: true }), false)
+      assert.equal(handleVisibility({ ...props, folderPreview: true }), false)
     }
 })
 

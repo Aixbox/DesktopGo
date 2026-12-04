@@ -54,6 +54,7 @@ const getDesktopSingleSlotPreviewInset = (panelBase: number) =>
 
 export const getFolderSharedLayoutId = (folderId: string) => `folder-shell-${folderId}`
 export const getFolderHeaderSharedLayoutId = (folderId: string) => `folder-header-${folderId}`
+export const getFolderCloseSharedLayoutId = (folderId: string) => `folder-close-${folderId}`
 export const getFolderChildSharedLayoutId = (folderId: string, childKey: string) =>
   `folder-child-${folderId}-${childKey}`
 export const getFolderChildLabelLayoutId = (artworkLayoutId: string) => `${artworkLayoutId}-label`

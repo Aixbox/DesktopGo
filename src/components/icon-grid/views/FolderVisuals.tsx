@@ -18,6 +18,7 @@ import {
   FOLDER_PREVIEW_TOP_OFFSET,
   FOLDER_SURFACE_CLASS,
   FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderCloseSharedLayoutId,
   getFolderHeaderSharedLayoutId,
   FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
   FOLDER_PREVIEW_ICON_SCALE,
@@ -220,14 +221,12 @@ interface FolderIconVisualProps {
   withSurface?: boolean
 }
 
-/** Dock folders have no caption, but the modal header still needs a return destination. */
+/** Keep the folder name and close control on independent, fixed-size flight paths. */
 export function FolderHeaderAnchor({
   folderId,
-  size,
   reducedMotion,
 }: {
   folderId: string
-  size: number
   reducedMotion: boolean
 }) {
   return (
@@ -237,7 +236,45 @@ export function FolderHeaderAnchor({
       layoutCrossfade
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
       className="pointer-events-none absolute"
-      style={{ width: size, height: size, opacity: 0 }}
+      style={{
+        left: '50%',
+        top: '50%',
+        width: 240,
+        height: 32,
+        opacity: 0,
+        marginLeft: -120,
+        marginTop: -16,
+      }}
+    />
+  )
+}
+
+/** The Dock close-control destination sits at the center of its folder icon. */
+export function FolderCloseAnchor({
+  folderId,
+  reducedMotion,
+}: {
+  folderId: string
+  reducedMotion: boolean
+}) {
+  return (
+    <motion.span
+      aria-hidden="true"
+      data-folder-close-anchor
+      layoutId={getFolderCloseSharedLayoutId(folderId)}
+      layout="position"
+      layoutCrossfade
+      transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+      className="pointer-events-none absolute"
+      style={{
+        left: '50%',
+        top: '50%',
+        width: 32,
+        height: 32,
+        opacity: 0,
+        marginLeft: -16,
+        marginTop: -16,
+      }}
     />
   )
 }
