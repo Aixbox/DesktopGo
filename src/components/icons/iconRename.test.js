@@ -40,9 +40,11 @@ const renamed = {
   path: 'C:\\Entries\\新名称.lnk',
   name: '新名称',
   target_path: original.target_path,
+  item_type: 'shortcut',
+  refresh_icon: false,
 }
 
-function storeHarness(rename = async () => [renamed]) {
+function storeHarness(rename = async () => [renamed], refresh = async () => []) {
   const calls = []
   const saved = []
   const { useIconStore: store } = load('../../stores/iconStore.ts', {
@@ -51,6 +53,7 @@ function storeHarness(rename = async () => [renamed]) {
       invoke: async (command, args) => {
         calls.push({ command, args })
         if (command === 'show_shell_context_menu') return 'rename'
+        if (command === 'get_icons') return refresh()
         assert.equal(command, 'rename_icon_entry')
         return rename(args)
       },
@@ -137,7 +140,7 @@ test('native menu rename opens the editor with the source filename, not a custom
   const editor = editorHarness(store)
   await store.getState().showShellContextMenu(original)
   assert.equal(editor.render().isRenaming, true)
-  assert.equal(editor.render().draftName, 'Original')
+  assert.equal(editor.render().draftName, 'Original.lnk')
   assert.equal(store.getState().renameTriggerPath, null)
   assert.equal(calls.length, 1)
 })
@@ -191,7 +194,7 @@ test('Enter plus blur submits once; the pending editor closes only after success
   )
   const editor = editorHarness(store)
   await store.getState().showShellContextMenu(original)
-  editor.render().setDraftName('新名称')
+  editor.render().setDraftName('新名称.lnk')
   const active = editor.render()
   active.handleInputKeyDown(key('Enter'))
   await active.commitRename()
@@ -204,8 +207,8 @@ test('Enter plus blur submits once; the pending editor closes only after success
   assert.equal(editor.render().isSaving, false)
 })
 
-test('Escape, unchanged names and empty names cancel without filesystem calls', async () => {
-  for (const draft of ['Original', '', '   ', 'escape']) {
+test('Escape and unchanged names cancel without filesystem calls', async () => {
+  for (const draft of ['Original.lnk', 'escape']) {
     const { store, calls } = storeHarness()
     const editor = editorHarness(store)
     await store.getState().showShellContextMenu(original)
@@ -216,6 +219,44 @@ test('Escape, unchanged names and empty names cancel without filesystem calls', 
     assert.equal(calls.length, 1)
     assert.equal(editor.render().isRenaming, false)
   }
+})
+
+test('invalid input reaches Windows validation verbatim and stays editable on failure', async () => {
+  const { store, calls } = storeHarness(async () => {
+    throw 'Windows 文件名不能以空格结尾。'
+  })
+  const editor = editorHarness(store)
+  await store.getState().showShellContextMenu(original)
+  editor.render().setDraftName('Original.txt ')
+  await editor.render().commitRename()
+  assert.equal(calls[1].args.name, 'Original.txt ')
+  assert.equal(editor.render().isRenaming, true)
+  assert.equal(editor.render().draftName, 'Original.txt ')
+  assert.equal(editor.errors[0][0], 'Windows 文件名不能以空格结尾。')
+  assert.equal(store.getState().icons[0], original)
+})
+
+test('removing an extension updates the stored file type and refreshes automatic artwork', async () => {
+  const updated = {
+    ...original,
+    path: 'C:\\Entries\\Original',
+    name: 'Original',
+    target_path: 'C:\\Entries\\Original',
+    item_type: 'file',
+    icon_base64: 'refreshed-artwork',
+  }
+  const { store, calls } = storeHarness(
+    async () => [{ ...updated, old_path: original.path, refresh_icon: true }],
+    async () => [updated]
+  )
+  const editor = editorHarness(store)
+  await store.getState().showShellContextMenu(original)
+  editor.render().setDraftName('Original')
+  await editor.render().commitRename()
+  assert.equal(calls[1].args.name, 'Original')
+  assert.equal(calls[2].command, 'get_icons')
+  assert.equal(store.getState().icons[0], updated)
+  assert.deepEqual(store.getState().selectedIconKeys, [original.id])
 })
 
 test('failed rename keeps the draft editable, reports the error and allows retry', async () => {
@@ -269,7 +310,7 @@ test('wrapped .url uses the real source for the native menu, editor and updated 
   await store.getState().showShellContextMenu(urlIcon)
   assert.equal(calls[0].args.path, urlIcon.target_path)
   assert.equal(editor.render().draftName, 'Original.url')
-  editor.render().setDraftName('Renamed')
+  editor.render().setDraftName('Renamed.url')
   await editor.render().commitRename()
   const updated = store.getState().icons[0]
   assert.equal(updated.target_path, 'D:\\Files\\Renamed.url')

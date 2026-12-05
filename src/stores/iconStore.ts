@@ -457,9 +457,10 @@ export const useIconStore = create<IconStore>((set, get) => ({
       Array<
         Pick<
           DesktopIcon,
-          'id' | 'name' | 'path' | 'target_path' | 'shell_path' | 'working_directory'
+          'id' | 'name' | 'path' | 'target_path' | 'shell_path' | 'working_directory' | 'item_type'
         > & {
           old_path: string
+          refresh_icon: boolean
         }
       >
     >('rename_icon_entry', { id: icon.id, name })
@@ -468,7 +469,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
     set(state => {
       const customNames = { ...state.customNames }
       const updates = new Map(
-        renamed.map(({ old_path, ...item }) => {
+        renamed.map(({ old_path, refresh_icon: _refreshIcon, ...item }) => {
           if (item.id === icon.id) {
             delete customNames[old_path]
             delete customNames[item.path]
@@ -476,7 +477,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
             customNames[item.path] = customNames[old_path]
             delete customNames[old_path]
           }
-          return [item.id, item]
+          return [item.id, item] as const
         })
       )
       return {
@@ -489,6 +490,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
     void saveCustomNames(get().customNames).catch(error => {
       console.error('Failed to persist custom names after file rename:', error)
     })
+    if (renamed.some(item => item.refresh_icon)) await get().fetchIcons()
   },
 
   requestIconEdit: (icon: DesktopIcon) => {

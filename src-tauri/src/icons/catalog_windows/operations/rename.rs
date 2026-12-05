@@ -1,12 +1,13 @@
 use std::path::{Path, PathBuf};
 
-use windows::core::HSTRING;
+use windows::core::{HRESULT, HSTRING};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
 use windows::Win32::UI::Shell::{
     SHChangeNotify, SHCNE_RENAMEFOLDER, SHCNE_RENAMEITEM, SHCNF_PATHW,
 };
 
-use super::super::item::stable_item_key;
+use super::super::item::{scan_existing_item, stable_item_key};
 use super::super::shell_entry::shell_entry_path;
 use super::super::source::IconSource;
 use super::super::storage::{load_icon_library_snapshot, write_icon_snapshot};
@@ -45,12 +46,16 @@ fn rename_entry(
         return Err("源文件不存在，或此图标没有可重命名的本地文件。".to_string());
     }
     let is_directory = source.is_dir();
-    let destination = renamed_path(source, name, is_directory)?;
-    let updated = updated_snapshot(snapshot, index, source, &destination, is_directory)?;
+    let destination = renamed_path(source, name)?;
+    let extension_changed = !is_directory && file_extension_changed(source, &destination);
+    let mut updated = updated_snapshot(snapshot, index, source, &destination, is_directory)?;
     let rewrites = prepare_rewrites(snapshot, &updated, entry_dir)?;
     let moved = source.as_os_str() != destination.as_os_str();
     if moved {
         move_without_replacing(source, &destination)?;
+    }
+    if extension_changed {
+        refresh_renamed_file_metadata(snapshot, &mut updated, index, &destination);
     }
     let result = rewrites
         .iter()
@@ -131,6 +136,33 @@ fn updated_snapshot(
     Ok(updated)
 }
 
+fn refresh_renamed_file_metadata(
+    original: &IconSnapshot,
+    updated: &mut IconSnapshot,
+    selected: usize,
+    destination: &Path,
+) {
+    let scan = scan_existing_item(destination);
+    for (index, (old, item)) in original.icons.iter().zip(&mut updated.icons).enumerate() {
+        if index == selected {
+            item.item_type.clone_from(&scan.item_type);
+            item.target_path.clone_from(&scan.target_path);
+            item.key = stable_item_key(&ScannedDesktopItem {
+                name: item.name.clone(),
+                path: item.path.clone(),
+                target_path: item.target_path.clone(),
+                item_type: item.item_type.clone(),
+            });
+        }
+        if (old.path != item.path || old.target_path != item.target_path)
+            && item.automatic_target_icon_cache
+        {
+            // The catalog query regenerates automatic artwork from the new path.
+            item.automatic_target_icon_cache_version = 0;
+        }
+    }
+}
+
 fn remap_path(value: &str, source: &Path, destination: &Path, include_children: bool) -> String {
     let source = source.to_string_lossy();
     let prefix = value.get(..source.len());
@@ -145,6 +177,12 @@ fn remap_path(value: &str, source: &Path, destination: &Path, include_children: 
     } else {
         value.to_string()
     }
+}
+
+fn file_extension_changed(previous: &Path, next: &Path) -> bool {
+    let previous = previous.extension().unwrap_or_default().to_string_lossy();
+    let next = next.extension().unwrap_or_default().to_string_lossy();
+    !previous.eq_ignore_ascii_case(&next)
 }
 
 fn rename_results(
@@ -172,53 +210,46 @@ fn rename_results(
             target_path: item.target_path.clone(),
             shell_path: shell_entry_path(item, entry_dir).to_string(),
             working_directory: item.working_directory.clone(),
+            item_type: item.item_type.clone(),
+            refresh_icon: item.automatic_target_icon_cache
+                && item.automatic_target_icon_cache_version == 0,
         })
         .collect()
 }
 
-fn renamed_path(source: &Path, name: &str, is_directory: bool) -> Result<PathBuf, String> {
-    let name = name.trim();
+fn renamed_path(source: &Path, name: &str) -> Result<PathBuf, String> {
     validate_file_name(name)?;
-    // The inline editor displays the stem, just as existing launchpad labels do.
-    // Preserve the source extension, including .lnk/.url, without duplicating it.
-    let extension = source
-        .extension()
-        .and_then(|value| value.to_str())
-        .filter(|_| !is_directory);
-    let file_name = match extension {
-        Some(ext)
-            if !name
-                .to_lowercase()
-                .ends_with(&format!(".{}", ext.to_lowercase())) =>
-        {
-            format!("{name}.{ext}")
-        }
-        _ => name.to_string(),
-    };
-    validate_file_name(&file_name)?;
     let parent = source
         .parent()
         .ok_or_else(|| "无法重命名根目录。".to_string())?;
-    Ok(parent.join(file_name))
+    Ok(parent.join(name))
 }
 
 fn validate_file_name(name: &str) -> Result<(), String> {
-    if name.is_empty()
-        || name.ends_with('.')
-        || name.ends_with(' ')
-        || name
-            .chars()
-            .any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
-        || name.encode_utf16().count() > 255
+    if name.is_empty() || name.chars().all(|ch| ch == ' ') {
+        return Err("文件名不能为空。".to_string());
+    }
+    if name
+        .chars()
+        .any(|ch| ch <= '\u{1f}' || "<>:\"/\\|?*".contains(ch))
     {
-        return Err("文件名无效：不能为空、包含路径或非法字符，也不能以句点结尾。".to_string());
+        return Err("文件名不能包含字符 < > : \" / \\ | ? * 或控制字符。".to_string());
+    }
+    if name.ends_with('.') {
+        return Err("Windows 文件名不能以句点结尾。".to_string());
+    }
+    if name.ends_with(' ') {
+        return Err("Windows 文件名不能以空格结尾。".to_string());
+    }
+    if name.encode_utf16().count() > 255 {
+        return Err("文件名过长，请缩短后重试。".to_string());
     }
     let stem = name
         .split('.')
         .next()
         .unwrap_or_default()
-        .trim_end()
-        .to_uppercase();
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
     let device = matches!(
         stem.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
@@ -231,7 +262,7 @@ fn validate_file_name(name: &str) -> Result<(), String> {
         })
     });
     if device {
-        return Err("文件名不能使用 Windows 保留名称。".to_string());
+        return Err("此名称是 Windows 保留名称，请更换文件名。".to_string());
     }
     Ok(())
 }
@@ -239,6 +270,13 @@ fn validate_file_name(name: &str) -> Result<(), String> {
 fn move_without_replacing(source: &Path, destination: &Path) -> Result<(), String> {
     // Unlike fs::rename, this never replaces another existing file, even if it
     // appears after validation. It also supports case-only renames on Windows.
+    if destination.exists()
+        && !source
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&destination.to_string_lossy())
+    {
+        return Err("目标文件已存在，请更换名称。".to_string());
+    }
     unsafe {
         MoveFileExW(
             &HSTRING::from(source),
@@ -246,7 +284,17 @@ fn move_without_replacing(source: &Path, destination: &Path) -> Result<(), Strin
             MOVEFILE_WRITE_THROUGH,
         )
     }
-    .map_err(|error| format!("无法重命名源文件，请检查同名文件、访问权限或文件占用：{error}"))
+    .map_err(|error| {
+        let code = error.code();
+        if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
+            .iter()
+            .any(|value| code == HRESULT::from_win32(value.0))
+        {
+            "目标文件已存在，请更换名称。".to_string()
+        } else {
+            format!("无法重命名文件，请检查目标名称、访问权限或文件占用：{error}")
+        }
+    })
 }
 
 fn notify_renamed(source: &Path, destination: &Path, is_directory: bool) {

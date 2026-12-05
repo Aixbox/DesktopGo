@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{rename_entry as rename_transaction, renamed_path};
+use super::{rename_entry as rename_transaction, renamed_path, validate_file_name};
 use crate::icons::models::{IconRenameResult, IconSnapshot, SnapshotIconItem};
 use crate::icons::platform_windows::{create_shortcut_windows, resolve_lnk};
 
@@ -86,24 +86,29 @@ impl Drop for Fixture {
 fn renames_the_shortcut_file_and_persists_without_changing_its_target_or_identity() {
     let fixture = Fixture::new("Original.lnk", true);
     let original = &fixture.snapshot.icons[0];
-    let result = rename_entry(&fixture.snapshot, &original.id, "中文名称", |updated| {
-        let item = &updated.icons[0];
-        assert_eq!(item.id, original.id);
-        assert_eq!(item.display_order, original.display_order);
-        assert_eq!(item.icon, original.icon);
-        assert_eq!(item.icon_source, original.icon_source);
-        assert_eq!(item.launch_arguments, original.launch_arguments);
-        assert_eq!(item.hidden, original.hidden);
-        assert_eq!(item.origin, original.origin);
-        assert_eq!(item.target_path, original.target_path);
-        assert!(item.key.contains("中文名称.lnk"));
-        // Also exercise the persisted representation read on the next launch.
-        let json = serde_json::to_string(updated).unwrap();
-        let reloaded: IconSnapshot = serde_json::from_str(&json).unwrap();
-        assert!(PathBuf::from(&reloaded.icons[0].path).exists());
-        assert_eq!(reloaded.icons[0].name, "中文名称");
-        Ok(())
-    })
+    let result = rename_entry(
+        &fixture.snapshot,
+        &original.id,
+        "中文名称.lnk",
+        |updated| {
+            let item = &updated.icons[0];
+            assert_eq!(item.id, original.id);
+            assert_eq!(item.display_order, original.display_order);
+            assert_eq!(item.icon, original.icon);
+            assert_eq!(item.icon_source, original.icon_source);
+            assert_eq!(item.launch_arguments, original.launch_arguments);
+            assert_eq!(item.hidden, original.hidden);
+            assert_eq!(item.origin, original.origin);
+            assert_eq!(item.target_path, original.target_path);
+            assert!(item.key.contains("中文名称.lnk"));
+            // Also exercise the persisted representation read on the next launch.
+            let json = serde_json::to_string(updated).unwrap();
+            let reloaded: IconSnapshot = serde_json::from_str(&json).unwrap();
+            assert!(PathBuf::from(&reloaded.icons[0].path).exists());
+            assert_eq!(reloaded.icons[0].name, "中文名称");
+            Ok(())
+        },
+    )
     .unwrap();
     assert!(!PathBuf::from(&original.path).exists());
     assert_eq!(fs::read(&result.path).unwrap(), b"source-content");
@@ -113,12 +118,23 @@ fn renames_the_shortcut_file_and_persists_without_changing_its_target_or_identit
 }
 
 #[test]
-fn direct_file_updates_launch_path_and_preserves_extension() {
+fn direct_file_updates_launch_path_and_uses_exact_input_name() {
     let fixture = Fixture::new("old.txt", false);
     let result = rename_entry(&fixture.snapshot, "stable-id", "new", |_| Ok(())).unwrap();
     assert_eq!(result.target_path, result.path);
-    assert!(result.path.ends_with("new.txt"));
+    assert!(result.path.ends_with("new"));
     assert_eq!(fs::read(&result.path).unwrap(), b"source-content");
+}
+
+#[test]
+fn changing_a_file_extension_updates_its_catalog_type() {
+    let fixture = Fixture::new("old.txt", false);
+    let result = rename_entry(&fixture.snapshot, "stable-id", "new.exe", |_| Ok(())).unwrap();
+
+    assert!(result.path.ends_with("new.exe"));
+    assert_eq!(result.name, "new");
+    assert_eq!(result.item_type, "executable");
+    assert_eq!(result.target_path, result.path);
 }
 
 #[test]
@@ -127,7 +143,7 @@ fn existing_destination_is_never_overwritten() {
     let destination = fixture.directory.join("existing.lnk");
     fs::write(&destination, b"unrelated-content").unwrap();
     assert!(
-        rename_entry(&fixture.snapshot, "stable-id", "existing", |_| {
+        rename_entry(&fixture.snapshot, "stable-id", "existing.lnk", |_| {
             panic!("must not persist a failed move")
         })
         .is_err()
@@ -157,7 +173,7 @@ fn persistence_failure_restores_the_original_file() {
 #[test]
 fn supports_case_only_rename() {
     let fixture = Fixture::new("old.lnk", true);
-    let result = rename_entry(&fixture.snapshot, "stable-id", "OLD", |_| Ok(())).unwrap();
+    let result = rename_entry(&fixture.snapshot, "stable-id", "OLD.lnk", |_| Ok(())).unwrap();
     assert!(result.path.ends_with("OLD.lnk"));
     let names = fs::read_dir(&fixture.directory)
         .unwrap()
@@ -197,24 +213,56 @@ fn names_are_validated_as_a_single_windows_file_component() {
         "LPT²",
         "tail.",
     ] {
-        assert!(
-            renamed_path(&source, invalid, false).is_err(),
-            "{invalid:?}"
-        );
+        assert!(renamed_path(&source, invalid).is_err(), "{invalid:?}");
     }
-    assert!(renamed_path(&source, &"a".repeat(253), false).is_err());
+    assert!(renamed_path(&source, &"a".repeat(256)).is_err());
     assert_eq!(
-        renamed_path(&source, "New.lnk", false).unwrap(),
+        renamed_path(&source, "New.lnk").unwrap(),
         PathBuf::from(r"C:\icons\New.lnk")
     );
     assert_eq!(
-        renamed_path(&source, "版本 1.2", false).unwrap(),
-        PathBuf::from(r"C:\icons\版本 1.2.lnk")
+        renamed_path(&source, "版本 1.2").unwrap(),
+        PathBuf::from(r"C:\icons\版本 1.2")
     );
     assert_eq!(
-        renamed_path(&source, "New.data", true).unwrap(),
+        renamed_path(&source, "New.data").unwrap(),
         PathBuf::from(r"C:\icons\New.data")
     );
+}
+
+#[test]
+fn rename_uses_exact_input_name_and_allows_extensionless_files() {
+    let source = PathBuf::from(r"C:\icons\old.txt");
+    assert_eq!(
+        renamed_path(&source, "renamed").unwrap(),
+        PathBuf::from(r"C:\icons\renamed")
+    );
+    assert_eq!(
+        renamed_path(&source, "renamed.md").unwrap(),
+        PathBuf::from(r"C:\icons\renamed.md")
+    );
+}
+
+#[test]
+fn invalid_windows_names_return_actionable_feedback() {
+    for (name, expected) in [
+        ("", "文件名不能为空。"),
+        (
+            "bad?.txt",
+            "文件名不能包含字符 < > : \" / \\ | ? * 或控制字符。",
+        ),
+        ("name.", "Windows 文件名不能以句点结尾。"),
+        ("name ", "Windows 文件名不能以空格结尾。"),
+        ("CON.txt", "此名称是 Windows 保留名称，请更换文件名。"),
+        (
+            "a name longer than the windows component limit"
+                .repeat(8)
+                .as_str(),
+            "文件名过长，请缩短后重试。",
+        ),
+    ] {
+        assert_eq!(validate_file_name(name).unwrap_err(), expected, "{name:?}");
+    }
 }
 
 #[test]
@@ -243,7 +291,7 @@ fn wrapped_url_renames_the_actual_source_and_retargets_the_launch_shortcut() {
     let results = rename_transaction(
         &fixture.snapshot,
         &original.id,
-        "修改后的网址",
+        "修改后的网址.url",
         &entry_dir,
         |updated| {
             fs::write(&snapshot_path, serde_json::to_vec(updated).unwrap())
@@ -274,7 +322,7 @@ fn wrapped_url_persistence_failure_restores_source_and_exact_shortcut_bytes() {
     let error = rename_transaction(
         &fixture.snapshot,
         &original.id,
-        "new",
+        "new.url",
         &fixture.directory.join("icon-library-entries"),
         |_| Err("snapshot failure".to_string()),
     )
@@ -292,7 +340,7 @@ fn wrapped_url_conflict_and_missing_source_never_fall_back_to_renaming_the_wrapp
     let original = &fixture.snapshot.icons[0];
     let wrapper_bytes = fs::read(&original.path).unwrap();
     let entry_dir = fixture.directory.join("icon-library-entries");
-    let destination = fixture.directory.join("new.url");
+    let destination = fixture.directory.join("new");
     fs::write(&destination, b"unrelated-url").unwrap();
     assert!(rename_transaction(
         &fixture.snapshot,
@@ -331,7 +379,7 @@ fn corrupt_wrapper_causes_source_rename_to_roll_back() {
     assert!(error.contains("快捷方式"));
     assert!(PathBuf::from(&original.target_path).exists());
     assert_eq!(fs::read(&original.path).unwrap(), b"broken-link");
-    assert!(!fixture.directory.join("new.url").exists());
+    assert!(!fixture.directory.join("new").exists());
 }
 
 #[test]
@@ -352,7 +400,7 @@ fn every_library_entry_pointing_at_the_renamed_url_gets_its_target_updated() {
     let results = rename_transaction(
         &fixture.snapshot,
         "stable-id",
-        "new",
+        "new.url",
         &entry_dir,
         |_| Ok(()),
     )
@@ -381,7 +429,7 @@ fn application_shortcut_rename_does_not_rename_its_program() {
     let results = rename_transaction(
         &fixture.snapshot,
         "stable-id",
-        "new",
+        "new.lnk",
         &fixture.directory.join("icon-library-entries"),
         |_| Ok(()),
     )

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useIconStore } from '../../stores/iconStore'
-import { deriveIconEntryName, getPathLeaf } from '../../lib/iconManager'
+import { getPathLeaf } from '../../lib/iconManager'
 import { translate } from '../../lib/i18n'
 import { useToast } from '../ui/toast'
 import type { DesktopIcon } from '../../types'
@@ -17,10 +17,7 @@ export function useIconRename(icon: DesktopIcon) {
   const editorActive = useRef(false)
   const submitting = useRef(false)
   const sourcePath = icon.shell_path || icon.path
-  const sourceName =
-    icon.item_type === 'folder' || sourcePath !== icon.path
-      ? getPathLeaf(sourcePath)
-      : deriveIconEntryName(sourcePath)
+  const sourceName = getPathLeaf(sourcePath)
 
   useEffect(
     () =>
@@ -53,19 +50,18 @@ export function useIconRename(icon: DesktopIcon) {
 
   const commitRename = async () => {
     if (!editorActive.current || submitting.current) return
-    const name = draftName.trim()
-    if (!name || name === sourceName) {
+    if (draftName === sourceName) {
       cancelRename()
       return
     }
     submitting.current = true
     setIsSaving(true)
     try {
-      await renameIconSource(icon, name)
+      await renameIconSource(icon, draftName)
       editorActive.current = false
       setIsRenaming(false)
     } catch (error) {
-      toast.error(String(error), { title: translate('重命名失败') })
+      toast.error(translate(String(error)), { title: translate('重命名失败') })
     } finally {
       submitting.current = false
       setIsSaving(false)

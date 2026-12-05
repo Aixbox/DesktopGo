@@ -38,4 +38,12 @@ export const EN_ICON_EDITOR_MESSAGES: Record<string, string> = {
   输入最多六个字符: 'Enter up to six characters',
   '最多使用六个字符生成图标，内容较长时会自动缩小并保持单行。':
     'Use up to six characters. Longer text shrinks automatically to stay on one line.',
+  '文件名不能为空。': 'Enter a file name.',
+  '文件名不能包含字符 < > : " / \\ | ? * 或控制字符。':
+    'File names cannot contain < > : " / \\ | ? * or control characters.',
+  'Windows 文件名不能以句点结尾。': 'A Windows file name cannot end with a period.',
+  'Windows 文件名不能以空格结尾。': 'A Windows file name cannot end with a space.',
+  '文件名过长，请缩短后重试。': 'Shorten the file name and try again.',
+  '此名称是 Windows 保留名称，请更换文件名。': 'Windows reserves this name. Choose another one.',
+  '目标文件已存在，请更换名称。': 'An item with this name already exists. Choose another name.',
 }

@@ -31,13 +31,24 @@ pub(super) fn build_scanned_item_from_path(path: &Path) -> Option<ScannedDesktop
         }
     }
 
-    let name = path
-        .file_stem()
+    Some(scan_existing_item(path))
+}
+
+pub(super) fn scan_existing_item(path: &Path) -> ScannedDesktopItem {
+    let is_directory = path.is_dir();
+    let name = if is_directory {
+        path.file_name()
+    } else {
+        path.file_stem()
+    };
+    let name = name
         .and_then(|stem| stem.to_str())
         .unwrap_or("Unknown")
         .to_string();
 
-    let (target_path, item_type) = if has_extension(path, "lnk") {
+    let (target_path, item_type) = if is_directory {
+        (path.to_string_lossy().to_string(), "folder".to_string())
+    } else if has_extension(path, "lnk") {
         (
             resolve_lnk(path).unwrap_or_default(),
             "shortcut".to_string(),
@@ -51,20 +62,18 @@ pub(super) fn build_scanned_item_from_path(path: &Path) -> Option<ScannedDesktop
                 .unwrap_or_default(),
             "shortcut".to_string(),
         )
-    } else if path.is_dir() {
-        (path.to_string_lossy().to_string(), "folder".to_string())
     } else if has_extension(path, "exe") {
         (path.to_string_lossy().to_string(), "executable".to_string())
     } else {
         (path.to_string_lossy().to_string(), "file".to_string())
     };
 
-    Some(ScannedDesktopItem {
+    ScannedDesktopItem {
         name,
         path: path.to_string_lossy().to_string(),
         target_path,
         item_type,
-    })
+    }
 }
 
 pub(super) fn import_identity_key(item: &ScannedDesktopItem) -> String {

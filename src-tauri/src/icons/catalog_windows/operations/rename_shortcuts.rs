@@ -7,6 +7,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
+use super::super::item::has_extension;
 use crate::icons::models::IconSnapshot;
 
 pub(super) struct ShortcutRewrite {
@@ -27,6 +28,8 @@ pub(super) fn prepare_rewrites(
         .zip(&updated.icons)
         .filter(|(old, new)| {
             Path::new(&old.path).parent() == Some(entry_dir)
+                && has_extension(Path::new(&old.path), "lnk")
+                && has_extension(Path::new(&new.path), "lnk")
                 && (old.target_path != new.target_path
                     || old.working_directory != new.working_directory)
         })

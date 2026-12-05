@@ -72,6 +72,8 @@ pub struct IconRenameResult {
     pub target_path: String,
     pub shell_path: String,
     pub working_directory: String,
+    pub item_type: String,
+    pub refresh_icon: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

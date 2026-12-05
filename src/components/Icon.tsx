@@ -236,7 +236,6 @@ export const Icon = memo(function Icon({
                     } as const)
                   : {}),
               }}
-              maxLength={255}
             />
           ) : (
             <motion.span
