@@ -5,6 +5,7 @@ import {
   Bot,
   FilePlus,
   FileSpreadsheet,
+  FileCode,
   FileText,
   FileType2,
   Folder,
@@ -103,13 +104,15 @@ function MenuRadioSub<T extends string>({
 interface LaunchpadContextMenuContentProps {
   addIconDisabled: boolean
   onAddIcon: () => void
-  onCreateNewFile: (kind: string) => void
+  onCreateNewFile: (kind: NewFileMenuKind) => void
   onSelectIcons: () => void
   onAiOrganize: () => void
   onOpenLayoutLibrary: () => void
   onSaveLayout: () => void
   onOpenSettings: () => void
 }
+
+type NewFileMenuKind = 'folder' | 'text' | 'markdown' | 'word' | 'excel' | 'powerpoint'
 
 export function LaunchpadContextMenuContent({
   addIconDisabled,
@@ -178,6 +181,10 @@ export function LaunchpadContextMenuContent({
           <ContextMenuItem className="gap-2" onSelect={() => onCreateNewFile('text')}>
             <FileText className={MENU_ICON_CLASS} aria-hidden="true" />
             {translate('文本文档（txt）')}
+          </ContextMenuItem>
+          <ContextMenuItem className="gap-2" onSelect={() => onCreateNewFile('markdown')}>
+            <FileCode className={MENU_ICON_CLASS} aria-hidden="true" />
+            {translate('Markdown 文档（md）')}
           </ContextMenuItem>
           <ContextMenuItem className="gap-2" onSelect={() => onCreateNewFile('word')}>
             <FileType2 className={MENU_ICON_CLASS} aria-hidden="true" />

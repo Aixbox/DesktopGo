@@ -19,6 +19,13 @@ enum NewFileKind {
     },
 }
 
+#[cfg(windows)]
+struct NewFileSpec {
+    stem: &'static str,
+    extension: &'static str,
+    kind: NewFileKind,
+}
+
 /// 内置的最小合法 xlsx 模板：未注册 ShellNew 的机器上也能生成 Excel 可打开
 /// 的工作簿（含 [Content_Types].xml、workbook、sheet1 等五个必需部件）。
 #[cfg(windows)]
@@ -72,38 +79,9 @@ fn create_new_file_windows(
 ) -> Result<CreatedFileInfo, String> {
     let target_dir = resolve_create_target_dir(app_handle)?;
 
-    let (stem, extension, template) = match kind {
-        "folder" => ("新建文件夹", "", NewFileKind::Directory),
-        "text" => ("新建文本文档", ".txt", NewFileKind::Empty),
-        "word" => (
-            "新建 Microsoft Word 文档",
-            ".docx",
-            NewFileKind::ShellNew {
-                extension: "docx",
-                fallback: b"",
-            },
-        ),
-        "excel" => (
-            "新建 Microsoft Excel 工作表",
-            ".xlsx",
-            NewFileKind::ShellNew {
-                extension: "xlsx",
-                fallback: BUNDLED_EXCEL_TEMPLATE,
-            },
-        ),
-        "powerpoint" => (
-            "新建 Microsoft PowerPoint 演示文稿",
-            ".pptx",
-            NewFileKind::ShellNew {
-                extension: "pptx",
-                fallback: b"",
-            },
-        ),
-        other => return Err(format!("未知的文件类型：{other}")),
-    };
-
-    let target = unique_target_path(&target_dir, stem, extension);
-    match template {
+    let spec = new_file_spec(kind)?;
+    let target = unique_target_path(&target_dir, spec.stem, spec.extension);
+    match spec.kind {
         NewFileKind::Directory => std::fs::create_dir_all(&target),
         NewFileKind::Empty => std::fs::write(&target, []),
         NewFileKind::ShellNew {
@@ -130,6 +108,53 @@ fn create_new_file_windows(
         name,
         path: target.to_string_lossy().to_string(),
     })
+}
+
+#[cfg(windows)]
+fn new_file_spec(kind: &str) -> Result<NewFileSpec, String> {
+    let spec = match kind {
+        "folder" => NewFileSpec {
+            stem: "新建文件夹",
+            extension: "",
+            kind: NewFileKind::Directory,
+        },
+        "text" => NewFileSpec {
+            stem: "新建文本文档",
+            extension: ".txt",
+            kind: NewFileKind::Empty,
+        },
+        "markdown" => NewFileSpec {
+            stem: "新建 Markdown 文档",
+            extension: ".md",
+            kind: NewFileKind::Empty,
+        },
+        "word" => NewFileSpec {
+            stem: "新建 Microsoft Word 文档",
+            extension: ".docx",
+            kind: NewFileKind::ShellNew {
+                extension: "docx",
+                fallback: b"",
+            },
+        },
+        "excel" => NewFileSpec {
+            stem: "新建 Microsoft Excel 工作表",
+            extension: ".xlsx",
+            kind: NewFileKind::ShellNew {
+                extension: "xlsx",
+                fallback: BUNDLED_EXCEL_TEMPLATE,
+            },
+        },
+        "powerpoint" => NewFileSpec {
+            stem: "新建 Microsoft PowerPoint 演示文稿",
+            extension: ".pptx",
+            kind: NewFileKind::ShellNew {
+                extension: "pptx",
+                fallback: b"",
+            },
+        },
+        other => return Err(format!("未知的文件类型：{other}")),
+    };
+    Ok(spec)
 }
 
 /// Windows 命名习惯：重名时追加 " (2)"、" (3)" 递增序号。
@@ -197,7 +222,7 @@ fn expand_environment_variables(raw: &str) -> String {
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::unique_target_path;
+    use super::{new_file_spec, unique_target_path, NewFileKind};
     use std::fs;
 
     #[test]
@@ -214,5 +239,17 @@ mod tests {
         assert_eq!(second, dir.join("新建文本文档 (2).txt"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markdown_kind_creates_an_empty_md_file_with_a_unique_name() {
+        let spec = new_file_spec("markdown").unwrap();
+        assert_eq!(spec.stem, "新建 Markdown 文档");
+        assert_eq!(spec.extension, ".md");
+        assert!(matches!(spec.kind, NewFileKind::Empty));
+
+        let dir = std::env::temp_dir().join(format!("desktopgo-new-md-{}", std::process::id()));
+        let target = unique_target_path(&dir, spec.stem, spec.extension);
+        assert_eq!(target, dir.join("新建 Markdown 文档.md"));
     }
 }

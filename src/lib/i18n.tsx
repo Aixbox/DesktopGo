@@ -451,6 +451,7 @@ const EN_MESSAGES: Record<string, string> = {
   文件夹: 'Folder',
   新建: 'New',
   '文本文档（txt）': 'Text document (txt)',
+  'Markdown 文档（md）': 'Markdown document (md)',
   'Microsoft Word 文档': 'Microsoft Word document',
   'Microsoft Excel 工作表': 'Microsoft Excel worksheet',
   'Microsoft PowerPoint 演示文稿': 'Microsoft PowerPoint presentation',
