@@ -119,6 +119,7 @@ test('search focus and filter-button states remain available with the new surfac
 test('folder hover, drag and landing wrappers keep live backdrop sampling available', () => {
   const wrapperSelectors = [
     "[data-folder-material='coloros'] .folder-tile-body",
+    "[data-folder-material='coloros'] [data-dock-panel]",
     "[data-folder-material='coloros'] .launchpad-dock-motion:has([data-item-focus-visual])",
     "[data-folder-material='coloros'] .launchpad-drag-ghost:has(.folder-icon-surface)",
     "[data-folder-material='coloros'] .launchpad-drop-flight:has(.folder-icon-surface)",
@@ -161,9 +162,7 @@ test('folder hover, drag and landing wrappers keep live backdrop sampling availa
 })
 
 test('projected folder surfaces never lag behind Motion through a CSS geometry transition', () => {
-  for (const selector of [
-    "[data-folder-material='coloros'] [data-folder-tile-material]",
-  ]) {
+  for (const selector of ["[data-folder-material='coloros'] [data-folder-tile-material]"]) {
     const rule = material.nodes.find(
       node => node.selector && postcss.list.comma(node.selector).includes(selector)
     )
@@ -176,10 +175,11 @@ test('projected folder surfaces never lag behind Motion through a CSS geometry t
     "[data-folder-material='coloros'] [data-folder-modal='true'] .launchpad-material-surface"
   const modalSurface = material.nodes.find(node => node.selector === modalSurfaceSelector)
   assert.ok(modalSurface)
-  assert.deepEqual(
-    postcss.list.comma(declaration(modalSurface, 'transition-property').value),
-    ['background-color', 'border-color', 'box-shadow']
-  )
+  assert.deepEqual(postcss.list.comma(declaration(modalSurface, 'transition-property').value), [
+    'background-color',
+    'border-color',
+    'box-shadow',
+  ])
 })
 
 test('folder entry keeps moving artwork visible without changing the reserved grid width', () => {
