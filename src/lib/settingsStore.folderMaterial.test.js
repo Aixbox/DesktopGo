@@ -64,7 +64,7 @@ test('folder material migrates, persists and restores through saved appearance',
   const { getSavedAppearance } = await import('./appearance.ts')
   assert.equal(await settings.getSetting('folderMaterial'), 'glass')
   assert.equal(saved.get('folderMaterial'), 'glass')
-  assert.equal(saved.get('settingsVersion'), 16)
+  assert.equal(saved.get('settingsVersion'), 17)
   assert.equal(await settings.getSetting('windowMode'), 'large')
   assert.equal(await settings.getSetting('launchpadLabelTone'), 'black')
 

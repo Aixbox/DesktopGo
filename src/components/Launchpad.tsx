@@ -238,10 +238,14 @@ export function Launchpad() {
   const {
     handleMinimizeWindow,
     handleToggleAlwaysOnTop,
+    handleToggleDesktopTile,
+    handleCenterDesktopTile,
     handleWindowTopDragStart,
     isBackgroundCloseSuppressed,
     launchpadSurfaceRef,
     mainWindowAlwaysOnTopEnabled,
+    desktopTileEnabled,
+    desktopTileBusy,
     aiOrganizeSidebarReady,
     aiOrganizeMainWindowWidth,
     openSettings,
@@ -703,13 +707,17 @@ export function Launchpad() {
             mainWindowWidth={aiOrganizeMainWindowWidth}
             windowPersistentEnabled={windowPersistentEnabled}
             alwaysOnTopEnabled={mainWindowAlwaysOnTopEnabled}
+            desktopTileEnabled={desktopTileEnabled}
+            desktopTileBusy={desktopTileBusy}
             onToggleAi={toggleAiOrganizeSidebar}
             onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
+            onToggleDesktopTile={handleToggleDesktopTile}
+            onCenterDesktopTile={handleCenterDesktopTile}
             onMinimize={handleMinimizeWindow}
             onClose={requestCloseLaunchpad}
           />
 
-          {windowPersistentEnabled ? (
+          {windowPersistentEnabled || desktopTileEnabled ? (
             <div
               className="absolute inset-x-0 top-0 z-20 h-14"
               onPointerDown={handleWindowTopDragStart}

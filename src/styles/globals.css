@@ -110,17 +110,13 @@
 }
 
 .launchpad-search-shell {
-  left: 0;
-  right: 0;
+  /* 宽窗口按主区居中，右侧按钮增多或窗口变窄时，搜索框与结果面板一起收窄。 */
+  --sidebar: var(--scroll-grid-sidebar-width, 0px);
+  left: max(var(--sidebar), calc((100% + var(--sidebar) - 42rem) / 2));
+  right: calc(20px + var(--launchpad-controls-width, 0px));
+  width: auto;
+  margin-inline: 0;
   transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.launchpad-scroll-layout .launchpad-search-shell {
-  left: 12rem;
-}
-
-.launchpad-scroll-layout.launchpad-scroll-sidebar-compact .launchpad-search-shell {
-  left: 4.5rem;
 }
 
 .scroll-grid-sidebar {
@@ -468,10 +464,6 @@
 @media (max-width: 900px) {
   .launchpad-scroll-layout {
     --scroll-grid-sidebar-width: 10.5rem;
-  }
-
-  .launchpad-scroll-layout:not(.launchpad-scroll-sidebar-compact) .launchpad-search-shell {
-    left: 10.5rem;
   }
 
   .launchpad-scroll-layout:not(.launchpad-scroll-sidebar-compact) .scroll-grid-sidebar {

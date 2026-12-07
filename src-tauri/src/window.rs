@@ -17,13 +17,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::tray::{refresh_settings_window_title, refresh_tray_menu, settings_window_title};
+use crate::window_geometry::{center_position_in_layout, resolve_display_layout};
 use crate::window_style::{
     apply_main_window_runtime_mode, apply_main_window_style, build_window_bootstrap_script,
-    main_window_persistent_enabled, main_window_should_use_transparent_surface,
-    main_window_uses_delayed_reveal, read_saved_window_mode, read_saved_window_style,
-    resolve_initial_main_window_size, resolve_main_window_background_color,
-    resolve_saved_main_window_content_size, resolved_theme_is_dark,
-    schedule_main_window_style_refresh, sync_main_window_dom_visibility, window_size_with_shadow,
+    main_window_desktop_tile_enabled, main_window_persistent_enabled,
+    main_window_should_use_transparent_surface, main_window_uses_delayed_reveal,
+    read_saved_window_mode, read_saved_window_style, resolve_initial_main_window_size,
+    resolve_main_window_background_color, resolve_saved_main_window_content_size,
+    resolved_theme_is_dark, schedule_main_window_style_refresh, sync_main_window_dom_visibility,
+    window_size_with_shadow,
 };
 use crate::{DisplayLayout, MainWindowState};
 
@@ -89,6 +91,9 @@ pub(crate) fn request_main_window_show(app: &tauri::AppHandle) {
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let state = app.state::<MainWindowState>();
+        if main_window_desktop_tile_enabled(state.inner()) {
+            clear_main_window_blur_guard(state.inner());
+        }
         apply_main_window_runtime_mode(app, state.inner());
 
         if let Err(error) = apply_main_window_style(app, None, None) {
@@ -107,7 +112,9 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         if let Err(error) = crate::window_icon::refresh(&window) {
             eprintln!("Warning: Failed to refresh main window icon after showing: {error}");
         }
-        let _ = activate_webview_window(&window);
+        if !main_window_desktop_tile_enabled(state.inner()) {
+            let _ = activate_webview_window(&window);
+        }
         let _ = window.emit(MAIN_WINDOW_SHOWN_EVENT, ());
 
         if delayed_reveal {
@@ -119,27 +126,10 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         }
 
         refresh_tray_menu(app);
-        schedule_main_window_focus_retry(app.clone());
+        if !main_window_desktop_tile_enabled(state.inner()) {
+            schedule_main_window_focus_retry(app.clone());
+        }
     }
-}
-
-/// 主窗口所在显示器的工作区与缩放比例。
-fn resolve_display_layout(window: &tauri::WebviewWindow) -> Option<DisplayLayout> {
-    let monitor = window
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| window.primary_monitor().ok().flatten())?;
-    let work_area = monitor.work_area();
-
-    Some(DisplayLayout {
-        monitor: monitor.name().cloned(),
-        x: work_area.position.x,
-        y: work_area.position.y,
-        width: work_area.size.width,
-        height: work_area.size.height,
-        scale_milli: (monitor.scale_factor() * 1000.0).round() as u32,
-    })
 }
 
 /// 记下当前显示器布局，作为下次判断“分辨率/缩放变了没有”的基准。
@@ -192,13 +182,6 @@ fn main_window_outside_work_area(window: &tauri::WebviewWindow, layout: &Display
     bounds_outside_work_area(position.x, position.y, size.width, size.height, layout)
 }
 
-fn center_position_in_layout(layout: &DisplayLayout, width: u32, height: u32) -> (i32, i32) {
-    (
-        layout.x + (layout.width as i32 - width as i32) / 2,
-        layout.y + (layout.height as i32 - height as i32) / 2,
-    )
-}
-
 /// 主窗口内容区的目标物理尺寸（含四周阴影留白，与建窗时的 `inner_size` 一致）。
 /// 全屏模式铺满工作区；屏幕比窗口还小时按工作区截断，免得居中出现负坐标。
 fn main_window_target_size(app: &tauri::AppHandle, layout: &DisplayLayout) -> (u32, u32) {
@@ -246,6 +229,9 @@ fn place_main_window_in_layout(
 /// Ctrl+Space 呼出时，窗口还停在旧工作区的坐标上。这里只在显示器布局真的变了（或窗口
 /// 已经落回工作区外）时才重排，用户自己拖到别处、换到另一台显示器的位置都保留。
 fn align_main_window_to_display(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    if main_window_desktop_tile_enabled(&app.state::<MainWindowState>()) {
+        return;
+    }
     // 最小化时窗口矩形是任务栏图标位置、`SetWindowPos` 也改不了恢复位置，
     // 这一步直接跳过：既不动窗口，也不把主显示器的布局误写成基准。
     if window.is_minimized().unwrap_or(false) {
@@ -273,6 +259,11 @@ fn align_main_window_to_display(app: &tauri::AppHandle, window: &tauri::WebviewW
 
 pub(crate) fn hide_main_window(app: &tauri::AppHandle) {
     let state = app.state::<MainWindowState>();
+    if main_window_desktop_tile_enabled(state.inner())
+        || state.desktop_tile_transitioning.load(Ordering::SeqCst)
+    {
+        return;
+    }
     clear_main_window_blur_guard(&state);
 
     if let Some(window) = app.get_webview_window("main") {
@@ -352,6 +343,9 @@ fn schedule_main_window_focus_retry(app: tauri::AppHandle) {
             return;
         };
         let state = app.state::<MainWindowState>();
+        if main_window_desktop_tile_enabled(&state) {
+            return;
+        }
         let step = resolve_focus_retry_step(
             window.is_visible().unwrap_or(false),
             main_window_is_foreground(&window),
@@ -427,6 +421,7 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle) {
             state
                 .transparent_surface_enabled
                 .store(transparent_surface, Ordering::SeqCst);
+            crate::desktop_tile::install(&window);
             if let Err(error) = apply_main_window_style(app, None, None) {
                 eprintln!(
                     "Warning: Failed to apply saved main window style: {}",
@@ -607,8 +602,9 @@ pub(crate) fn create_settings_window(
 /// 由「窗口常驻」决定，而不是由入口决定：
 /// - 常驻开启（默认）：启动台不置顶、失焦也不自动隐藏，是一个常规窗口，理应留在原地。
 /// - 常驻关闭：启动台是置顶的失焦即隐面板，留着会盖住设置窗口，必须隐藏。
+/// - 桌面磁贴开启：磁贴属于桌面层，打开设置时仍保留。
 fn settings_should_hide_main_window(state: &MainWindowState) -> bool {
-    !main_window_persistent_enabled(state)
+    !main_window_persistent_enabled(state) && !main_window_desktop_tile_enabled(state)
 }
 
 /// 显示已创建好的设置窗口。这里不建窗：本函数会从同步 Tauri 命令（主线程）调用，
@@ -657,20 +653,25 @@ fn attach_blur_handler(app: &tauri::AppHandle) {
         let app_handle = app.clone();
         window.on_window_event(move |event| match event {
             tauri::WindowEvent::Focused(true) => {
-                if main_window_persistent_enabled(&app_handle.state::<MainWindowState>()) {
+                if main_window_persistent_enabled(&app_handle.state::<MainWindowState>())
+                    || main_window_desktop_tile_enabled(&app_handle.state::<MainWindowState>())
+                {
                     schedule_main_window_style_refresh(app_handle.clone(), 10);
                 }
                 refresh_tray_menu(&app_handle);
             }
             tauri::WindowEvent::Focused(false) => {
                 let state = app_handle.state::<MainWindowState>();
-                if main_window_persistent_enabled(&state) {
+                if main_window_persistent_enabled(&state)
+                    || main_window_desktop_tile_enabled(&state)
+                {
                     schedule_main_window_style_refresh(app_handle.clone(), 30);
                 }
-                if main_window_persistent_enabled(&state) {
-                    return;
-                }
-                if main_window_blur_guard_active(&state) {
+                if main_window_persistent_enabled(&state)
+                    || main_window_desktop_tile_enabled(&state)
+                    || state.desktop_tile_transitioning.load(Ordering::SeqCst)
+                    || main_window_blur_guard_active(&state)
+                {
                     return;
                 }
                 if !state.suppress_blur.load(Ordering::SeqCst) {

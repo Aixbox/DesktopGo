@@ -361,6 +361,10 @@ pub(crate) fn main_window_persistent_enabled(state: &MainWindowState) -> bool {
     state.window_persistent_enabled.load(Ordering::SeqCst)
 }
 
+pub(crate) fn main_window_desktop_tile_enabled(state: &MainWindowState) -> bool {
+    state.desktop_tile_enabled.load(Ordering::SeqCst)
+}
+
 pub(crate) fn set_main_window_persistent_enabled(state: &MainWindowState, enabled: bool) {
     state
         .window_persistent_enabled
@@ -377,7 +381,12 @@ pub(crate) fn apply_main_window_runtime_mode(app: &tauri::AppHandle, state: &Mai
         return;
     };
     let persistent_enabled = main_window_persistent_enabled(state);
-    let _ = window.set_skip_taskbar(!persistent_enabled);
+    let desktop_tile_enabled = state.desktop_tile_enabled.load(Ordering::SeqCst);
+    let _ = window.set_skip_taskbar(!persistent_enabled || desktop_tile_enabled);
+    if desktop_tile_enabled {
+        // 子窗口的样式和层级由桌面磁贴适配器维护，避免 Tao 将其当成普通窗口重排。
+        return;
+    }
     let _ = window.set_resizable(false);
     let _ = window.set_minimizable(persistent_enabled);
     let _ = window.set_maximizable(false);

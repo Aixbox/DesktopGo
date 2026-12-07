@@ -13,13 +13,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { useIconStore } from '@/stores/iconStore'
 import { translate, useI18n } from '@/lib/i18n'
-import {
-  THEME_MODE_SYNC_EVENT,
-  applyTheme,
-  saveTheme,
-} from '@/lib/theme'
+import { THEME_MODE_SYNC_EVENT, applyTheme, saveTheme } from '@/lib/theme'
 import { DEFAULT_LAUNCHPAD_SHORTCUT, getSetting, setSetting } from '@/lib/settingsStore'
 import { DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET } from '@/lib/launchpadOpenFocus'
+import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '@/lib/windowPersistent'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -114,6 +111,7 @@ export function GeneralSettingsPanel() {
   } = useIconStore()
   const [themeMode, setThemeMode] = useState<ThemeMode>('system')
   const [windowPersistentEnabled, setWindowPersistentEnabled] = useState(false)
+  const { desktopTileEnabled, desktopTileBusy, setDesktopTileMode } = useDesktopTileMode()
   const [launchOnStartupEnabled, setLaunchOnStartupEnabled] = useState(true)
   const [isSavingLaunchOnStartup, setIsSavingLaunchOnStartup] = useState(false)
   const [launchpadShortcut, setLaunchpadShortcut] = useState(DEFAULT_LAUNCHPAD_SHORTCUT)
@@ -208,6 +206,10 @@ export function GeneralSettingsPanel() {
   const handleWindowMode = async (value: WindowMode) => {
     void setSetting('windowMode', value).catch(e => console.error('Failed to save window mode:', e))
     useIconStore.setState({ windowMode: value })
+    if (desktopTileEnabled) {
+      await useIconStore.getState().applyWindowMode(value)
+      return
+    }
     const mainWindow = await WebviewWindow.getByLabel('main')
     if (mainWindow) {
       await mainWindow.close()
@@ -251,6 +253,17 @@ export function GeneralSettingsPanel() {
         // 关闭设置窗口前会等待当前同步链结束，这里吞掉异常，避免把 close 链路也打断。
       })
     )
+  }
+
+  const handleDesktopTile = (value: boolean) => {
+    const task = setDesktopTileMode(value).catch(error => {
+      console.error('Failed to save desktop tile state:', error)
+      toast.error(translate('保存桌面磁贴失败：{error}', { error: String(error) }), {
+        key: 'settings-desktop-tile',
+        title: translate('桌面磁贴'),
+      })
+    })
+    trackWindowPersistentSync(task)
   }
 
   const handleLaunchpadOpenFocusTarget = (value: LaunchpadOpenFocusTarget) => {
@@ -302,7 +315,6 @@ export function GeneralSettingsPanel() {
     } catch (e) {
       console.error('Failed to save theme mode:', e)
     }
-
   }
 
   useEffect(() => {
@@ -667,6 +679,17 @@ export function GeneralSettingsPanel() {
             }
             checked={windowPersistentEnabled}
             onChange={handleWindowPersistent}
+          />
+          <ToggleRow
+            title={translate('桌面磁贴')}
+            description={
+              desktopTileEnabled
+                ? translate('主窗口已贴在桌面层，显示桌面时仍会保留，也不会出现在 Alt+Tab。')
+                : translate('把主窗口作为桌面磁贴显示，可随时拖动或定位到桌面中心。')
+            }
+            checked={desktopTileEnabled}
+            disabled={desktopTileBusy}
+            onChange={handleDesktopTile}
           />
         </SettingGroup>
       </section>

@@ -1,13 +1,28 @@
 import type { ReactNode } from 'react'
-import { Bot, Minus, Pin, X } from 'lucide-react'
+import { AlignCenter, Bot, Minus, Pin, Wallpaper, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { LaunchpadUpdateButton } from './LaunchpadUpdateButton'
+
+function reserveControlsWidth(controls: HTMLDivElement | null) {
+  const surface = controls?.closest<HTMLElement>('.launchpad-bg')
+  if (!controls || !surface) return
+  const update = () =>
+    surface.style.setProperty('--launchpad-controls-width', `${controls.offsetWidth}px`)
+  update()
+  const observer = new ResizeObserver(update)
+  observer.observe(controls)
+  return () => {
+    observer.disconnect()
+    surface.style.removeProperty('--launchpad-controls-width')
+  }
+}
 
 interface WindowControlButtonProps {
   label: string
   onClick: () => void
   tone?: 'default' | 'danger'
   active?: boolean
+  disabled?: boolean
   children: ReactNode
 }
 
@@ -15,7 +30,8 @@ function WindowControlButton({
   label,
   onClick,
   tone = 'default',
-  active = false,
+  active,
+  disabled = false,
   children,
 }: WindowControlButtonProps) {
   return (
@@ -23,6 +39,8 @@ function WindowControlButton({
       type="button"
       aria-label={label}
       title={label}
+      aria-pressed={active}
+      disabled={disabled}
       data-no-window-drag="true"
       onPointerDown={event => event.stopPropagation()}
       onDoubleClick={event => event.stopPropagation()}
@@ -30,7 +48,7 @@ function WindowControlButton({
         event.stopPropagation()
         onClick()
       }}
-      className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-transparent text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+      className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-transparent text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-wait disabled:opacity-50 ${
         active
           ? 'accent-tonal'
           : tone === 'danger'
@@ -48,9 +66,13 @@ interface LaunchpadWindowControlsProps {
   aiSidebarOpen: boolean
   windowPersistentEnabled: boolean
   alwaysOnTopEnabled: boolean
+  desktopTileEnabled: boolean
+  desktopTileBusy: boolean
   mainWindowWidth: number | null
   onToggleAi: () => void
   onToggleAlwaysOnTop: () => void
+  onToggleDesktopTile: () => void
+  onCenterDesktopTile: () => void
   onMinimize: () => void
   onClose: () => void
 }
@@ -60,14 +82,19 @@ export function LaunchpadWindowControls({
   aiSidebarOpen,
   windowPersistentEnabled,
   alwaysOnTopEnabled,
+  desktopTileEnabled,
+  desktopTileBusy,
   mainWindowWidth,
   onToggleAi,
   onToggleAlwaysOnTop,
+  onToggleDesktopTile,
+  onCenterDesktopTile,
   onMinimize,
   onClose,
 }: LaunchpadWindowControlsProps) {
   return (
     <div
+      ref={reserveControlsWidth}
       data-no-window-drag="true"
       className="absolute top-5 z-40 flex items-center gap-2"
       style={
@@ -79,6 +106,21 @@ export function LaunchpadWindowControls({
       <LaunchpadUpdateButton />
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
         <WindowControlButton
+          label={desktopTileEnabled ? translate('退出桌面磁贴模式') : translate('开启桌面磁贴模式')}
+          active={desktopTileEnabled}
+          disabled={desktopTileBusy}
+          onClick={onToggleDesktopTile}
+        >
+          <Wallpaper className="h-4 w-4" />
+        </WindowControlButton>
+        {desktopTileEnabled ? (
+          <WindowControlButton label={translate('定位到桌面中心')} onClick={onCenterDesktopTile}>
+            <AlignCenter className="h-4 w-4" />
+          </WindowControlButton>
+        ) : null}
+      </div>
+      <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
+        <WindowControlButton
           label={
             aiOrganizeMode && aiSidebarOpen ? translate('收起 AI 整理') : translate('打开 AI 整理')
           }
@@ -88,7 +130,7 @@ export function LaunchpadWindowControls({
           <Bot className="h-4 w-4" />
         </WindowControlButton>
       </div>
-      {windowPersistentEnabled ? (
+      {windowPersistentEnabled && !desktopTileEnabled ? (
         <>
           <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
             <WindowControlButton

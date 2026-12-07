@@ -85,7 +85,13 @@ fn resolve_window_work_area_bounds(window: &tauri::WebviewWindow) -> Option<Wind
 
 #[tauri::command]
 pub fn toggle_window(window: tauri::Window) {
-    crate::hide_main_window(window.app_handle());
+    let app_handle = window.app_handle();
+    if crate::window_style::main_window_desktop_tile_enabled(
+        app_handle.state::<MainWindowState>().inner(),
+    ) {
+        return;
+    }
+    crate::hide_main_window(app_handle);
 }
 
 #[tauri::command]
@@ -258,7 +264,8 @@ pub fn sync_window_persistent_state(
         crate::apply_main_window_style(&app_handle, None, None)?;
     }
 
-    if !enabled {
+    if !enabled && !crate::window_style::main_window_desktop_tile_enabled(main_window_state.inner())
+    {
         if let Some(window) = app_handle.get_webview_window("main") {
             window
                 .destroy()
@@ -289,7 +296,7 @@ pub fn set_window_mode(
             let _ = window.unmaximize();
 
             if let Some(bounds) = resolve_window_work_area_bounds(&window) {
-                let _ = window.set_position(tauri::PhysicalPosition::new(bounds.x, bounds.y));
+                let _ = crate::desktop_tile::set_position(&window, bounds.x, bounds.y);
                 let _ = window.set_size(tauri::PhysicalSize::new(bounds.width, bounds.height));
             }
         } else {
@@ -299,7 +306,13 @@ pub fn set_window_mode(
                 let (width, height) =
                     crate::window_style::window_size_with_shadow(width as f64, height as f64);
                 let _ = window.set_size(tauri::LogicalSize::new(width, height));
-                let _ = window.center();
+                if crate::window_style::main_window_desktop_tile_enabled(
+                    &app_handle.state::<MainWindowState>(),
+                ) {
+                    let _ = crate::desktop_tile::center(&window);
+                } else {
+                    let _ = window.center();
+                }
             }
         }
     }

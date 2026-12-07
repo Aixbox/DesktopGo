@@ -144,6 +144,16 @@ const EN_MESSAGES: Record<string, string> = {
   '当前已关闭，Dock 中的图标会回到图标网格。':
     'Dock is off and its icons will return to the icon grid.',
   开机自启: 'Launch on startup',
+  桌面磁贴: 'Desktop tile',
+  '主窗口已贴在桌面层，显示桌面时仍会保留，也不会出现在 Alt+Tab。':
+    'The main window is attached to the desktop layer, remains visible with Show desktop, and is hidden from Alt+Tab.',
+  '把主窗口作为桌面磁贴显示，可随时拖动或定位到桌面中心。':
+    'Show the main window as a desktop tile that you can drag or center at any time.',
+  开启桌面磁贴模式: 'Enable desktop tile mode',
+  退出桌面磁贴模式: 'Disable desktop tile mode',
+  定位到桌面中心: 'Center on desktop',
+  '保存桌面磁贴失败：{error}': 'Failed to save desktop tile: {error}',
+  '无法切换桌面磁贴模式：{error}': 'Could not switch desktop tile mode: {error}',
   '当前已开启，登录 Windows 后会自动启动 DesktopGo 并保持后台待命。':
     'DesktopGo will start automatically after Windows sign-in and stay ready in the background.',
   '当前已关闭，登录 Windows 后需要手动启动 DesktopGo。':

@@ -69,6 +69,7 @@ type SettingKey =
   | 'language'
   | 'dockEnabled'
   | 'windowPersistent'
+  | 'desktopTileEnabled'
   | 'launchOnStartup'
   | 'launchpadShortcut'
   | 'launchpadOpenFocusTarget'
@@ -103,6 +104,7 @@ type SettingValueMap = {
   language: AppLanguage
   dockEnabled: boolean
   windowPersistent: boolean
+  desktopTileEnabled: boolean
   launchOnStartup: boolean
   launchpadShortcut: string
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
@@ -113,7 +115,7 @@ type SettingValueMap = {
   deleteNewFileSource: boolean
 }
 
-const SETTINGS_STORE_VERSION = 16
+const SETTINGS_STORE_VERSION = 17
 const SETTINGS_VERSION_KEY = 'settingsVersion'
 const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'iconSize',
@@ -136,6 +138,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'language',
   'dockEnabled',
   'windowPersistent',
+  'desktopTileEnabled',
   'launchOnStartup',
   'launchpadShortcut',
   'launchpadOpenFocusTarget',
@@ -167,6 +170,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   language: 'zh',
   dockEnabled: true,
   windowPersistent: true,
+  desktopTileEnabled: false,
   launchOnStartup: true,
   launchpadShortcut: DEFAULT_LAUNCHPAD_SHORTCUT,
   launchpadOpenFocusTarget: DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET,
@@ -223,6 +227,7 @@ const isAppLanguage = (value: unknown): value is AppLanguage => value === 'zh' |
 
 const isDockEnabled = (value: unknown): value is boolean => typeof value === 'boolean'
 const isWindowPersistent = (value: unknown): value is boolean => typeof value === 'boolean'
+const isDesktopTileEnabled = (value: unknown): value is boolean => typeof value === 'boolean'
 const isLaunchOnStartup = (value: unknown): value is boolean => typeof value === 'boolean'
 const isIconContextMenuMode = (value: unknown): value is IconContextMenuMode =>
   value === 'custom' || value === 'system'
@@ -254,6 +259,7 @@ const validators: {
   language: isAppLanguage,
   dockEnabled: isDockEnabled,
   windowPersistent: isWindowPersistent,
+  desktopTileEnabled: isDesktopTileEnabled,
   launchOnStartup: isLaunchOnStartup,
   launchpadShortcut: isLaunchpadShortcut,
   launchpadOpenFocusTarget: isLaunchpadOpenFocus,

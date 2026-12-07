@@ -16,6 +16,8 @@ import {
 } from '@tauri-apps/api/window'
 import { translate } from '@/lib/i18n'
 import { getSetting } from '@/lib/settingsStore'
+import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
+import { setMainWindowPosition } from '@/lib/desktopTile'
 import { applyTheme, getSavedTheme } from '@/lib/theme'
 import {
   MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
@@ -77,6 +79,7 @@ export function useLaunchpadWindowController({
   } | null>(null)
   const aiOrganizeResizeOperationRef = useRef<Promise<void>>(Promise.resolve())
   const [windowPersistentEnabled, setWindowPersistentEnabled] = useState(false)
+  const { desktopTileEnabled, desktopTileBusy, setDesktopTileMode } = useDesktopTileMode()
   const [mainWindowAlwaysOnTopEnabled, setMainWindowAlwaysOnTopEnabled] = useState(false)
   const [aiOrganizeSidebarReady, setAiOrganizeSidebarReady] = useState(false)
   const [aiOrganizeMainWindowWidth, setAiOrganizeMainWindowWidth] = useState<number | null>(null)
@@ -112,9 +115,9 @@ export function useLaunchpadWindowController({
           }
 
           await window.setSize(new PhysicalSize(innerSize.width + panelWidth, innerSize.height))
-          await window.setPosition(new PhysicalPosition(nextX, outerPosition.y))
+          await setMainWindowPosition({ x: nextX, y: outerPosition.y })
           await waitForWindowGeometrySync()
-          await window.setPosition(new PhysicalPosition(nextX, outerPosition.y))
+          await setMainWindowPosition({ x: nextX, y: outerPosition.y })
           const resizedSize = await window.innerSize()
           if (resizedSize.width < innerSize.width + panelWidth - 2) {
             throw new Error(
@@ -138,7 +141,7 @@ export function useLaunchpadWindowController({
         }
         aiOrganizeWindowSnapshotRef.current = null
         await window.setSize(snapshot.size)
-        await window.setPosition(snapshot.position)
+        await setMainWindowPosition(snapshot.position)
         setAiOrganizeSidebarReady(false)
         setAiOrganizeMainWindowWidth(null)
       })
@@ -394,6 +397,23 @@ export function useLaunchpadWindowController({
       })
   }, [mainWindowAlwaysOnTopEnabled])
 
+  const handleToggleDesktopTile = useCallback(() => {
+    const nextEnabled = !desktopTileEnabled
+    void setDesktopTileMode(nextEnabled).catch(error => {
+      console.error('Failed to update desktop tile mode:', error)
+      toast.error(translate('无法切换桌面磁贴模式：{error}', { error: String(error) }), {
+        key: 'desktop-tile-mode',
+        title: translate('桌面磁贴'),
+      })
+    })
+  }, [desktopTileEnabled, setDesktopTileMode, toast])
+
+  const handleCenterDesktopTile = useCallback(() => {
+    void invoke('center_desktop_tile').catch(error =>
+      console.error('Failed to center desktop tile:', error)
+    )
+  }, [])
+
   const handleWindowTopDragStart = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return
     const target = event.target
@@ -407,9 +427,9 @@ export function useLaunchpadWindowController({
       return
     }
     event.stopPropagation()
-    void getCurrentWindow()
-      .startDragging()
-      .catch(error => console.error('Failed to start dragging launchpad window:', error))
+    void invoke('start_main_window_drag').catch(error =>
+      console.error('Failed to start dragging launchpad window:', error)
+    )
   }
 
   const openSettings = async () => {
@@ -438,10 +458,14 @@ export function useLaunchpadWindowController({
   return {
     handleMinimizeWindow,
     handleToggleAlwaysOnTop,
+    handleToggleDesktopTile,
+    handleCenterDesktopTile,
     handleWindowTopDragStart,
     isBackgroundCloseSuppressed: () => performance.now() < suppressBackgroundClickUntilRef.current,
     launchpadSurfaceRef,
     mainWindowAlwaysOnTopEnabled,
+    desktopTileEnabled,
+    desktopTileBusy,
     openSettings,
     requestCloseLaunchpad,
     windowPersistentEnabled,
