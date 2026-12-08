@@ -12,6 +12,7 @@ const ScrollableIconGrid = lazy(() =>
 const IconGrid = lazy(() => loadIconGrid().then(module => ({ default: module.IconGrid })))
 
 interface LaunchpadIconAreaProps {
+  onInitialGridReady?: () => void
   loading: boolean
   /** 图标库加载错误（icons 为空且出错时展示重试界面）。 */
   error: string | null
@@ -35,6 +36,7 @@ interface LaunchpadIconAreaProps {
  * 启动台主区的内容状态机：加载中 / 加载失败重试 / 空态引导 / 滚动布局 / 分页布局。
  */
 export function LaunchpadIconArea({
+  onInitialGridReady,
   loading,
   error,
   icons,
@@ -127,6 +129,7 @@ export function LaunchpadIconArea({
           }
         >
           <ScrollableIconGrid
+            onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
             sidebarCompact={sidebarCompact}
@@ -145,6 +148,7 @@ export function LaunchpadIconArea({
           }
         >
           <IconGrid
+            onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
             importPlacementRequest={importPlacementRequest}

@@ -287,9 +287,17 @@ fn build_app() -> tauri::App {
 pub fn run() {
     let app = build_app();
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
-            everything::shutdown_search_runtime(app_handle);
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested {
+            code: None, api, ..
+        } if app_handle
+            .state::<MainWindowState>()
+            .desktop_tile_transitioning
+            .load(Ordering::SeqCst) =>
+        {
+            api.prevent_exit()
         }
+        RunEvent::Exit => everything::shutdown_search_runtime(app_handle),
+        _ => {}
     });
 }

@@ -289,6 +289,7 @@ pub fn set_window_mode(
     mode: String,
     width: Option<u32>,
     height: Option<u32>,
+    preserve_position: Option<bool>,
 ) {
     if let Some(window) = app_handle.get_webview_window("main") {
         if mode == "fullscreen" {
@@ -306,6 +307,9 @@ pub fn set_window_mode(
                 let (width, height) =
                     crate::window_style::window_size_with_shadow(width as f64, height as f64);
                 let _ = window.set_size(tauri::LogicalSize::new(width, height));
+                if preserve_position == Some(true) {
+                    return;
+                }
                 if crate::window_style::main_window_desktop_tile_enabled(
                     &app_handle.state::<MainWindowState>(),
                 ) {
@@ -322,7 +326,21 @@ pub fn set_window_mode(
 pub fn notify_main_window_ready(
     app_handle: tauri::AppHandle,
     main_window_state: tauri::State<'_, MainWindowState>,
+    window: tauri::WebviewWindow,
 ) -> Result<(), String> {
+    // 旧 WebView 的最后一个 IPC 可能在同名的新窗口创建后才到达。
+    #[cfg(windows)]
+    if window.hwnd().ok().is_none_or(|hwnd| {
+        app_handle
+            .get_webview_window("main")
+            .and_then(|main| main.hwnd().ok())
+            != Some(hwnd)
+    }) {
+        return Ok(());
+    }
+    if window.label() != "main" {
+        return Ok(());
+    }
     main_window_state.ready.store(true, Ordering::SeqCst);
 
     // 主窗口就绪即调度一次启动更新检查（内部自带防重入与延迟）。

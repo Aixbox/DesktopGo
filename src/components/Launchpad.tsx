@@ -185,7 +185,7 @@ export function Launchpad() {
   // 「快捷导入」仅在启动台没有任何图标时从引导界面进入。
   const [isQuickImportOpen, setIsQuickImportOpen] = useState(false)
   const preloadGridView = useCallback((mode: 'paged' | 'scroll') => {
-    void (mode === 'scroll' ? loadScrollableIconGrid() : loadIconGrid())
+    return mode === 'scroll' ? loadScrollableIconGrid() : loadIconGrid()
   }, [])
   const currentLayoutGeometryKey = useGridGeometryKey(
     windowMode,
@@ -887,6 +887,7 @@ export function Launchpad() {
               ) : null}
 
               <LaunchpadIconArea
+                onInitialGridReady={windowController.onInitialGridReady}
                 loading={loading}
                 error={iconLoadError}
                 icons={icons}

@@ -8,8 +8,13 @@ fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
 }
 
 #[tauri::command]
-pub fn get_desktop_tile_enabled(state: tauri::State<'_, MainWindowState>) -> bool {
-    crate::window_style::main_window_desktop_tile_enabled(&state)
+pub async fn get_desktop_tile_enabled(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    let state = app_handle.state::<MainWindowState>();
+    // 新 WebView 可能在原生挂载结束前开始初始化。只让它读到已提交的模式。
+    let _request = state.desktop_tile_requests.lock().await;
+    Ok(crate::window_style::main_window_desktop_tile_enabled(
+        &state,
+    ))
 }
 
 #[tauri::command]

@@ -17,7 +17,7 @@ import {
 import { translate } from '@/lib/i18n'
 import { getSetting } from '@/lib/settingsStore'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
-import { setMainWindowPosition } from '@/lib/desktopTile'
+import { getDesktopTileEnabled, setMainWindowPosition } from '@/lib/desktopTile'
 import { applyTheme, getSavedTheme } from '@/lib/theme'
 import {
   MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
@@ -38,6 +38,14 @@ import { findNewlyAddedIconKeys } from './iconRefreshPolicy'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
 
 const LAUNCHPAD_SHOWN_EVENT = 'launchpad:shown'
+const launchUrl = new URL(window.location.href)
+const replacementMode = launchUrl.searchParams.get('replacementMode')
+const preservePosition = launchUrl.searchParams.get('replacementPlacement') === 'positioned'
+if (replacementMode) {
+  launchUrl.searchParams.delete('replacementMode')
+  launchUrl.searchParams.delete('replacementPlacement')
+  window.history.replaceState(window.history.state, '', launchUrl)
+}
 const EXTERNAL_SHOW_CLICK_GUARD_MS = 350
 export const AI_ORGANIZE_PANEL_WIDTH = 460
 
@@ -54,7 +62,7 @@ interface UseLaunchpadWindowControllerParams {
   reloadSearchSettings: () => Promise<void>
   searchInputRef: MutableRefObject<HTMLInputElement | null>
   setLayoutResetToken: (update: (current: number) => number) => void
-  preloadGridView: (mode: 'paged' | 'scroll') => void
+  preloadGridView: (mode: 'paged' | 'scroll') => Promise<unknown>
   onNewIconsImported: (iconKeys: string[]) => void
   aiOrganizeSidebarOpen: boolean
 }
@@ -83,6 +91,11 @@ export function useLaunchpadWindowController({
   const [mainWindowAlwaysOnTopEnabled, setMainWindowAlwaysOnTopEnabled] = useState(false)
   const [aiOrganizeSidebarReady, setAiOrganizeSidebarReady] = useState(false)
   const [aiOrganizeMainWindowWidth, setAiOrganizeMainWindowWidth] = useState<number | null>(null)
+  const [initialized, setInitialized] = useState(false)
+  const [gridReady, setGridReady] = useState(false)
+  const notifiedReady = useRef(false)
+  const markGridReady = useCallback(() => setGridReady(true), [])
+  const hasIcons = useIconStore(state => state.icons.length > 0)
 
   useEffect(() => {
     const window = getCurrentWindow()
@@ -211,12 +224,31 @@ export function useLaunchpadWindowController({
   ])
 
   useEffect(() => {
+    let disposed = false
     void (async () => {
       try {
+        if (replacementMode) {
+          const attached = await getDesktopTileEnabled()
+          if (disposed) return
+          if (attached !== (replacementMode === 'tile')) {
+            toast.error(
+              attached
+                ? translate('未能恢复普通窗口，已保留桌面磁贴。')
+                : translate('桌面磁贴未能打开，已恢复普通窗口。'),
+              {
+                key: 'desktop-tile-mode',
+              }
+            )
+          }
+        }
         await hydrateSettings()
+        if (disposed) return
         const { windowMode, launchpadGridViewMode, applyWindowMode } = useIconStore.getState()
-        preloadGridView(launchpadGridViewMode)
-        await applyWindowMode(windowMode)
+        await Promise.all([
+          preloadGridView(launchpadGridViewMode),
+          applyWindowMode(windowMode, preservePosition),
+        ])
+        if (disposed) return
         await fetchIcons()
         await syncWindowPersistentState()
         await syncMainWindowAlwaysOnTopState()
@@ -224,11 +256,12 @@ export function useLaunchpadWindowController({
       } catch (error) {
         console.error('Failed to initialize launchpad settings:', error)
       } finally {
-        void invoke('notify_main_window_ready').catch(error => {
-          console.error('Failed to notify launchpad readiness:', error)
-        })
+        if (!disposed) setInitialized(true)
       }
     })()
+    return () => {
+      disposed = true
+    }
   }, [
     fetchIcons,
     hydrateSettings,
@@ -236,7 +269,22 @@ export function useLaunchpadWindowController({
     syncMainWindowAlwaysOnTopState,
     syncWindowAppearance,
     syncWindowPersistentState,
+    toast,
   ])
+
+  useEffect(() => {
+    if (notifiedReady.current || !initialized || (replacementMode && hasIcons && !gridReady)) return
+    let disposed = false
+    void (async () => {
+      if (replacementMode) await waitForWindowGeometrySync()
+      if (disposed) return
+      await invoke('notify_main_window_ready')
+      notifiedReady.current = true
+    })().catch(error => console.error('Failed to notify launchpad readiness:', error))
+    return () => {
+      disposed = true
+    }
+  }, [initialized, hasIcons, gridReady])
 
   const applyLaunchpadOpenFocus = useCallback(async () => {
     try {
@@ -456,6 +504,7 @@ export function useLaunchpadWindowController({
   }
 
   return {
+    onInitialGridReady: replacementMode && !gridReady ? markGridReady : undefined,
     handleMinimizeWindow,
     handleToggleAlwaysOnTop,
     handleToggleDesktopTile,

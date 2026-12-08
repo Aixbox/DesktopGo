@@ -1,21 +1,22 @@
-pub(super) fn change(
-    previous: bool,
+// 每个替换窗口都以隐藏的普通窗口开始，关闭旧 HWND 本身就解除了它的桌面挂载。
+#[cfg(any(windows, test))]
+pub(super) fn configure_replacement(
     enabled: bool,
     mut apply: impl FnMut(bool) -> Result<(), String>,
     persist: impl FnOnce(bool) -> Result<(), String>,
     publish: impl FnOnce(bool),
 ) -> Result<bool, String> {
-    if previous == enabled {
-        return Ok(enabled);
+    if enabled {
+        apply(true)?;
     }
-    apply(enabled)?;
     if let Err(error) = persist(enabled) {
-        if let Err(rollback) = apply(previous) {
+        if let Err(rollback) = apply(!enabled) {
             publish(enabled);
             return Err(format!(
                 "{error}; failed to restore previous window mode: {rollback}"
             ));
         }
+        publish(!enabled);
         return Err(error);
     }
     publish(enabled);
@@ -30,8 +31,7 @@ mod tests {
     #[test]
     fn success_publishes_only_after_native_mode_and_settings_are_committed() {
         let actions = RefCell::new(Vec::new());
-        let result = change(
-            false,
+        let result = configure_replacement(
             true,
             |mode| {
                 actions.borrow_mut().push(("apply", mode));
@@ -51,23 +51,26 @@ mod tests {
     }
 
     #[test]
-    fn repeated_mode_does_not_reparent_or_overwrite_the_original_window_snapshot() {
+    fn exit_commits_regular_mode_without_detaching_the_fresh_window() {
+        let actions = RefCell::new(Vec::new());
         assert_eq!(
-            change(
-                true,
-                true,
-                |_| panic!("must not reparent again"),
-                |_| panic!("must not save again"),
-                |_| panic!("must not publish again"),
+            configure_replacement(
+                false,
+                |_| panic!("new regular window has no desktop parent to detach"),
+                |mode| {
+                    actions.borrow_mut().push(("save", mode));
+                    Ok(())
+                },
+                |mode| actions.borrow_mut().push(("publish", mode)),
             ),
-            Ok(true)
+            Ok(false)
         );
+        assert_eq!(actions.into_inner(), [("save", false), ("publish", false)]);
     }
 
     #[test]
     fn failed_attach_does_not_save_or_publish() {
-        let result = change(
-            false,
+        let result = configure_replacement(
             true,
             |_| Err("attach failed".into()),
             |_| panic!("must not persist an unsuccessful attach"),
@@ -80,8 +83,7 @@ mod tests {
     fn failed_save_reverses_both_mode_changes() {
         for previous in [false, true] {
             let actions = RefCell::new(Vec::new());
-            let result = change(
-                previous,
+            let result = configure_replacement(
                 !previous,
                 |mode| {
                     actions.borrow_mut().push(("apply", mode));
@@ -91,25 +93,26 @@ mod tests {
                     actions.borrow_mut().push(("save", mode));
                     Err("save failed".into())
                 },
-                |_| panic!("must not publish a rolled-back change"),
+                |mode| actions.borrow_mut().push(("publish", mode)),
             );
             assert_eq!(result, Err("save failed".into()));
-            assert_eq!(
-                actions.into_inner(),
-                [
-                    ("apply", !previous),
-                    ("save", !previous),
-                    ("apply", previous)
-                ]
-            );
+            let mut expected = Vec::new();
+            if !previous {
+                expected.push(("apply", true));
+            }
+            expected.extend([
+                ("save", !previous),
+                ("apply", previous),
+                ("publish", previous),
+            ]);
+            assert_eq!(actions.into_inner(), expected);
         }
     }
 
     #[test]
     fn reports_the_new_window_mode_if_save_and_rollback_both_fail() {
         let mut published = None;
-        let result = change(
-            false,
+        let result = configure_replacement(
             true,
             |mode| {
                 if mode {

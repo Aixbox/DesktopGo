@@ -29,6 +29,9 @@ pub(crate) fn build(scale_factor: f64) -> tauri::image::Image<'static> {
 pub(crate) fn install(window: &WebviewWindow) -> Result<(), String> {
     refresh(window)?;
 
+    #[cfg(windows)]
+    let icon_owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+
     let icon_window = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
@@ -43,7 +46,7 @@ pub(crate) fn install(window: &WebviewWindow) -> Result<(), String> {
         }
         #[cfg(windows)]
         if matches!(event, WindowEvent::Destroyed) {
-            release_taskbar_icon(&icon_window);
+            release_taskbar_icon(icon_owner);
         }
     });
 
@@ -189,32 +192,12 @@ fn destroy_icon(handle: isize) {
 }
 
 #[cfg(windows)]
-fn release_taskbar_icon(window: &WebviewWindow) {
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
-
-    let Ok(hwnd) = window.hwnd() else {
-        return;
-    };
-    unsafe {
-        SendMessageW(
-            hwnd,
-            WM_SETICON,
-            Some(WPARAM(ICON_BIG as usize)),
-            Some(LPARAM(0)),
-        );
-        SendMessageW(
-            hwnd,
-            WM_SETICON,
-            Some(WPARAM(ICON_SMALL as usize)),
-            Some(LPARAM(0)),
-        );
-    }
+fn release_taskbar_icon(icon_owner: isize) {
     let Some(icons) = TASKBAR_ICONS.get() else {
         return;
     };
     if let Ok(mut icons) = icons.lock() {
-        if let Some((big, small)) = icons.remove(&(hwnd.0 as isize)) {
+        if let Some((big, small)) = icons.remove(&icon_owner) {
             destroy_icon(big);
             destroy_icon(small);
         }

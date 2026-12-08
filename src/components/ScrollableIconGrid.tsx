@@ -11,7 +11,7 @@ import {
 import type { DesktopIcon } from '../types'
 import { getIconGridLayoutRowHeight, getIconGridRowHeight, ICON_SIZE_CONFIG } from '../types'
 import { useIconStore } from '../stores/iconStore'
-import { getId, type GridItem, type IconItem } from './icon-grid/model'
+import { getId, type IconItem } from './icon-grid/model'
 import { DRAG_HOLE_ID, getOccupiedPageCountForSlots } from './icon-grid/domain/slots'
 import type { DragState } from './icon-grid/state/types'
 import { useScrollableIconGridDragWorkflow } from './icon-grid/scroll/useScrollableIconGridDragWorkflow'
@@ -72,6 +72,7 @@ import {
 } from './icon-grid/constants'
 
 interface IconGridProps {
+  onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
   sidebarCompact?: boolean
@@ -84,6 +85,7 @@ interface IconGridProps {
 const EVASION_COOLDOWN_MS = 120
 
 export function ScrollableIconGrid({
+  onInitialGridReady,
   icons,
   layoutResetToken,
   sidebarCompact = false,
@@ -163,6 +165,7 @@ export function ScrollableIconGrid({
     handleResizeWidget,
     folderLayoutProfile,
   } = useScrollableIconGridLayout({
+    onInitialGridReady,
     icons,
     layoutResetToken,
     importPlacementRequest,
@@ -177,11 +180,7 @@ export function ScrollableIconGrid({
   })
   const [hoverPage, setHoverPage] = useState<number | null>(null)
   const scrollGroupCount = Math.max(1, scrollGroups.length)
-  const itemById = useMemo(() => {
-    const map = new Map<string, GridItem>()
-    items.forEach(item => map.set(getId(item), item))
-    return map
-  }, [items])
+  const itemById = useMemo(() => new Map(items.map(item => [getId(item), item])), [items])
   const dockKeyboard = useDockKeyboardReorder({
     dockKeys,
     setDockKeys,

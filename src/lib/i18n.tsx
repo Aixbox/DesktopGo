@@ -154,6 +154,10 @@ const EN_MESSAGES: Record<string, string> = {
   定位到桌面中心: 'Center on desktop',
   '保存桌面磁贴失败：{error}': 'Failed to save desktop tile: {error}',
   '无法切换桌面磁贴模式：{error}': 'Could not switch desktop tile mode: {error}',
+  '未能恢复普通窗口，已保留桌面磁贴。':
+    'The regular window could not be restored. The desktop tile is still active.',
+  '桌面磁贴未能打开，已恢复普通窗口。':
+    'The desktop tile could not open. The regular window has been restored.',
   '当前已开启，登录 Windows 后会自动启动 DesktopGo 并保持后台待命。':
     'DesktopGo will start automatically after Windows sign-in and stay ready in the background.',
   '当前已关闭，登录 Windows 后需要手动启动 DesktopGo。':

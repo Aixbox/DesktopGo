@@ -65,6 +65,9 @@ fn main_window_blur_guard_active(state: &MainWindowState) -> bool {
 
 pub(crate) fn request_main_window_show(app: &tauri::AppHandle) {
     let state = app.state::<MainWindowState>();
+    if state.desktop_tile_transitioning.load(Ordering::SeqCst) {
+        return;
+    }
 
     if let Ok(mut last) = state.last_show_request.lock() {
         let now = Instant::now();
@@ -89,8 +92,14 @@ pub(crate) fn request_main_window_show(app: &tauri::AppHandle) {
 }
 
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
+    let state = app.state::<MainWindowState>();
+    if state.desktop_tile_transitioning.load(Ordering::SeqCst)
+        || !state.ready.load(Ordering::SeqCst)
+    {
+        state.pending_show.store(true, Ordering::SeqCst);
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
-        let state = app.state::<MainWindowState>();
         if main_window_desktop_tile_enabled(state.inner()) {
             clear_main_window_blur_guard(state.inner());
         }
@@ -371,6 +380,24 @@ fn schedule_main_window_focus_retry(app: tauri::AppHandle) {
 }
 
 pub(crate) fn create_main_window(app: &tauri::AppHandle) {
+    if let Err(error) = open_main_window(app, "index.html") {
+        log::error!("Failed to create main window: {error}");
+    }
+}
+
+pub(crate) fn open_main_window(app: &tauri::AppHandle, page: &str) -> Result<(), String> {
+    let window = build_main_window(app, page)?;
+    app.run_on_main_thread(move || {
+        initialize_main_window(&window);
+        crate::desktop_tile::restore_saved(&window);
+    })
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn build_main_window(
+    app: &tauri::AppHandle,
+    page: &str,
+) -> Result<tauri::WebviewWindow, String> {
     let state = app.state::<MainWindowState>();
     state.ready.store(false, Ordering::SeqCst);
     let (initial_width, initial_height) = resolve_initial_main_window_size(app);
@@ -383,12 +410,12 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle) {
     let background_color = resolve_main_window_background_color(transparent_surface, dark);
 
     let window_icon = crate::native_icon::from_ico(crate::window_icon::MAX_WINDOW_ICON_SIZE)
-        .expect("public/logo.ico must contain a valid window icon frame");
+        .map_err(|error| format!("Failed to load main window icon: {error}"))?;
     let builder =
-        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(page.into()))
             .title("DesktopGo")
             .icon(window_icon)
-            .expect("Failed to configure main window icon")
+            .map_err(|error| format!("Failed to configure main window icon: {error}"))?
             .inner_size(initial_width, initial_height)
             .background_color(background_color)
             .fullscreen(false)
@@ -407,31 +434,29 @@ pub(crate) fn create_main_window(app: &tauri::AppHandle) {
     #[cfg(windows)]
     let builder = builder.disable_drag_drop_handler();
 
-    match builder.build() {
-        Ok(window) => {
-            // 建窗时 `center()` 用的是当前显示器，这个快照就是后续比对的基准。
-            remember_display_layout(app, &window);
-            if let Err(error) = crate::window_icon::install(&window) {
-                eprintln!("Warning: Failed to install main window icon: {error}");
-            }
-            #[cfg(windows)]
-            if let Err(error) = crate::windows_drag_drop::install(&window) {
-                eprintln!("Warning: Failed to install Windows Shell drag-drop support: {error}");
-            }
-            state
-                .transparent_surface_enabled
-                .store(transparent_surface, Ordering::SeqCst);
-            crate::desktop_tile::install(&window);
-            if let Err(error) = apply_main_window_style(app, None, None) {
-                eprintln!(
-                    "Warning: Failed to apply saved main window style: {}",
-                    error
-                );
-            }
-            attach_blur_handler(app);
-        }
-        Err(error) => eprintln!("Failed to create main window: {}", error),
+    let window = builder.build().map_err(|error| error.to_string())?;
+    state
+        .transparent_surface_enabled
+        .store(transparent_surface, Ordering::SeqCst);
+    Ok(window)
+}
+
+pub(crate) fn initialize_main_window(window: &tauri::WebviewWindow) {
+    let app = window.app_handle();
+    // 建窗时 `center()` 用的是当前显示器，这个快照就是后续比对的基准。
+    remember_display_layout(app, window);
+    if let Err(error) = crate::window_icon::install(window) {
+        eprintln!("Warning: Failed to install main window icon: {error}");
     }
+    #[cfg(windows)]
+    if let Err(error) = crate::windows_drag_drop::install(window) {
+        eprintln!("Warning: Failed to install Windows Shell drag-drop support: {error}");
+    }
+    crate::desktop_tile::install(window);
+    if let Err(error) = apply_main_window_style(app, None, None) {
+        eprintln!("Warning: Failed to apply saved main window style: {error}");
+    }
+    attach_blur_handler(app);
 }
 
 /// 把任意字符串编码为 URL 查询参数值（比 encodeURIComponent 更保守：非字母数字全部转义）。

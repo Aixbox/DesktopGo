@@ -73,6 +73,7 @@ import {
 } from './icon-grid/constants'
 
 interface IconGridProps {
+  onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
   importPlacementRequest?: PagedImportPlacementRequest | null
@@ -85,6 +86,7 @@ interface IconGridProps {
 const EVASION_COOLDOWN_MS = 200
 
 export function IconGrid({
+  onInitialGridReady,
   icons,
   layoutResetToken,
   importPlacementRequest,
@@ -173,6 +175,9 @@ export function IconGrid({
     windowGeometryPending,
     onBeforeLayoutChange: capturePagedGridItemPositions,
   })
+  useEffect(() => {
+    if (layoutReady) onInitialGridReady?.()
+  }, [layoutReady, onInitialGridReady])
 
   const openFolderWithAnimation = (folderId: string) => {
     resetFolderGridMeasurement()

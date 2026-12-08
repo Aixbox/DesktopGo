@@ -461,7 +461,8 @@ export function usePagedIconGridLayout({
       )
     }
 
-    schedule()
+    // Hidden WebViews can suspend animation frames. Measure the initial layout at commit.
+    recalculate()
     const observer = new ResizeObserver(schedule)
     observer.observe(element)
     if (gridRef.current) observer.observe(gridRef.current)

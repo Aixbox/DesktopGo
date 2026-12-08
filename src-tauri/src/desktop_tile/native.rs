@@ -1,4 +1,4 @@
-//! 将同一个 Tauri HWND 切换为可交互的桌面子窗口。
+//! 管理桌面子窗口的 Win32 样式、父窗口、定位与拖动。
 
 use std::cell::Cell;
 
@@ -13,15 +13,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetDesktopWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
     IsIconic, SetLayeredWindowAttributes, SetParent, SetWindowLongW, SetWindowPos, GA_PARENT,
     GWL_EXSTYLE, GWL_STYLE, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, LWA_ALPHA, STYLESTRUCT,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCDESTROY, WM_STYLECHANGING, WS_CHILD,
-    WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_VISIBLE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SWP_NOZORDER, WINDOW_LONG_PTR_INDEX, WM_ERASEBKGND, WM_NCDESTROY, WM_STYLECHANGING, WS_CAPTION,
+    WS_CHILD, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_LAYERED, WS_EX_STATICEDGE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_WINDOWEDGE,
+    WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
 };
 
 use super::host::{self, DesktopHost};
 
 mod drag;
+mod frame;
 
 const TILE_SUBCLASS: usize = 0x4454;
 
@@ -58,11 +60,16 @@ thread_local! {
 }
 
 fn tile_window_style(style: u32) -> u32 {
-    (style | WS_CHILD.0 | WS_CLIPSIBLINGS.0) & !(WS_POPUP.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0)
+    // Tao 仍按顶层窗口生成样式，即使 decorations(false) 也会写入 WS_CAPTION。
+    // 挂载和 WM_STYLECHANGING 共用此处的掩码。WS_CAPTION 包含 WS_BORDER 和 WS_DLGFRAME。
+    let frame = WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
+    (style | WS_CHILD.0 | WS_CLIPSIBLINGS.0) & !(WS_POPUP.0 | frame)
 }
 
 fn tile_extended_style(style: u32, layered_children: bool) -> u32 {
-    let style = (style | WS_EX_TOOLWINDOW.0) & !(WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0);
+    let edges =
+        WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0 | WS_EX_STATICEDGE.0 | WS_EX_DLGMODALFRAME.0;
+    let style = (style | WS_EX_TOOLWINDOW.0) & !(WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0 | edges);
     if layered_children {
         style | WS_EX_LAYERED.0
     } else {
@@ -163,6 +170,7 @@ fn enter_tile(attachment: Attachment, position: POINT) -> Result<(), String> {
     if !installed.as_bool() {
         return Err("Failed to install desktop tile window handler".into());
     }
+    frame::suppress_native_frame(hwnd, true);
     if styles.extended & WS_EX_TOPMOST.0 != 0 {
         unsafe {
             SetWindowPos(
@@ -193,7 +201,7 @@ fn enter_tile(attachment: Attachment, position: POINT) -> Result<(), String> {
             point.y,
             0,
             0,
-            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+            SWP_FRAMECHANGED | SWP_NOCOPYBITS | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOSIZE,
         )
     }
     .map_err(|error| format!("Failed to place the tile above the desktop icons: {error}"))?;
@@ -214,6 +222,7 @@ fn leave_tile(attachment: Attachment, position: POINT) -> Result<(), String> {
         let _ = RemoveWindowSubclass(hwnd, Some(tile_subclass), TILE_SUBCLASS);
     }
     change_parent(hwnd, None)?;
+    frame::suppress_native_frame(hwnd, false);
     // 启动时窗口先隐藏，恢复模式时保留用户眼前的可见状态。
     original.window =
         (original.window & !WS_VISIBLE.0) | (Styles::read(hwnd).window & WS_VISIBLE.0);
@@ -377,7 +386,9 @@ unsafe extern "system" fn tile_subclass(
         _ if drag::handle_message(hwnd, message, wparam) => return LRESULT(0),
         _ => {}
     }
-    DefSubclassProc(hwnd, message, wparam, lparam)
+    frame::dispatch(message, lparam, |param| {
+        DefSubclassProc(hwnd, message, wparam, param)
+    })
 }
 
 #[cfg(test)]
@@ -400,5 +411,57 @@ mod tests {
         let restored = tile_extended_style(WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0, true);
         assert_eq!(restored, WS_EX_TOOLWINDOW.0 | WS_EX_LAYERED.0);
         assert_eq!(tile_extended_style(0, false), WS_EX_TOOLWINDOW.0);
+    }
+
+    #[test]
+    fn refreshed_tile_has_no_native_frame_at_any_tested_dpi() {
+        use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WINDOW_EX_STYLE, WINDOW_STYLE, WS_CLIPCHILDREN, WS_EX_ACCEPTFILES,
+        };
+
+        // Tao 的顶层窗口即使 decorations(false) 也会带标题栏、系统菜单和凸边。
+        let decorations = WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0;
+        let edges =
+            WS_EX_WINDOWEDGE.0 | WS_EX_CLIENTEDGE.0 | WS_EX_STATICEDGE.0 | WS_EX_DLGMODALFRAME.0;
+        let client = RECT {
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+        };
+        for visibility in [0, WS_VISIBLE.0] {
+            let window = tile_window_style(WS_CLIPCHILDREN.0 | visibility | decorations);
+            assert_eq!(
+                window,
+                WS_CHILD.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0 | visibility
+            );
+            for layered in [false, true] {
+                let extended = tile_extended_style(WS_EX_ACCEPTFILES.0 | edges, layered);
+                let expected = WS_EX_TOOLWINDOW.0 | WS_EX_ACCEPTFILES.0;
+                assert_eq!(
+                    extended,
+                    if layered {
+                        expected | WS_EX_LAYERED.0
+                    } else {
+                        expected
+                    }
+                );
+                for dpi in [96, 144, 192] {
+                    let mut outer = client;
+                    unsafe {
+                        AdjustWindowRectExForDpi(
+                            &mut outer,
+                            WINDOW_STYLE(window),
+                            false,
+                            WINDOW_EX_STYLE(extended),
+                            dpi,
+                        )
+                    }
+                    .unwrap();
+                    assert_eq!(outer, client, "native frame at {dpi} DPI");
+                }
+            }
+        }
     }
 }

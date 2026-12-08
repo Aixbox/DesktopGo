@@ -60,6 +60,7 @@ export interface ScrollImportPlacementRequest {
 }
 
 interface UseScrollableIconGridLayoutParams {
+  onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
   importPlacementRequest?: ScrollImportPlacementRequest | null
@@ -74,6 +75,7 @@ interface UseScrollableIconGridLayoutParams {
 }
 
 export function useScrollableIconGridLayout({
+  onInitialGridReady,
   icons,
   layoutResetToken,
   importPlacementRequest,
@@ -122,6 +124,7 @@ export function useScrollableIconGridLayout({
   const [columns, setColumns] = useState(1)
   const [rows, setRows] = useState(1)
   const [layoutHydrationTick, setLayoutHydrationTick] = useState(0)
+  const [measuredTick, setMeasuredTick] = useState(-1)
   const [currentPage, setCurrentPage] = useState(0)
   const [scrollGroups, setScrollGroups] = useState<ScrollGroupMeta[]>([])
   const [itemWidth, setItemWidth] = useState(columnWidth)
@@ -465,6 +468,7 @@ export function useScrollableIconGridLayout({
       if (
         launchpadGridViewMode === 'scroll' &&
         layoutReadyRef.current &&
+        !onInitialGridReady &&
         finalColumns !== latestColumnsRef.current
       ) {
         captureScrollGridItemPositions()
@@ -474,6 +478,7 @@ export function useScrollableIconGridLayout({
       setItemHeight(rowHeight)
       setColumns(finalColumns)
       setRows(finalRows)
+      if (onInitialGridReady && width > 0 && height > 0) setMeasuredTick(layoutHydrationTick)
       layoutReadyRef.current = true
     }
     const schedule = () => {
@@ -494,6 +499,8 @@ export function useScrollableIconGridLayout({
         },
         sidebarCompact ? 180 : 220
       )
+    } else if (onInitialGridReady) {
+      recalculate()
     } else {
       schedule()
     }
@@ -515,11 +522,16 @@ export function useScrollableIconGridLayout({
     itemLayoutSignature,
     launchpadGridViewMode,
     layoutHydrationTick,
+    onInitialGridReady,
     layoutRowHeight,
     rowHeight,
     scrollGroupCount,
     sidebarCompact,
   ])
+
+  useEffect(() => {
+    if (measuredTick > 0 && measuredTick === layoutHydrationTick) onInitialGridReady?.()
+  }, [layoutHydrationTick, measuredTick, onInitialGridReady])
 
   useEffect(() => {
     latestColumnsRef.current = columns

@@ -68,7 +68,7 @@ interface IconStore {
   deleteIcon: (icon: DesktopIcon) => Promise<void>
   deleteSelectedIcons: () => Promise<void>
   showShellContextMenu: (icon: DesktopIcon) => Promise<void>
-  applyWindowMode: (mode: WindowMode) => Promise<void>
+  applyWindowMode: (mode: WindowMode, preservePosition?: boolean) => Promise<void>
   hydrateSettings: () => Promise<void>
   setCustomName: (path: string, name: string) => void
   clearCustomName: (path: string) => void
@@ -346,7 +346,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
     }
   },
 
-  applyWindowMode: async (mode: WindowMode) => {
+  applyWindowMode: async (mode: WindowMode, preservePosition?: boolean) => {
     const request = ++windowModeRequest
     set({ windowGeometryPending: true })
     try {
@@ -354,7 +354,12 @@ export const useIconStore = create<IconStore>((set, get) => ({
         await invoke('set_window_mode', { mode })
       } else {
         const config = WINDOW_SIZE_CONFIG[mode]
-        await invoke('set_window_mode', { mode, width: config.width, height: config.height })
+        await invoke('set_window_mode', {
+          mode,
+          width: config.width,
+          height: config.height,
+          preservePosition,
+        })
       }
       await waitForWindowGeometrySync()
     } catch (e) {

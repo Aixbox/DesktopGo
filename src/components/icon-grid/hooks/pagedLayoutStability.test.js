@@ -703,6 +703,26 @@ test('fresh capacity uses the rendered cell size for every window, icon, title a
         }
 })
 
+test('a hidden replacement window can finish its saved layout before the first animation frame', async t => {
+  const data = fixture()
+  let finishRead
+  const h = harness({
+    ...data,
+    read: () =>
+      new Promise(resolve => {
+        finishRead = resolve
+      }),
+  })
+  t.after(() => h.dispose())
+  await h.settle({ flushFrames: false })
+  assert.equal(h.value.layoutReady, false)
+  finishRead(structuredClone(data.layout))
+  await h.settle({ flushFrames: false })
+  assert.equal(h.value.layoutReady, true)
+  assert.equal(h.value.columns, data.layout.columns)
+  assert.equal(h.value.outerSlots.indexOf('last'), data.layout.slots.indexOf('last'))
+})
+
 test('window mode changes cannot lock old bounds before native resize completes', async t => {
   const h = harness()
   t.after(() => h.dispose())

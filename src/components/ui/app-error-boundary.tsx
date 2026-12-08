@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { invoke } from '@tauri-apps/api/core'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Button } from './button'
@@ -20,6 +21,12 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('DesktopGo render failed:', error, info)
+    // 替换窗口可能在网格就绪前进入错误界面。让用户看得到这里的「重新加载」。
+    if (!new URLSearchParams(window.location.search).has('page')) {
+      void invoke('notify_main_window_ready').catch(cause =>
+        console.error('Failed to reveal the recovery screen:', cause)
+      )
+    }
   }
 
   render() {
