@@ -84,9 +84,6 @@ pub(super) fn replace(app: &AppHandle, enabled: bool) -> Result<bool, String> {
             |mode| super::persist_enabled(window.app_handle(), mode),
             |mode| super::publish(&window, mode),
         );
-        if let Err(error) = &result {
-            log::error!("Failed to switch desktop tile mode to {enabled}: {error}");
-        }
         let _ = send.send(result);
     })
     .map_err(|e| e.to_string())?;

@@ -1,4 +1,4 @@
-use tauri::Manager;
+use tauri::{ipc::Channel, Manager};
 
 use crate::MainWindowState;
 
@@ -7,22 +7,34 @@ fn main_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow, String> {
         .ok_or_else(|| "Main window not found".to_string())
 }
 
+// 命令在 UI 线程同步结束 IPC 请求。跨越窗口重建的结果由 Channel 按 WebView 实例投递，
+// 不保留 Wry 自定义协议请求的 HWND，也不会把旧请求的结果发给同名的新 main。
+type TileResult = Channel<Result<bool, String>>;
+
 #[tauri::command]
-pub async fn get_desktop_tile_enabled(app_handle: tauri::AppHandle) -> Result<bool, String> {
-    let state = app_handle.state::<MainWindowState>();
-    // 新 WebView 可能在原生挂载结束前开始初始化。只让它读到已提交的模式。
-    let _request = state.desktop_tile_requests.lock().await;
-    Ok(crate::window_style::main_window_desktop_tile_enabled(
-        &state,
-    ))
+pub fn get_desktop_tile_enabled(app_handle: tauri::AppHandle, on_result: TileResult) {
+    tauri::async_runtime::spawn(async move {
+        let state = app_handle.state::<MainWindowState>();
+        // 新窗口只能读取挂载和保存完成后的模式。
+        let _request = state.desktop_tile_requests.lock().await;
+        let enabled = crate::window_style::main_window_desktop_tile_enabled(&state);
+        let _ = on_result.send(Ok(enabled));
+    });
 }
 
 #[tauri::command]
-pub async fn set_desktop_tile_enabled(
+pub fn set_desktop_tile_enabled(
     app_handle: tauri::AppHandle,
     enabled: bool,
-) -> Result<bool, String> {
-    crate::desktop_tile::set_enabled(app_handle, enabled).await
+    on_result: TileResult,
+) {
+    tauri::async_runtime::spawn(async move {
+        let result = crate::desktop_tile::set_enabled(app_handle, enabled).await;
+        if let Err(error) = &result {
+            log::error!("Failed to set desktop tile mode to {enabled}: {error}");
+        }
+        let _ = on_result.send(result);
+    });
 }
 
 #[tauri::command]
