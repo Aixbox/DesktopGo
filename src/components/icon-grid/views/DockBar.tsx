@@ -652,7 +652,7 @@ export function DockBar({
       <div
         ref={panelRef}
         data-dock-panel
-        className="launchpad-glass-panel launchpad-material-surface relative overflow-hidden rounded-dock px-4 py-3 transition-[width] duration-[220ms]"
+        className={`launchpad-glass-panel launchpad-material-surface relative overflow-hidden rounded-dock px-4 pt-3 transition-[width] duration-[220ms] ${isVerticalHotseat ? 'pb-3' : ''}`}
         style={{
           maxWidth: isVerticalHotseat
             ? `calc(100vw - ${DOCK_PANEL_VIEWPORT_MARGIN * 2}px)`
@@ -678,7 +678,7 @@ export function DockBar({
           ref={scrollerRef}
           id="dock-scroller"
           className={`dock-scrollbar-hidden ${
-            isVerticalHotseat ? 'overflow-x-hidden overflow-y-auto' : 'overflow-x-auto overflow-y-hidden'
+            isVerticalHotseat ? 'overflow-x-hidden overflow-y-auto' : 'overflow-x-auto overflow-y-hidden pb-3'
           }`}
           onWheel={handleScrollWheel}
           onScroll={handleScrollerScroll}

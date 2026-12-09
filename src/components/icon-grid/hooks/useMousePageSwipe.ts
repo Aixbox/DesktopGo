@@ -104,6 +104,16 @@ function recordSwipeVelocity(session: SwipeSession, event: PointerEvent) {
   } else if (elapsed > 120) session.velocity = 0
 }
 
+function getPageSwipeWidth(viewport: HTMLDivElement) {
+  const pageTrack = viewport.querySelector<HTMLElement>('[data-page-swipe-track]')
+  return Math.max(
+    1,
+    pageTrack?.offsetWidth ||
+      pageTrack?.getBoundingClientRect().width ||
+      viewport.getBoundingClientRect().width
+  )
+}
+
 function finishSwipe(event: PointerEvent, refs: SwipeRefs, params: MousePageSwipeParams) {
   const session = refs.session.current
   if (!session || session.pointerId !== event.pointerId) return
@@ -242,7 +252,7 @@ function startSwipe(
     startY: event.clientY,
     page: params.currentPageRef.current,
     pageCount: params.pageCount,
-    width: Math.max(1, event.currentTarget.getBoundingClientRect().width),
+    width: getPageSwipeWidth(event.currentTarget),
     lastX: event.clientX,
     lastTime: event.timeStamp,
     velocity: 0,

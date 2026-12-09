@@ -92,10 +92,8 @@ export function useOuterPageMotion(
     let completionFrame: number | null = null
     peekMotion.current?.cancel()
     const duration = reduced ? 0 : pageTransition.duration
-    const viewport = peek.closest('[data-edge-paging-viewport]')
-    const distance =
-      pageTransition.direction *
-      (pageTransition.width ?? (viewport?.getBoundingClientRect().width || width))
+    const trackWidth = peek.offsetWidth || peek.getBoundingClientRect().width || width
+    const distance = pageTransition.direction * (pageTransition.width ?? trackWidth)
     const motions = [
       animatePageTranslation(old, pageTransition.offset, -distance, duration),
       // Fading the page would create a backdrop root and isolate its live folder blur.

@@ -96,9 +96,8 @@ interface OuterGridViewProps {
 }
 
 const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
-// Give each moving layer the existing viewport gutters as paint space for live blur.
-// Equal margins and padding keep the measured grid, snap distance and hit targets intact.
-const PAGE_PAINT_GUTTER = '-mx-[var(--paged-grid-gutter,0px)] px-[var(--paged-grid-gutter,0px)]'
+// The track spans the full paging viewport. The actual icon grid stays centered
+// inside each page so wider windows do not shorten the page-to-page distance.
 
 export function OuterGridView({
   pageSwipe,
@@ -240,7 +239,7 @@ export function OuterGridView({
         <div
           className="launchpad-edit-grid-motion relative"
           style={{
-            width: `${gridWidth}px`,
+            width: '100%',
             height: `${gridHeight}px`,
             maxWidth: '100%',
             maxHeight: '100%',
@@ -259,17 +258,23 @@ export function OuterGridView({
             ref={pageSwipe?.trackRef}
             data-page-swipe-track
             data-page-swipe-active={preview ? 'true' : undefined}
-            className="relative h-full w-full"
+            className="relative h-full"
+            style={{
+              marginInline: 'calc(0px - var(--paged-grid-gutter, 0px))',
+              width: 'calc(100% + var(--paged-grid-gutter, 0px) + var(--paged-grid-gutter, 0px))',
+            }}
           >
             <div ref={peekLayerRef} className="relative h-full w-full">
               {pageTransition ? (
                 <div
                   ref={oldPageLayerRef}
                   key={`page-transition-from-${pageTransition.from.page}`}
-                  className={`pointer-events-none absolute inset-0 z-10 ${PAGE_PAINT_GUTTER}`}
+                  className="pointer-events-none absolute inset-0 z-10 flex justify-center"
                 >
                   <OuterGridPageLayer
                     {...layerProps}
+                    pageWidth={gridWidth}
+                    pageHeight={gridHeight}
                     data={pageTransition.from}
                     interactive={false}
                   />
@@ -278,10 +283,12 @@ export function OuterGridView({
               <div
                 ref={currentPageLayerRef}
                 key={`page-${currentPage}`}
-                className={`${pageTransition ? 'absolute inset-0 z-20' : 'relative h-full'} ${PAGE_PAINT_GUTTER}`}
+                className={`${pageTransition ? 'absolute inset-0 z-20' : 'relative h-full'} flex justify-center`}
               >
                 <OuterGridPageLayer
                   {...layerProps}
+                  pageWidth={gridWidth}
+                  pageHeight={gridHeight}
                   data={currentPageData}
                   interactive
                   pageOrder={pageOrder}
@@ -293,13 +300,15 @@ export function OuterGridView({
               <div
                 key={`swipe-preview-${neighbor.page}`}
                 data-page-swipe-neighbor={neighbor.page}
-                className={`pointer-events-none absolute inset-0 ${PAGE_PAINT_GUTTER}`}
+                className="pointer-events-none absolute inset-0 flex justify-center"
                 style={{ transform: `translate3d(${neighbor.x}px, 0, 0)` }}
                 inert
                 aria-hidden="true"
               >
                 <OuterGridPageLayer
                   {...layerProps}
+                  pageWidth={gridWidth}
+                  pageHeight={gridHeight}
                   data={{ ...currentPageData, page: neighbor.page, entries: neighbor.entries }}
                   interactive={false}
                 />

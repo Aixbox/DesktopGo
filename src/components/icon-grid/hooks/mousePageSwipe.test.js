@@ -159,6 +159,12 @@ function fixture(t, overrides = {}) {
     getComputedStyle: () => ({ direction: viewport.direction ?? 'ltr' }),
   }
   const track = { style: {} }
+  const pageTrack = {
+    ...new ElementStub(),
+    offsetWidth: 1400,
+    getBoundingClientRect: () => ({ width: 1400 }),
+  }
+  viewport.querySelector = selector => (selector === '[data-page-swipe-track]' ? pageTrack : null)
   hooks.react.useLayoutEffect = hooks.react.useEffect
   hooks.react.useCallback = fn => fn
   const modules = {
@@ -643,13 +649,30 @@ test('both neighboring pages share the live track displacement before pointerup'
   assert.equal(h.track.style.transform, 'translate3d(-80px, 0, 0)')
   const preview = h.visual().preview
   assert.equal(preview.page, 1)
-  assert.equal(preview.width, 1000)
+  assert.equal(preview.width, 1400)
   assert.equal(preview.pageCount, 3)
   h.move(50)
   assert.equal(h.track.style.transform, 'translate3d(-150px, 0, 0)')
   assert.equal(h.visual().preview, preview, 'movement does not replace preview state')
   h.move(300)
   assert.equal(h.track.style.transform, 'translate3d(100px, 0, 0)')
+})
+
+test('the page handoff falls back to viewport width when no rendered track is available', t => {
+  const h = fixture(t)
+  h.viewport.querySelector = () => null
+  h.down()
+  h.move(100)
+  h.up(80)
+  assert.equal(h.visual().takeHandoff(1, 2).width, 1000)
+})
+
+test('the page handoff uses the full rendered viewport track width', t => {
+  const h = fixture(t)
+  h.down()
+  h.move(100)
+  h.up(80)
+  assert.equal(h.visual().takeHandoff(1, 2).width, 1400)
 })
 
 test('release hands the exact pointer position to the existing page transition', t => {
@@ -663,7 +686,7 @@ test('release hands the exact pointer position to the existing page transition',
   const handoff = visual.takeHandoff(1, 2)
   assert.equal(handoff.offset, -120)
   assert.equal(handoff.toPage, 2)
-  assert.equal(handoff.width, 1000)
+  assert.equal(handoff.width, 1400)
   assert.equal(visual.takeHandoff(1, 2), null)
   assert.equal(h.track.style.transform, 'translate3d(0px, 0, 0)')
 })

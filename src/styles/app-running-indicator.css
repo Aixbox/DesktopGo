@@ -2,11 +2,15 @@
   --mark-short: 9px;
   --mark-long: 14px;
   width: var(--mark-short);
-  height: 3px;
+  height: 5px;
   background-color: color-mix(in srgb, var(--foreground) 52%, var(--background));
   transition:
     width 150ms ease-out,
     background-color 150ms ease-out;
+}
+
+[data-dock] .app-running-indicator {
+  margin-top: 4px;
 }
 
 .app-running-indicator[data-app-indicator='foreground'] {
@@ -17,7 +21,7 @@
 .app-running-indicator[data-compact] {
   --mark-short: 6px;
   --mark-long: 9px;
-  height: 2px;
+  height: 4px;
   margin-top: 2px;
 }
 

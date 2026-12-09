@@ -83,6 +83,8 @@ interface OuterGridPageLayerProps {
   pageOrder?: Array<string | null>
   interactive: boolean
   gridRef?: Ref<HTMLDivElement>
+  pageWidth?: number
+  pageHeight?: number
   columns: number
   rows: number
   itemWidth: number
@@ -118,6 +120,8 @@ export function OuterGridPageLayer({
   interactive,
   pageOrder = EMPTY_ORDER,
   gridRef,
+  pageWidth,
+  pageHeight,
   columns,
   rows,
   itemWidth,
@@ -294,6 +298,9 @@ export function OuterGridPageLayer({
       ref={gridRef}
       className="grid h-full w-full content-start"
       style={{
+        ...(pageWidth === undefined ? {} : { width: `${pageWidth}px` }),
+        ...(pageHeight === undefined ? {} : { minHeight: `${pageHeight}px` }),
+        justifyContent: 'center',
         gridTemplateColumns: `repeat(${columns}, ${itemWidth}px)`,
         gridTemplateRows: `repeat(${rows}, ${itemHeight}px)`,
         gap: `${gridGap}px`,

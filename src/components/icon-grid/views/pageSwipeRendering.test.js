@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as layout from '../domain/topLevelLayout.ts'
+import postcss from 'postcss'
 
 const require = createRequire(import.meta.url)
 const exports = {}
@@ -53,7 +54,7 @@ function render(page, direction = 1, preview = true) {
   const pageOrder = ids.flatMap(id => [id, null, null, null])
   const pageSwipe = {
     trackRef: {},
-    preview: preview ? { page, width: 1000, direction, pageCount: 3 } : null,
+    preview: preview ? { page, width: 1400, direction, pageCount: 3 } : null,
   }
   const props = {
     currentPage: page,
@@ -83,11 +84,10 @@ for (const direction of [1, -1]) {
       const page = neighbor.props['data-page-swipe-neighbor']
       assert.equal(
         neighbor.props.style.transform,
-        `translate3d(${(page - 1) * 1000 * direction}px, 0, 0)`
+        `translate3d(${(page - 1) * 1400 * direction}px, 0, 0)`
       )
       assert.equal(neighbor.props.inert, true)
-      assert.match(neighbor.props.className, /-mx-\[var\(--paged-grid-gutter,0px\)\]/)
-      assert.match(neighbor.props.className, /\bpx-\[var\(--paged-grid-gutter,0px\)\]/)
+      assert.match(neighbor.props.className, /flex justify-center/)
       assert.equal(neighbor.props['aria-hidden'], 'true')
       const [layer] = collect(neighbor, n => n.type === 'PageLayer')
       assert.equal(layer.props.interactive, false)
@@ -99,6 +99,27 @@ for (const direction of [1, -1]) {
     assert.equal(layers.find(n => n.props.interactive).props.data.page, 1)
   })
 }
+
+test('the swipe track spans the padded viewport while fixed-size page grids stay centered', () => {
+  const { tree } = render(1, 1)
+  const [motionRoot] = collect(
+    tree,
+    n => n.props.className === 'launchpad-edit-grid-motion relative'
+  )
+  const [track] = collect(tree, n => n.props['data-page-swipe-track'] === true)
+  assert.equal(motionRoot.props.style.width, '100%')
+  assert.equal(track.props.className, 'relative h-full')
+  assert.equal(track.props.style.marginInline, 'calc(0px - var(--paged-grid-gutter, 0px))')
+  assert.equal(
+    track.props.style.width,
+    'calc(100% + var(--paged-grid-gutter, 0px) + var(--paged-grid-gutter, 0px))'
+  )
+  const [currentShell] = collect(tree, n => n.props.ref === motion.currentPageLayerRef)
+  assert.match(currentShell.props.className, /flex justify-center/)
+  const [pageGrid] = collect(currentShell, n => n.type === 'PageLayer')
+  assert.equal(pageGrid.props.pageWidth, 872)
+  assert.equal(pageGrid.props.pageHeight, 600)
+})
 
 for (const page of [0, 2]) {
   test(`page ${page} renders only its existing neighbor`, () => {
@@ -115,7 +136,7 @@ test('idle pages do not mount hidden neighbors or duplicate sortable targets', (
   assert.equal(collect(tree, n => n.type === 'PageLayer').length, 1)
 })
 
-test('idle, incoming and outgoing pages share paint gutters and leave clipping to their viewport', () => {
+test('idle, incoming and outgoing page shells fill the track without clipping or opacity isolation', () => {
   const paintLayers = tree =>
     collect(tree, n => [motion.currentPageLayerRef, motion.oldPageLayerRef].includes(n.props.ref))
   const [idle] = paintLayers(render(1, 1, false).tree)
@@ -124,13 +145,27 @@ test('idle, incoming and outgoing pages share paint gutters and leave clipping t
     const layers = paintLayers(render(1, 1, false).tree)
     assert.equal(layers.length, 2)
     for (const layer of [idle, ...layers]) {
-      assert.match(
-        layer.props.className,
-        /-mx-\[var\(--paged-grid-gutter,0px\)\] px-\[var\(--paged-grid-gutter,0px\)\]/
-      )
+      assert.match(layer.props.className, /flex justify-center/)
       assert.doesNotMatch(layer.props.className, /overflow-|opacity-/)
     }
   } finally {
     motion.pageTransition = null
   }
+})
+
+test('paged workspace keeps folder glass overflow available when the AI sidebar is open', () => {
+  const launchpad = readFileSync(new URL('../../Launchpad.tsx', import.meta.url), 'utf8')
+  assert.match(launchpad, /className="relative h-full min-h-0 min-w-0 shrink-0 rounded-r-2xl"/)
+  assert.doesNotMatch(launchpad, /aiOrganizeLayoutOpen \? ' overflow-x-clip'/)
+})
+
+test('the idle paging grid has no transform-created backdrop sampling boundary', () => {
+  const stylesheet = postcss.parse(
+    readFileSync(new URL('../../../styles/globals.css', import.meta.url), 'utf8')
+  )
+  const rule = stylesheet.nodes.find(node => node.selector === '.launchpad-edit-grid-motion')
+  assert.equal(
+    rule.nodes.find(node => node.prop === 'transform'),
+    undefined
+  )
 })

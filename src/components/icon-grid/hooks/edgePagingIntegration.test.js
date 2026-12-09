@@ -186,6 +186,8 @@ test('page animation continues from peek, locks duration across drop, and acknow
   const node = () => ({
     style: {},
     x: 0,
+    offsetWidth: 1400,
+    getBoundingClientRect: () => ({ width: 1400 }),
     closest: () => ({ getBoundingClientRect: () => ({ width: 1000 }) }),
   })
   const nodes = {
@@ -260,8 +262,8 @@ test('page animation continues from peek, locks duration across drop, and acknow
   // Both incoming/outgoing pages must remain visible beyond the padded grid bounds.
   for (const node of Object.values(nodes)) assert.notEqual(node.style.overflow, 'hidden')
   const pageMotions = motions.slice(-3)
-  assert.equal(pageMotions[0].to, -1000)
-  assert.equal(pageMotions[1].from, 1000)
+  assert.equal(pageMotions[0].to, -1400)
+  assert.equal(pageMotions[1].from, 1400)
   assert.equal(pageMotions[1].opacity, undefined, 'page opacity would isolate live folder blur')
   assert.equal(pageMotions[2].from, -60)
   pageMotions.forEach(m => assert.equal(m.duration, 550))
@@ -364,10 +366,12 @@ for (const [direction, toPage, offset] of [
         frames = []
       let data = { page: 1, dragContext: null },
         busy = false
-      let handoff = { page: 1, toPage, offset, width: 1000 }
+      let handoff = { page: 1, toPage, offset, width: 1400 }
       const node = () => ({
         style: {},
         x: 0,
+        offsetWidth: 1400,
+        getBoundingClientRect: () => ({ width: 1400 }),
         closest: () => ({ getBoundingClientRect: () => ({ width: 1000 }) }),
       })
       const nodes = { oldPageLayerRef: node(), currentPageLayerRef: node(), peekLayerRef: node() }
@@ -435,7 +439,7 @@ for (const [direction, toPage, offset] of [
       data = { page: toPage, dragContext: null }
       render()
       const [outgoing, incoming, peek] = motions.slice(-3)
-      const distance = (toPage > 1 ? 1 : -1) * (direction === 'rtl' ? -1 : 1) * 1000
+      const distance = (toPage > 1 ? 1 : -1) * (direction === 'rtl' ? -1 : 1) * 1400
       assert.equal(outgoing.from, offset, 'current page starts at the last pointer offset')
       assert.equal(
         incoming.from,
@@ -444,13 +448,13 @@ for (const [direction, toPage, offset] of [
       )
       assert.equal(outgoing.to, -distance)
       assert.equal(incoming.to, 0)
-      assert.equal(incoming.from - outgoing.from, distance, 'pages remain one viewport apart')
+      assert.equal(incoming.from - outgoing.from, distance, 'pages remain one full viewport apart')
       assert.equal(peek.from, 0)
       assert.equal(busy, true)
       assert.equal(handoff, null)
       assert.equal(
         outgoing.duration,
-        reduced ? 0 : Math.max(120, 280 * (1 - Math.abs(offset) / 1000))
+        reduced ? 0 : Math.max(120, 280 * (1 - Math.abs(offset) / 1400))
       )
       const count = motions.length
       render()
