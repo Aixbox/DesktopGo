@@ -489,6 +489,9 @@ Function .onInit
   !endif
 
   !insertmacro SetContext
+  !ifmacrodef NSIS_HOOK_CAPTURE_AUTOSTART
+    !insertmacro NSIS_HOOK_CAPTURE_AUTOSTART
+  !endif
 
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     ; Set default install location

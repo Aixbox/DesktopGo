@@ -11,11 +11,14 @@ mod host;
 mod native;
 #[cfg(windows)]
 mod replacement;
+#[cfg(windows)]
+mod startup_restore;
 mod transition;
 
 const SETTING_KEY: &str = "desktopTileEnabled";
 const CHANGED_EVENT: &str = "desktopgo://desktop-tile-changed";
 
+#[cfg(windows)]
 fn read_saved_enabled(app: &tauri::AppHandle) -> bool {
     app.store(crate::storage_profile::settings_store_path())
         .ok()
@@ -42,20 +45,7 @@ fn persist_enabled(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> 
     Ok(())
 }
 
-fn apply(window: &WebviewWindow, enabled: bool) -> Result<(), String> {
-    #[cfg(windows)]
-    return native::set_enabled(window, enabled);
-    #[cfg(not(windows))]
-    {
-        let _ = window;
-        if enabled {
-            Err("Desktop tile mode is only supported on Windows".into())
-        } else {
-            Ok(())
-        }
-    }
-}
-
+#[cfg(windows)]
 fn publish(window: &WebviewWindow, enabled: bool) {
     let app = window.app_handle();
     let state = app.state::<crate::MainWindowState>();
@@ -73,7 +63,7 @@ pub(crate) async fn set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<
     let state = app.state::<crate::MainWindowState>();
     let _request = state.desktop_tile_requests.lock().await;
     if enabled == state.desktop_tile_enabled.load(Ordering::SeqCst) {
-        if !enabled && app.get_webview_window("main").is_none() {
+        if !enabled {
             persist_enabled(&app, false)?;
         }
         return Ok(enabled);
@@ -85,11 +75,9 @@ pub(crate) async fn set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<
     state
         .desktop_tile_transitioning
         .store(false, Ordering::SeqCst);
-    if state.ready.load(Ordering::SeqCst) && state.pending_show.swap(false, Ordering::SeqCst) {
-        let handle = app.clone();
-        app.run_on_main_thread(move || crate::show_main_window(&handle))
-            .map_err(|e| e.to_string())?;
-    }
+    let handle = app.clone();
+    app.run_on_main_thread(move || crate::window::flush_main_window_show(&handle))
+        .map_err(|e| e.to_string())?;
     result
 }
 
@@ -122,19 +110,21 @@ pub(crate) fn install(window: &WebviewWindow) {
     });
 }
 
+#[cfg(windows)]
 pub(crate) fn restore_saved(window: &WebviewWindow) {
     if !read_saved_enabled(window.app_handle()) {
         return;
     }
-    if let Err(error) = apply(window, true) {
+    if let Err(error) = native::set_enabled(window, true) {
         log::warn!("Failed to restore saved desktop tile: {error}");
-        if let Err(error) = persist_enabled(window.app_handle(), false) {
-            log::warn!("Failed to clear saved desktop tile mode: {error}");
-        }
-        publish(window, false);
     } else {
         publish(window, true);
     }
+}
+
+pub(crate) fn restore_at_startup(_window: &WebviewWindow) {
+    #[cfg(windows)]
+    startup_restore::restore(_window);
 }
 
 pub(crate) fn center(window: &WebviewWindow) -> Result<(), String> {

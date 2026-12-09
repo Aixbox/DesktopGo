@@ -1,6 +1,7 @@
 mod agent;
 mod ai;
 mod app_state;
+#[cfg(windows)]
 mod autostart;
 mod commands;
 mod console_exit;
@@ -95,6 +96,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     register_devtools_hotkey(app.handle());
 
     storage_profile::ensure_dev_profile_seeded(app.handle())?;
+    launchpad_shortcut::initialize(app.handle());
     tray::initialize_language(app.handle());
 
     let main_window_state = app.state::<MainWindowState>();
@@ -104,15 +106,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     tray::install(app)?;
-    window::create_main_window(app.handle());
     console_exit::install(app.handle());
-    startup::initialize_launch_on_startup(app.handle());
-    launchpad_shortcut::initialize(app.handle());
-    updater::schedule_startup_update_check(app.handle().clone());
-
-    if startup::should_show_on_launch(app.handle()) {
-        window::request_main_window_show(app.handle());
-    }
     Ok(())
 }
 
@@ -177,10 +171,13 @@ fn register_devtools_hotkey(app: &tauri::AppHandle) {
 /// 注册核心插件：单实例、对话框、shell、快捷键、存储。
 fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // 当尝试启动第二个实例时，唤起已运行实例的主窗口
-            log::info!("single instance triggered: activating existing window");
-            request_main_window_show(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args
+                .get(1..)
+                .is_some_and(|args| !startup::is_hidden_launch_args(args))
+            {
+                request_main_window_show(app);
+            }
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -295,6 +292,7 @@ pub fn run() {
     let app = build_app();
 
     app.run(|app_handle, event| match event {
+        RunEvent::Ready => startup::on_event_loop_ready(app_handle),
         RunEvent::ExitRequested {
             code: None, api, ..
         } if app_handle
