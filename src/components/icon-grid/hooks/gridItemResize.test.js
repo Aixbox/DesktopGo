@@ -161,6 +161,9 @@ test('workspace icon wires size actions and renders its handle outside the activ
       useEffect: () => {},
     },
     '../types': types,
+    '@/lib/i18n': { translate: value => value },
+    './launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
+    './launchpad/useRunningAppIds': { useIsAppRunning: id => id === 'running-app' },
     '../stores/iconStore': { useIconStore },
     './icons/useIconRename': { useIconRename: () => ({ isRenaming: false }) },
     './icons/IconContextMenu': { IconContextMenu: 'ContextMenu' },
@@ -184,7 +187,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
       kind: 'icon',
       key: 'app',
       size,
-      icon: { name: 'App', path: '/app', icon_base64: 'image' },
+      icon: { id: 'running-app', name: 'App', path: '/app', icon_base64: 'image' },
     }
     const props = {
       item,
@@ -216,6 +219,16 @@ test('workspace icon wires size actions and renders its handle outside the activ
     )
     assert.equal(image.props.style.width.get(), entry.props.gridTile.metrics.shapeWidth)
     assert.equal(image.props.style.height.get(), entry.props.gridTile.metrics.shapeHeight)
+    const indicator = button.props.children.find(child => child?.type === 'app-indicator')
+    const imageTop = Number.parseFloat(image.props.style.translate.get().split(' ')[1])
+    assert.equal(indicator.props.style.top.get(), imageTop + image.props.style.height.get() + 1)
+    assert.equal(button.props['aria-description'], '运行中')
+    const idle = Icon({ ...entry.props, icon: { ...item.icon, id: 'idle-app' } })
+    assert.ok(
+      !idle.props.children.props.children[0].props.children.some(
+        child => child?.type === 'app-indicator'
+      )
+    )
     const artwork = image.props.children.type(image.props.children.props).props.children
     assert.ok(artwork[1].props.className.includes('object-contain'))
     if (size !== '1x1') {

@@ -15,6 +15,7 @@ function loadDock() {
       useRef: value => ({ current: value }),
       useState: value => [value, () => {}],
       useCallback: fn => fn,
+      useContext: () => new Set(['a']),
       useEffect() {},
       useLayoutEffect() {},
     },
@@ -23,11 +24,13 @@ function loadDock() {
     '@/lib/i18n': { useI18n() {}, translate: value => value },
     '@/stores/iconStore': { useIconStore: () => ({}) },
     '@/components/icons/IconContextMenu': { IconContextMenu: 'menu' },
+    '@/components/launchpad/useRunningAppIds': { RunningAppIdsContext: {} },
     './DockFolderContextMenu': { DockFolderContextMenu: 'folder-menu' },
     '../domain/dock': { DOCK_GAP, getDockButtonSize },
     './folderVisualPolicy': { getDesktopSingleSlotFolderMetrics: () => ({}), scaledRadius: x => x },
     './FolderVisuals': { FolderIconVisual: 'folder' },
     './DockFolderCreatePreview': { DockFolderCreatePreview: 'preview' },
+    './DockAppArtwork': { DockAppArtwork: 'dock-app-artwork' },
     './WidgetTile': { WidgetTile: 'widget' },
     '../domain/hotseatLayout': hotseat,
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
@@ -63,7 +66,11 @@ function find(node, predicate, found = []) {
 }
 test('Dock folder hover keeps the insertion slot and item keys while hiding only the empty-slot indicator', () => {
   const Dock = loadDock()
-  const items = ['a', 'b', 'c'].map(id => ({ kind: 'icon', key: id, icon: { path: id, name: id } }))
+  const items = ['a', 'b', 'c'].map(id => ({
+    kind: 'icon',
+    key: id,
+    icon: { id, path: id, name: id },
+  }))
   const props = {
     displaySlots: ['a', null, 'b', 'c'],
     dockPreviewIndex: 1,
@@ -93,4 +100,8 @@ test('Dock folder hover keeps the insertion slot and item keys while hiding only
   assert.match(slots(insert)[1].props.children.props.className, /opacity-100/)
   assert.match(slots(merge)[1].props.children.props.className, /opacity-0/)
   assert.match(slots(back)[1].props.children.props.className, /opacity-100/)
+  assert.deepEqual(
+    find(merge, node => node.type === 'dock-app-artwork').map(node => node.props.isRunning),
+    [true, false, false]
+  )
 })

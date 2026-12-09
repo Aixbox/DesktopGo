@@ -20,6 +20,7 @@ import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { getDesktopTileEnabled, setMainWindowPosition } from '@/lib/desktopTile'
 import { applyTheme, getSavedTheme } from '@/lib/theme'
 import {
+  LAUNCHPAD_SHOWN_EVENT,
   MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
   SETTINGS_RETURNED_TO_MAIN_EVENT,
   WINDOW_PERSISTENT_SYNC_EVENT,
@@ -37,7 +38,6 @@ import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import { findNewlyAddedIconKeys } from './iconRefreshPolicy'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
 
-const LAUNCHPAD_SHOWN_EVENT = 'launchpad:shown'
 const launchUrl = new URL(window.location.href)
 const replacementMode = launchUrl.searchParams.get('replacementMode')
 const preservePosition = launchUrl.searchParams.get('replacementPlacement') === 'positioned'

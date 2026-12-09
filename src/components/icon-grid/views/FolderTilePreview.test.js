@@ -15,6 +15,10 @@ const require = createRequire(import.meta.url)
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': require('lucide-react'),
+  react: { useContext: () => new Set() },
+  '@/lib/i18n': { translate: value => value },
+  '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
+  '@/components/launchpad/useRunningAppIds': { RunningAppIdsContext: {} },
   'framer-motion': {
     motion: { div: 'div', span: 'span', button: 'button', img: 'img' },
     useReducedMotion: () => false,

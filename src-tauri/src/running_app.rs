@@ -10,10 +10,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowPlacement,
     GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, ShowWindowAsync,
@@ -22,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::poll::{wait_until, PhaseTimer};
+use crate::process_snapshot::{normalize_image_path, process_image_path};
 use crate::shortcut_target::{is_shortcut_file, resolve_shortcut_target};
 use crate::tray_icon_click::{self, RevealMethod, TrayIcon};
 
@@ -94,11 +92,7 @@ fn resolve_executable_path(
         .extension()
         .and_then(|value| value.to_str())
         .is_some_and(|value| value.eq_ignore_ascii_case("exe"));
-    is_executable.then(|| normalize_path(&target))
-}
-
-fn normalize_path(path: &str) -> String {
-    path.trim().replace('/', "\\").to_lowercase()
+    is_executable.then(|| normalize_image_path(&target))
 }
 
 /// 挑主窗口：可见的优先于隐藏的（收进托盘），同一档里面积大的优先。
@@ -126,23 +120,6 @@ unsafe fn normal_window_size(hwnd: HWND) -> Option<(i32, i32)> {
     GetWindowPlacement(hwnd, &mut placement).ok()?;
     let rect = placement.rcNormalPosition;
     Some((rect.right - rect.left, rect.bottom - rect.top))
-}
-
-unsafe fn process_image_path(pid: u32) -> Option<String> {
-    let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-    let mut buffer = [0u16; 1024];
-    let mut length = buffer.len() as u32;
-    let result = QueryFullProcessImageNameW(
-        handle,
-        PROCESS_NAME_WIN32,
-        windows::core::PWSTR(buffer.as_mut_ptr()),
-        &mut length,
-    );
-    let _ = CloseHandle(handle);
-    result.ok()?;
-    Some(normalize_path(&String::from_utf16_lossy(
-        &buffer[..length as usize],
-    )))
 }
 
 unsafe fn class_name(hwnd: HWND) -> String {

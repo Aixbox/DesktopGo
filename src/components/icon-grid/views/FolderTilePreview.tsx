@@ -1,5 +1,9 @@
 import { motion } from 'framer-motion'
 import { AppWindow } from 'lucide-react'
+import { useContext } from 'react'
+import { translate } from '@/lib/i18n'
+import { RunningAppIndicator } from '@/components/launchpad/RunningAppIndicator'
+import { RunningAppIdsContext } from '@/components/launchpad/useRunningAppIds'
 import type { FolderItem, IconItem } from '../model'
 import {
   FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
@@ -36,15 +40,19 @@ function PreviewArtwork({
   slot,
   reducedMotion,
   sharedLayoutSource,
+  isRunning,
 }: {
   folderId: string
   child: IconItem
   slot: FolderTilePreviewSlot
   reducedMotion: boolean
   sharedLayoutSource: boolean
+  isRunning: boolean
 }) {
   const image = child.icon.icon_base64
-  const layoutId = sharedLayoutSource ? getFolderChildSharedLayoutId(folderId, child.key) : undefined
+  const layoutId = sharedLayoutSource
+    ? getFolderChildSharedLayoutId(folderId, child.key)
+    : undefined
   const artworkSize = getFolderPreviewArtworkSize(
     slot.size,
     image ? FOLDER_PREVIEW_ICON_SCALE : FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
@@ -101,12 +109,14 @@ function PreviewArtwork({
         hasImage={Boolean(image)}
         reducedMotion={reducedMotion}
       />
+      {isRunning ? <RunningAppIndicator style={{ top: '100%', width: 8 }} /> : null}
     </span>
   )
 }
 
 export function FolderTilePreview(props: FolderTilePreviewProps) {
   const { folder, metrics, rtl, reducedMotion, selectionMode, onOpenFolder, onLaunchIcon } = props
+  const runningAppIds = useContext(RunningAppIdsContext)
   const { icons, holders } = getFolderTilePreviewGeometry({
     folderSize: folder.size,
     childCount: folder.children.length,
@@ -148,6 +158,8 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
         const child = folder.children[index]
         // Every expanded folder exposes direct shortcuts; compact previews only open the folder.
         const launchable = folder.size !== '1x1'
+        const isRunning =
+          slot.visible && launchable && !slot.stacked && runningAppIds.has(child.icon.id)
         return (
           <motion.button
             key={child.key}
@@ -157,6 +169,7 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
             aria-hidden={!slot.visible}
             disabled={!slot.visible}
             aria-label={launchable && !slot.stacked ? child.icon.name : folder.name}
+            aria-description={isRunning ? translate('运行中') : undefined}
             title={launchable && !slot.stacked ? child.icon.name : folder.name}
             className="absolute border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
             style={{
@@ -181,6 +194,7 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
               slot={slot}
               reducedMotion={reducedMotion}
               sharedLayoutSource={props.sharedLayoutSource ?? true}
+              isRunning={isRunning}
             />
           </motion.button>
         )

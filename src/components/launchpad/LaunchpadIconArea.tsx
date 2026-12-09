@@ -5,6 +5,7 @@ import type { DesktopIcon, LaunchpadGridViewMode } from '@/types'
 import type { LaunchpadImportPlacementRequest } from '@/components/launchpad/useLaunchpadIconImportController'
 import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
 import { Button } from '@/components/ui/button'
+import { RunningAppIdsContext, useRunningAppIds } from './useRunningAppIds'
 
 const ScrollableIconGrid = lazy(() =>
   loadScrollableIconGrid().then(module => ({ default: module.ScrollableIconGrid }))
@@ -52,7 +53,8 @@ export function LaunchpadIconArea({
   interactionLocked = false,
   paginationBottom = 0,
 }: LaunchpadIconAreaProps) {
-  return (
+  const runningAppIds = useRunningAppIds(icons)
+  const iconArea = (
     <div className="relative flex h-full min-h-0 items-center justify-center">
       {loading ? (
         <div className="flex items-center gap-3">
@@ -158,5 +160,8 @@ export function LaunchpadIconArea({
         </Suspense>
       )}
     </div>
+  )
+  return (
+    <RunningAppIdsContext.Provider value={runningAppIds}>{iconArea}</RunningAppIdsContext.Provider>
   )
 }

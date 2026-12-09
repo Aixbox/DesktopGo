@@ -399,6 +399,10 @@ test('reduced motion snaps all geometry and cancels any in-flight animation', ()
 })
 
 const { FolderTilePreview } = loadModule('./FolderTilePreview.tsx', {
+  react: { useContext: () => new Set() },
+  '@/lib/i18n': { translate: value => value },
+  '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
+  '@/components/launchpad/useRunningAppIds': { RunningAppIdsContext: {} },
   './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
   'framer-motion': { motion: new Proxy({}, { get: (_, name) => `motion.${name}` }) },
   './folderResizeMotion': motionPolicy,

@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useEffect,
   useRef,
@@ -16,6 +17,7 @@ import {
 import { translate, useI18n } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { IconContextMenu } from '@/components/icons/IconContextMenu'
+import { RunningAppIdsContext } from '@/components/launchpad/useRunningAppIds'
 import type { GridItem } from '../model'
 import { DockFolderContextMenu } from './DockFolderContextMenu'
 import { DOCK_GAP, getDockButtonSize } from '../domain/dock'
@@ -31,6 +33,7 @@ import {
 } from './folderVisualPolicy'
 import { FolderCloseAnchor, FolderHeaderAnchor, FolderIconVisual } from './FolderVisuals'
 import { DockFolderCreatePreview } from './DockFolderCreatePreview'
+import { DockAppArtwork } from './DockAppArtwork'
 import { WidgetTile } from './WidgetTile'
 import {
   getHotseatCell,
@@ -168,6 +171,7 @@ export function DockBar({
   const prefersReducedMotion = useReducedMotion() ?? false
   const documentDirection = useDocumentDirection()
   const customNames = useIconStore(state => state.customNames)
+  const runningAppIds = useContext(RunningAppIdsContext)
 
   const panelRef = useRef<HTMLDivElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -748,6 +752,9 @@ export function DockBar({
                             type="button"
                             title={customNames[item.icon.path] ?? item.icon.name}
                             aria-label={customNames[item.icon.path] ?? item.icon.name}
+                            aria-description={
+                              runningAppIds.has(item.icon.id) ? translate('运行中') : undefined
+                            }
                             aria-pressed={selectionMode ? selectedSet.has(id) : undefined}
                             className={`relative flex cursor-pointer items-center justify-center rounded-icon-tile border-none bg-transparent p-0 shadow-none ${
                               selectionMode ? '' : 'launchpad-dock-motion'
@@ -775,27 +782,13 @@ export function DockBar({
                                 ) : null}
                               </span>
                             ) : null}
-                            <div
-                              className={`transition-opacity duration-150 ${
-                                folderPreview ? 'opacity-0' : 'opacity-100'
-                              }`}
-                            >
-                              {item.icon.icon_base64 ? (
-                                <img
-                                  src={item.icon.icon_base64}
-                                  alt={customNames[item.icon.path] ?? item.icon.name}
-                                  className="icon-image launchpad-icon-artwork object-contain"
-                                  style={{ width: iconImageSize, height: iconImageSize }}
-                                  draggable={false}
-                                />
-                              ) : (
-                                <div
-                                  className="icon-image launchpad-icon-artwork bg-foreground/8 dark:bg-white/12"
-                                  style={{ width: iconImageSize, height: iconImageSize }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </div>
+                            <DockAppArtwork
+                              icon={item.icon}
+                              name={customNames[item.icon.path] ?? item.icon.name}
+                              size={iconImageSize}
+                              folderPreview={folderPreview}
+                              isRunning={runningAppIds.has(item.icon.id)}
+                            />
                             <DockFolderCreatePreview
                               active={folderPreview}
                               icon={item.icon}

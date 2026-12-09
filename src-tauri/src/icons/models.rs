@@ -49,6 +49,13 @@ pub struct IconManagerItem {
     pub hidden: bool,
 }
 
+#[derive(Deserialize)]
+pub struct RunningAppEntry {
+    pub id: String,
+    pub path: String,
+    pub target_path: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InvalidIconEntry {
     pub id: String,

@@ -1,0 +1,119 @@
+use std::path::Path;
+
+use crate::icons::{uwp_aumid_from_path, RunningAppEntry};
+use crate::process_snapshot::{normalize_image_path, ProcessSnapshot};
+use crate::shortcut_target::resolve_shortcut_target;
+
+enum AppIdentity {
+    ImagePath(String),
+    AppUserModelId(String),
+}
+
+impl AppIdentity {
+    fn from_target(target: &str) -> Option<Self> {
+        if let Some(aumid) = uwp_aumid_from_path(target) {
+            return Some(Self::AppUserModelId(aumid.to_lowercase()));
+        }
+        let path = Path::new(target.trim());
+        let is_exe = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+        (path.is_absolute() && is_exe).then(|| Self::ImagePath(normalize_image_path(target)))
+    }
+
+    fn for_entry(entry: &RunningAppEntry) -> Option<Self> {
+        let target = entry.target_path.trim();
+        if !target.is_empty() {
+            return Self::from_target(target);
+        }
+        // Older entries may lack resolved shortcut metadata.
+        Self::from_target(&entry.path).or_else(|| {
+            let resolved = resolve_shortcut_target(Path::new(entry.path.trim()))?;
+            Self::from_target(&resolved)
+        })
+    }
+
+    fn is_running(&self, snapshot: &ProcessSnapshot) -> bool {
+        match self {
+            Self::ImagePath(path) => snapshot.image_paths.contains(path),
+            Self::AppUserModelId(aumid) => snapshot.app_user_model_ids.contains(aumid),
+        }
+    }
+}
+
+pub(crate) fn running_ids(entries: Vec<RunningAppEntry>) -> Result<Vec<String>, String> {
+    let apps: Vec<_> = entries
+        .into_iter()
+        .filter_map(|entry| Some((AppIdentity::for_entry(&entry)?, entry.id)))
+        .collect();
+    if apps.is_empty() {
+        return Ok(Vec::new());
+    }
+    let include_paths = apps
+        .iter()
+        .any(|(app, _)| matches!(app, AppIdentity::ImagePath(_)));
+    let include_aumids = apps
+        .iter()
+        .any(|(app, _)| matches!(app, AppIdentity::AppUserModelId(_)));
+    let snapshot = ProcessSnapshot::read(include_paths, include_aumids)
+        .map_err(|error| format!("Could not read the Windows process list: {error}"))?;
+    Ok(matching_ids(apps, &snapshot))
+}
+
+fn matching_ids(apps: Vec<(AppIdentity, String)>, snapshot: &ProcessSnapshot) -> Vec<String> {
+    apps.into_iter()
+        .filter_map(|(app, id)| app.is_running(snapshot).then_some(id))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, path: &str, target: &str) -> RunningAppEntry {
+        RunningAppEntry {
+            id: id.into(),
+            path: path.into(),
+            target_path: target.into(),
+        }
+    }
+
+    #[test]
+    fn matches_full_executable_paths_and_exact_packaged_app_ids() {
+        let entries = [
+            entry("direct", r"C:\Apps\Editor.exe", ""),
+            entry("shortcut", r"C:\Shortcuts\Editor.lnk", "c:/apps/EDITOR.exe"),
+            entry("other-install", r"C:\Other\Editor.exe", ""),
+            entry(
+                "packaged",
+                "",
+                r"shell:AppsFolder\Publisher.Tools_hash!Paint",
+            ),
+            entry(
+                "other-packaged-entry",
+                "",
+                r"shell:AppsFolder\Publisher.Tools_hash!View",
+            ),
+            entry(
+                "document-shortcut",
+                r"C:\Shortcuts\Readme.lnk",
+                r"C:\Docs\Readme.pdf",
+            ),
+            entry("website", "", "https://example.org/editor.exe"),
+        ];
+        let apps = entries
+            .into_iter()
+            .filter_map(|entry| Some((AppIdentity::for_entry(&entry)?, entry.id)))
+            .collect::<Vec<_>>();
+        let snapshot = ProcessSnapshot {
+            image_paths: [normalize_image_path(r"\\?\C:\Apps\Editor.exe")].into(),
+            app_user_model_ids: ["publisher.tools_hash!paint".into()].into(),
+        };
+        assert_eq!(apps.len(), 5);
+        assert_eq!(
+            matching_ids(apps, &snapshot),
+            ["direct", "shortcut", "packaged"]
+        );
+    }
+}

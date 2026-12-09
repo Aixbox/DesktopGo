@@ -964,6 +964,7 @@ const EN_MESSAGES: Record<string, string> = {
   '调用已配置的 AI 模型，按用途把图标归类到文件夹。会先弹出预览，确认后再写入主窗口布局。':
     'Use the configured AI model to sort icons into folders by purpose. A preview appears first; the main window layout is updated only after you confirm.',
   '开始 AI 整理': 'Start AI organize',
+  运行中: 'Running',
 }
 
 const MESSAGES: Record<AppLanguage, Record<string, string>> = {

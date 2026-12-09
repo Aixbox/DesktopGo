@@ -15,7 +15,11 @@ mod layout_versions;
 mod native_icon;
 mod poll;
 #[cfg(windows)]
+mod process_snapshot;
+#[cfg(windows)]
 mod running_app;
+#[cfg(windows)]
+mod running_app_status;
 mod search_preview;
 mod shell_context_menu;
 mod shortcut_target;
@@ -44,8 +48,9 @@ use commands::{
     get_default_launcher_folders, get_desktop_tile_enabled, get_drag_preview_icon,
     get_icon_edit_source, get_icon_manager_items, get_icons, get_launch_on_startup_enabled,
     get_launcher_catalog, get_layout_payload, get_layout_payloads, get_layout_version,
-    get_main_window_always_on_top_enabled, get_search_preview, get_search_result_icons,
-    get_search_runtime_status, get_updater_configuration_status, hide_icons, import_app_entries,
+    get_main_window_always_on_top_enabled, get_running_app_ids, get_search_preview,
+    get_search_result_icons, get_search_runtime_status, get_updater_configuration_status,
+    hide_icons, import_app_entries,
     import_dropped_paths, install_app_update, launch_app, list_layout_versions,
     load_background_original, notify_main_window_ready, open_wallpaper_viewer, optimize_icon_image,
     record_search_result_run, rename_icon_entry, rename_layout_version, save_background_original,
@@ -194,6 +199,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_icons,
         get_icon_manager_items,
         get_icon_edit_source,
+        get_running_app_ids,
         launch_app,
         show_shell_context_menu,
         set_window_mode,
