@@ -1,11 +1,9 @@
 .app-running-indicator {
   --mark-short: 9px;
-  --mark-long: 22px;
+  --mark-long: 14px;
   width: var(--mark-short);
-  height: 4px;
-  margin-top: 4px;
+  height: 3px;
   background-color: color-mix(in srgb, var(--foreground) 52%, var(--background));
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--background) 48%, transparent);
   transition:
     width 150ms ease-out,
     background-color 150ms ease-out;
@@ -13,22 +11,26 @@
 
 .app-running-indicator[data-app-indicator='foreground'] {
   width: var(--mark-long);
-  background-color: #0078d4;
-  background-color: AccentColor;
+  background-color: var(--appearance-accent, var(--primary));
 }
 
 .app-running-indicator[data-compact] {
   --mark-short: 6px;
-  --mark-long: 13px;
-  height: 3px;
-  margin-top: 3px;
+  --mark-long: 9px;
+  height: 2px;
+  margin-top: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-running-indicator {
+    transition: none;
+  }
 }
 
 @media (forced-colors: active) {
   .app-running-indicator {
     forced-color-adjust: none;
     background-color: CanvasText;
-    box-shadow: 0 0 0 1px Canvas;
   }
 
   .app-running-indicator[data-app-indicator='foreground'] {

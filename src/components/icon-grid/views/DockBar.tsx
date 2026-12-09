@@ -3,7 +3,6 @@ import { Check } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   useCallback,
-  useContext,
   useLayoutEffect,
   useEffect,
   useRef,
@@ -17,7 +16,6 @@ import {
 import { translate, useI18n } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { IconContextMenu } from '@/components/icons/IconContextMenu'
-import { RunningAppStatesContext } from '@/components/launchpad/useRunningAppStates'
 import type { GridItem } from '../model'
 import { DockFolderContextMenu } from './DockFolderContextMenu'
 import { DOCK_GAP, getDockButtonSize } from '../domain/dock'
@@ -33,7 +31,7 @@ import {
 } from './folderVisualPolicy'
 import { FolderCloseAnchor, FolderHeaderAnchor, FolderIconVisual } from './FolderVisuals'
 import { DockFolderCreatePreview } from './DockFolderCreatePreview'
-import { DockAppArtwork } from './DockAppArtwork'
+import { DockAppButton } from './DockAppButton'
 import { WidgetTile } from './WidgetTile'
 import {
   getHotseatCell,
@@ -171,7 +169,6 @@ export function DockBar({
   const prefersReducedMotion = useReducedMotion() ?? false
   const documentDirection = useDocumentDirection()
   const customNames = useIconStore(state => state.customNames)
-  const runningAppStates = useContext(RunningAppStatesContext)
 
   const panelRef = useRef<HTMLDivElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -709,7 +706,6 @@ export function DockBar({
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
               const selectableIcon = item?.kind === 'icon'
-              const runningState = selectableIcon ? runningAppStates.get(item.icon.id) : undefined
 
               return (
                 <div
@@ -749,13 +745,11 @@ export function DockBar({
                           onKeyDown={event => onDockKeyboardKeyDown(event, id)}
                           aria-grabbed={dockKeyboardActiveId === id}
                         >
-                          <button
-                            type="button"
-                            title={customNames[item.icon.path] ?? item.icon.name}
-                            aria-label={customNames[item.icon.path] ?? item.icon.name}
-                            aria-description={
-                              runningState ? translate(runningState === 'foreground' ? '前台运行' : '运行中') : undefined
-                            }
+                          <DockAppButton
+                            icon={item.icon}
+                            name={customNames[item.icon.path] ?? item.icon.name}
+                            size={iconImageSize}
+                            folderPreview={folderPreview}
                             aria-pressed={selectionMode ? selectedSet.has(id) : undefined}
                             className={`relative flex cursor-pointer items-center justify-center rounded-icon-tile border-none bg-transparent p-0 shadow-none ${
                               selectionMode ? '' : 'launchpad-dock-motion'
@@ -783,20 +777,13 @@ export function DockBar({
                                 ) : null}
                               </span>
                             ) : null}
-                            <DockAppArtwork
-                              icon={item.icon}
-                              name={customNames[item.icon.path] ?? item.icon.name}
-                              size={iconImageSize}
-                              folderPreview={folderPreview}
-                              runningState={runningState}
-                            />
                             <DockFolderCreatePreview
                               active={folderPreview}
                               icon={item.icon}
                               metrics={singleSlotFolderMetrics}
                               reorderAnimationMs={220}
                             />
-                          </button>
+                          </DockAppButton>
                         </div>
                       </IconContextMenu>
                     ) : item.kind === 'folder' ? (

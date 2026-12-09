@@ -1,7 +1,6 @@
 import type { TitleLineCount } from '../../../types'
 import {
   getIconGridTitleHeight,
-  ICON_GRID_TILE_PADDING_X,
   ICON_GRID_TILE_PADDING_Y,
   ICON_GRID_TITLE_GAP,
 } from '../../../types/index'
@@ -103,7 +102,7 @@ export const getDesktopFolderTileMetrics = ({
   const surfaceTitleHeight = getIconGridTitleHeight(surfaceTitleLineCount)
   const footprintWidth = span.cols * slotWidth + Math.max(0, span.cols - 1) * gridGap
   const footprintHeight = span.rows * slotHeight + Math.max(0, span.rows - 1) * gridGap
-  const bodyWidth = Math.max(40, footprintWidth - ICON_GRID_TILE_PADDING_X * 2)
+  const bodyWidth = Math.max(40, footprintWidth - ICON_GRID_TILE_PADDING_Y * 2)
   const bodyHeight = Math.max(
     32,
     footprintHeight - ICON_GRID_TILE_PADDING_Y * 2 - titleHeight - ICON_GRID_TITLE_GAP

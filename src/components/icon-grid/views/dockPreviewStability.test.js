@@ -15,11 +15,6 @@ function loadDock() {
       useRef: value => ({ current: value }),
       useState: value => [value, () => {}],
       useCallback: fn => fn,
-      useContext: () =>
-        new Map([
-          ['a', 'foreground'],
-          ['b', 'background'],
-        ]),
       useEffect() {},
       useLayoutEffect() {},
     },
@@ -28,35 +23,41 @@ function loadDock() {
     '@/lib/i18n': { useI18n() {}, translate: value => value },
     '@/stores/iconStore': { useIconStore: () => ({}) },
     '@/components/icons/IconContextMenu': { IconContextMenu: 'menu' },
-    '@/components/launchpad/useRunningAppStates': { RunningAppStatesContext: {} },
+    '@/components/launchpad/useRunningAppStates': {
+      useRunningAppState: id => ({ a: 'foreground', b: 'background' })[id],
+    },
+    '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
     './DockFolderContextMenu': { DockFolderContextMenu: 'folder-menu' },
     '../domain/dock': { DOCK_GAP, getDockButtonSize },
     './folderVisualPolicy': { getDesktopSingleSlotFolderMetrics: () => ({}), scaledRadius: x => x },
     './FolderVisuals': { FolderIconVisual: 'folder' },
     './DockFolderCreatePreview': { DockFolderCreatePreview: 'preview' },
-    './DockAppArtwork': { DockAppArtwork: 'dock-app-artwork' },
     './WidgetTile': { WidgetTile: 'widget' },
     '../domain/hotseatLayout': hotseat,
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
     '../hooks/useDockReorderAnimation': { useDockReorderAnimation() {} },
   }
-  const source = readFileSync(new URL('./DockBar.tsx', import.meta.url), 'utf8')
-  const code = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
-    },
-  }).outputText
-  const exports = {}
-  runInNewContext(code, {
-    exports,
-    require: name => {
-      assert.ok(name in modules, name)
-      return modules[name]
-    },
-  })
-  return exports.DockBar
+  function load(name) {
+    const source = readFileSync(new URL(`${name}.tsx`, import.meta.url), 'utf8')
+    const code = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
+    }).outputText
+    const exports = {}
+    runInNewContext(code, {
+      exports,
+      require: name => {
+        assert.ok(name in modules, name)
+        return modules[name]
+      },
+    })
+    return exports
+  }
+  modules['./DockAppButton'] = load('./DockAppButton')
+  return { ...load('./DockBar'), ...modules['./DockAppButton'] }
 }
 function find(node, predicate, found = []) {
   if (!node || typeof node !== 'object') return found
@@ -69,7 +70,7 @@ function find(node, predicate, found = []) {
   return found
 }
 test('Dock folder hover keeps the insertion slot and item keys while hiding only the empty-slot indicator', () => {
-  const Dock = loadDock()
+  const { DockBar: Dock, DockAppButton } = loadDock()
   const items = ['a', 'b', 'c'].map(id => ({
     kind: 'icon',
     key: id,
@@ -104,8 +105,20 @@ test('Dock folder hover keeps the insertion slot and item keys while hiding only
   assert.match(slots(insert)[1].props.children.props.className, /opacity-100/)
   assert.match(slots(merge)[1].props.children.props.className, /opacity-0/)
   assert.match(slots(back)[1].props.children.props.className, /opacity-100/)
+  const renderApps = tree =>
+    find(tree, node => node.type === DockAppButton).map(node => node.type(node.props))
+  const marks = tree => find(renderApps(tree), node => node.type === 'app-indicator')
   assert.deepEqual(
-    find(merge, node => node.type === 'dock-app-artwork').map(node => node.props.runningState),
-    ['foreground', 'background', undefined]
+    renderApps(insert).map(node => node.props['aria-description']),
+    ['前台运行', '运行中', undefined]
   )
+  assert.deepEqual(
+    marks(insert).map(node => node.props.state),
+    ['foreground', 'background']
+  )
+  assert.deepEqual(
+    marks(merge).map(node => node.props.state),
+    ['foreground']
+  )
+  assert.equal(marks(insert)[0].props.style.top, 'calc(100% + 2px)')
 })

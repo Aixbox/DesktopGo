@@ -135,4 +135,29 @@ mod tests {
             .into()
         );
     }
+
+    #[test]
+    fn missing_foreground_window_preserves_running_process_matches() {
+        let path = normalize_image_path(r"C:\Apps\Editor.exe");
+        let snapshot = ProcessSnapshot {
+            image_paths: [path.clone()].into(),
+            app_user_model_ids: ["publisher.tools_hash!paint".into()].into(),
+            ..ProcessSnapshot::default()
+        };
+        let apps = vec![
+            (AppIdentity::ImagePath(path), "editor".into()),
+            (
+                AppIdentity::AppUserModelId("publisher.tools_hash!paint".into()),
+                "packaged".into(),
+            ),
+        ];
+        assert_eq!(
+            matching_states(apps, &snapshot),
+            [
+                ("editor".into(), RunningAppState::Background),
+                ("packaged".into(), RunningAppState::Background)
+            ]
+            .into()
+        );
+    }
 }

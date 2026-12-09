@@ -3,7 +3,7 @@ import type { DesktopIcon } from '@/types'
 
 export type RunningAppState = 'background' | 'foreground'
 
-type RunningAppEntry = Pick<DesktopIcon, 'id' | 'path' | 'target_path'>
+export type RunningAppEntry = Pick<DesktopIcon, 'id' | 'path' | 'target_path'>
 
 export function getRunningAppEntries(icons: DesktopIcon[]): RunningAppEntry[] {
   return icons

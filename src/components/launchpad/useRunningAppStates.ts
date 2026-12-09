@@ -1,37 +1,55 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LAUNCHPAD_SHOWN_EVENT } from '@/lib/windowPersistent'
 import type { DesktopIcon } from '@/types'
-import {
-  fetchRunningAppStates,
-  getRunningAppEntries,
-  type RunningAppState,
-} from './runningAppStatusService'
+import { fetchRunningAppStates, getRunningAppEntries } from './runningAppStatusService'
+import { createRunningAppStateStore } from './runningAppStateStore'
 
 const VISIBLE_INTERVAL_MS = 1500
 const HIDDEN_INTERVAL_MS = 5000
-const EMPTY_STATES: ReadonlyMap<string, RunningAppState> = new Map()
-export const RunningAppStatesContext = createContext(EMPTY_STATES)
+const EMPTY_STORE = createRunningAppStateStore()
+export const RunningAppStatesContext = createContext(EMPTY_STORE)
+const noState = () => undefined
 
-export function useRunningAppState(id: string) {
-  return useContext(RunningAppStatesContext).get(id)
+export function useRunningAppState(id: string | undefined) {
+  const store = useContext(RunningAppStatesContext)
+  const subscribe = useCallback(
+    (listener: () => void) => (id === undefined ? () => {} : store.subscribe(id, listener)),
+    [store, id]
+  )
+  const getSnapshot = useCallback(() => (id === undefined ? undefined : store.get(id)), [store, id])
+  return useSyncExternalStore(subscribe, getSnapshot, noState)
 }
 
 export function useRunningAppStates(icons: DesktopIcon[]) {
   const apps = useMemo(() => getRunningAppEntries(icons), [icons])
-  const [status, setStatus] = useState({ apps, states: EMPTY_STATES })
+  const [store] = useState(createRunningAppStateStore)
 
   useEffect(() => {
+    store.setApps(apps)
     if (!isTauri() || !navigator.userAgent.includes('Windows') || apps.length === 0) return
 
     let disposed = false
     let inFlight = false
+    let refreshQueued = false
     let timer: number | undefined
     let unlisten: (() => void) | undefined
 
     async function refresh() {
-      if (disposed || inFlight) return
+      if (disposed) return
+      if (inFlight) {
+        refreshQueued = true
+        return
+      }
       window.clearTimeout(timer)
       inFlight = true
       let delay = HIDDEN_INTERVAL_MS
@@ -39,22 +57,16 @@ export function useRunningAppStates(icons: DesktopIcon[]) {
         if (!document.hidden) {
           const result = await fetchRunningAppStates(apps)
           if (!disposed && result !== null) {
-            const entries = Object.entries(result)
             delay = VISIBLE_INTERVAL_MS
-            setStatus(previous =>
-              previous.apps === apps &&
-              previous.states.size === entries.length &&
-              entries.every(([id, state]) => previous.states.get(id) === state)
-                ? previous
-                : { apps, states: new Map(entries) }
-            )
+            store.applySnapshot(result)
           }
         }
       } catch {
         // Keep the last snapshot until the next successful refresh.
       } finally {
         inFlight = false
-        if (!disposed) timer = window.setTimeout(refresh, delay)
+        if (!disposed) timer = window.setTimeout(refresh, refreshQueued ? 0 : delay)
+        refreshQueued = false
       }
     }
 
@@ -77,7 +89,7 @@ export function useRunningAppStates(icons: DesktopIcon[]) {
       document.removeEventListener('visibilitychange', refresh)
       window.removeEventListener('focus', refresh)
     }
-  }, [apps])
+  }, [apps, store])
 
-  return status.apps === apps ? status.states : EMPTY_STATES
+  return store
 }

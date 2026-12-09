@@ -15,10 +15,11 @@ const require = createRequire(import.meta.url)
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': require('lucide-react'),
-  react: { useContext: () => new Map() },
   '@/lib/i18n': { translate: value => value },
   '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
-  '@/components/launchpad/useRunningAppStates': { RunningAppStatesContext: {} },
+  '@/components/launchpad/useRunningAppStates': {
+    useRunningAppState: id => (id === 'app-0' ? 'foreground' : undefined),
+  },
   'framer-motion': {
     motion: { div: 'div', span: 'span', button: 'button', img: 'img' },
     useReducedMotion: () => false,
@@ -77,6 +78,7 @@ function fixture(size, count, options = {}) {
         key: `app-${index}`,
         icon: {
           name: `应用 ${index}`,
+          id: `app-${index}`,
           path: `C:/Apps/app-${index}.exe`,
           icon_base64: options.withImage ? `original-image-${index}` : undefined,
         },
@@ -100,7 +102,9 @@ function fixture(size, count, options = {}) {
   props.metrics = visualPolicy.getDesktopFolderTileMetrics({ ...props, folderSize: size })
   const body = FolderTileContents(props)
   const preview = FolderTilePreview(props)
-  const buttons = collect(preview, node => node.props['data-folder-preview-key'])
+  const buttons = collect(preview, node => node.props['data-folder-preview-key']).map(node =>
+    node.type(node.props)
+  )
   return { props, body, buttons, preview, events }
 }
 
@@ -181,15 +185,26 @@ test('Motion finds the shell snapshot on first open and returns to the same shel
 })
 
 test('drag replicas cannot take over the shell or artwork return destinations', () => {
-  const { body, props } = fixture('2x2', 6, { sharedLayoutSource: false })
+  const { body, buttons } = fixture('2x2', 6, { sharedLayoutSource: false })
   const shell = collect(body, node => node.props['data-folder-body-hitbox'])[0]
   assert.equal(shell.props.layoutId, undefined)
-  const artworks = collect(FolderTilePreview(props), node => typeof node.type === 'function')
+  const artworks = buttons.map(button => button.props.children)
   assert.equal(artworks.length, 6)
   for (const artwork of artworks) {
     const [image, anchor] = artwork.type(artwork.props).props.children
     assert.equal(image.props.layoutId, undefined)
     assert.equal(anchor.props.artworkLayoutId, undefined)
+  }
+})
+
+test('only expanded direct shortcuts expose the running state on the preview', () => {
+  for (const size of ['1x1', '2x2']) {
+    const { buttons } = fixture(size, 6)
+    const shortcut = buttons[0]
+    const artwork = shortcut.props.children
+    const mark = collect(artwork.type(artwork.props), node => node.type === 'app-indicator')[0]
+    assert.equal(mark?.props.state, size === '2x2' ? 'foreground' : undefined)
+    assert.equal(shortcut.props['aria-description'], size === '2x2' ? '前台运行' : undefined)
   }
 })
 

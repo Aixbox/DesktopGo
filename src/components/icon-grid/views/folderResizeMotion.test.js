@@ -399,10 +399,9 @@ test('reduced motion snaps all geometry and cancels any in-flight animation', ()
 })
 
 const { FolderTilePreview } = loadModule('./FolderTilePreview.tsx', {
-  react: { useContext: () => new Map() },
   '@/lib/i18n': { translate: value => value },
   '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
-  '@/components/launchpad/useRunningAppStates': { RunningAppStatesContext: {} },
+  '@/components/launchpad/useRunningAppStates': { useRunningAppState: () => undefined },
   './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
   'framer-motion': { motion: new Proxy({}, { get: (_, name) => `motion.${name}` }) },
   './folderResizeMotion': motionPolicy,
@@ -434,7 +433,8 @@ test('compact preview renders four separated ordinary artworks at every desktop 
       })
       const visible = preview.props.children
         .flat()
-        .filter(node => node.type === 'motion.button' && !node.props.disabled)
+        .filter(node => node.props['data-folder-preview-key'] && !node.props.disabled)
+        .map(node => node.type(node.props))
       assert.equal(visible.length, 4)
       const bounds = visible.map(node => {
         assert.equal(node.props['data-folder-preview-slot'], 'standard')
@@ -476,7 +476,7 @@ test('preview preserves icon keys across all sizes, disables hidden children and
       onLaunchIcon: path => launched.push(path),
     })
       .props.children.flat()
-      .filter(node => node.type === 'motion.button')
+      .filter(node => node.props['data-folder-preview-key'])
   const original = render('2x2')
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     const nodes = render(size)
@@ -536,7 +536,7 @@ test('stacked preview buttons forward presses to folder dragging while retaining
           })
           const buttons = preview.props.children
             .flat()
-            .filter(node => node.type === 'motion.button' && !node.props.disabled)
+            .filter(node => node.props['data-folder-preview-key'] && !node.props.disabled)
           const stacked = buttons.filter(
             node => node.props['data-folder-preview-slot'] === 'stacked'
           )
