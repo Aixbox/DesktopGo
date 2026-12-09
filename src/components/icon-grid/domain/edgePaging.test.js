@@ -7,7 +7,7 @@ import {
   quarticOut,
 } from './edgePagingPolicy.ts'
 import { createEdgePagingSession } from './edgePagingSession.ts'
-import { animatePageTranslation, pageTranslationFrames } from '../views/pageTranslationMotion.ts'
+import { animatePageOffset, pageOffsetFrames } from '../views/pageTranslationMotion.ts'
 
 const target = (page = 0, direction = 'right', session = 'drag1') => ({
   session,
@@ -222,9 +222,10 @@ test('translation uses monotonic quartic easing, exact endpoints and no overshoo
   assert.equal(quarticOut(0.5), 0.9375)
   assert.equal(quarticOut(-1), 0)
   assert.equal(quarticOut(2), 1)
-  const frames = pageTranslationFrames(-60, -1000)
+  const frames = pageOffsetFrames(-60, -1000)
   assert.equal(frames.length, 61)
-  const x = frames.map(frame => Number(frame.transform.match(/\(([-\d.]+)px/)[1]))
+  const x = frames.map(frame => Number.parseFloat(frame.left))
+  assert.ok(frames.every(frame => Object.keys(frame).length === 2))
   assert.equal(x[0], -60)
   assert.equal(x.at(-1), -1000)
   x.slice(1).forEach((value, i) => assert.ok(value <= x[i] && value >= -1000))
@@ -239,14 +240,25 @@ test('reduced motion immediately resolves at destination without requesting anim
       assert.fail('must not animate')
     },
   }
-  const motion = animatePageTranslation(node, -60, 0, 0)
+  const motion = animatePageOffset(node, -60, 0, 0)
   await motion.finished
-  assert.equal(node.style.transform, 'translate3d(0px, 0, 0)')
+  assert.equal(node.style.left, '')
+})
+
+test('an idle page clears stale offsets without starting a new animation', async () => {
+  const node = {
+    style: { left: '24px' },
+    animate() {
+      assert.fail('an idle page must not animate')
+    },
+  }
+  await animatePageOffset(node, 0, 0, 360).finished
+  assert.equal(node.style.left, '')
 })
 
 test('WAAPI cancellation freezes current position and resolves; completion writes final position', async () => {
   const original = globalThis.getComputedStyle
-  globalThis.getComputedStyle = () => ({ transform: 'matrix(1, 0, 0, 1, -25, 0)' })
+  globalThis.getComputedStyle = () => ({ left: '-25px' })
   try {
     let finish,
       cancellations = 0
@@ -261,17 +273,17 @@ test('WAAPI cancellation freezes current position and resolves; completion write
         },
       }),
     }
-    const first = animatePageTranslation(node, 0, -60, 360)
+    const first = animatePageOffset(node, 0, -60, 360)
     first.cancel()
     await first.finished
-    assert.equal(node.style.transform, 'translate3d(-25px, 0, 0)')
+    assert.equal(node.style.left, '-25px')
     finish()
     await Promise.resolve()
-    assert.equal(node.style.transform, 'translate3d(-25px, 0, 0)')
-    const second = animatePageTranslation(node, -25, -60, 360)
+    assert.equal(node.style.left, '-25px')
+    const second = animatePageOffset(node, -25, -60, 360)
     finish()
     await second.finished
-    assert.equal(node.style.transform, 'translate3d(-60px, 0, 0)')
+    assert.equal(node.style.left, '-60px')
     assert.equal(cancellations, 2)
   } finally {
     globalThis.getComputedStyle = original
@@ -293,21 +305,21 @@ test('WebView without WAAPI runs the same curve via animation frames and cleans 
   }
   try {
     const node = { style: {} }
-    const motion = animatePageTranslation(node, 60, 0, 550)
+    const motion = animatePageOffset(node, 60, 0, 550)
     for (const [key, fn] of frames) {
       frames.delete(key)
       fn(performance.now() + 600)
       break
     }
     await motion.finished
-    assert.equal(node.style.transform, 'translate3d(0px, 0, 0)')
+    assert.equal(node.style.left, '')
     assert.equal(frames.size, 0)
   } finally {
     globalThis.window = original
   }
 })
 
-test('incoming content and neighboring background have complementary alpha on the same timeline', async () => {
+test('the edge hint can still animate opacity alongside its position', async () => {
   const captured = []
   const node = () => ({
     style: {},
@@ -318,13 +330,14 @@ test('incoming content and neighboring background have complementary alpha on th
   })
   const content = node(),
     background = node()
-  const a = animatePageTranslation(content, 1000, 0, 550, { from: 0, to: 1 })
-  const b = animatePageTranslation(background, -90, -1000, 550, { from: 0.2, to: 0 })
+  const a = animatePageOffset(content, 1000, 0, 550, { from: 0, to: 1 })
+  const b = animatePageOffset(background, -90, -1000, 550, { from: 0.2, to: 0 })
   await Promise.all([a.finished, b.finished])
   captured[0].frames.forEach((frame, i) => {
     assert.ok(Math.abs(captured[1].frames[i].opacity - 0.2 * (1 - frame.opacity)) < 1e-12)
   })
   assert.equal(content.style.opacity, '1')
+  assert.equal(content.style.left, '')
   assert.equal(background.style.opacity, '0')
   assert.equal(captured[0].options.duration, captured[1].options.duration)
 })

@@ -257,6 +257,8 @@ export function OuterGridPageLayer({
             folderPreview={folderPreview}
             folderOpen={openFolderId === entry.item.id}
             sharedLayoutActive={activeFolderSharedLayoutIds.has(entry.item.id)}
+            // A preview/outgoing copy must not register a second set of projection endpoints.
+            sharedLayoutSource={interactive}
             selectionMode={selectionMode}
             onPointerDown={itemInteractive ? event => onTilePointerDown(event, entry.id) : noop}
             onClickCapture={itemInteractive ? onTileClickCapture : noop}
@@ -296,7 +298,7 @@ export function OuterGridPageLayer({
   return (
     <div
       ref={gridRef}
-      className="grid h-full w-full content-start"
+      className="grid h-full w-full shrink-0 content-start"
       style={{
         ...(pageWidth === undefined ? {} : { width: `${pageWidth}px` }),
         ...(pageHeight === undefined ? {} : { minHeight: `${pageHeight}px` }),

@@ -11,7 +11,7 @@ import { useReducedMotion } from 'framer-motion'
 import { getRoundedRectContour } from '../../../lib/roundedRectContour'
 import { EDGE_PAGING, getEdgePageTarget } from '../domain/edgePagingPolicy'
 import type { DragState } from '../state/types'
-import { animatePageTranslation, readTranslationX } from './pageTranslationMotion'
+import { animatePageOffset, readPageOffset } from './pageTranslationMotion'
 import type { EdgePagingControl } from '../hooks/useEdgeAutoPaging'
 
 interface EdgePageHintsProps {
@@ -147,9 +147,9 @@ function HintSurface({
         ? `var(--edge-page-opacity, ${EDGE_PAGING.backgroundOpacity})`
         : '0'
     }
-    const motion = animatePageTranslation(
+    const motion = animatePageOffset(
       node,
-      initialized.current && !resetPosition ? readTranslationX(node) : to,
+      initialized.current && !resetPosition ? readPageOffset(node) : to,
       to,
       reduced || !initialized.current || resetPosition
         ? 0
@@ -162,7 +162,7 @@ function HintSurface({
     return () => motion.cancel()
   }, [direction, exposure, reduced, entering, visible])
   return (
-    <div ref={ref} className="absolute inset-0" style={{ opacity: 0 }}>
+    <div ref={ref} className="absolute inset-y-0 left-0 w-full" style={{ opacity: 0 }}>
       <svg {...props}>{children}</svg>
     </div>
   )

@@ -2,19 +2,23 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'framer-motion'
 import { COLOROS_MOTION } from '../constants'
 import { EDGE_PAGING } from '../domain/edgePagingPolicy'
-import { animatePageTranslation, readTranslationX } from '../views/pageTranslationMotion'
+import { animatePageOffset, readPageOffset } from '../views/pageTranslationMotion'
 import type { OuterGridPageData } from '../views/OuterGridPageLayer'
 import type { EdgePagingControl } from './useEdgeAutoPaging'
 import type { PageSwipeVisual } from './usePageSwipePreview'
 
-type Motion = ReturnType<typeof animatePageTranslation>
+type Motion = ReturnType<typeof animatePageOffset>
 interface PageTransition {
   from: OuterGridPageData
   toPage: number
-  direction: number
+  distance: number
   duration: number
   offset: number
-  width?: number
+}
+
+interface PageMotionState {
+  page: number
+  transition: PageTransition | null
 }
 
 export function useOuterPageMotion(
@@ -25,7 +29,12 @@ export function useOuterPageMotion(
 ) {
   const reduced = useReducedMotion() ?? false
   const previous = useRef(data)
-  const [pageTransition, setPageTransition] = useState<PageTransition | null>(null)
+  const [motionState, setMotionState] = useState<PageMotionState>({
+    page: data.page,
+    transition: null,
+  })
+  const pageReady = motionState.page === data.page
+  const pageTransition = pageReady ? motionState.transition : null
   const oldPageLayerRef = useRef<HTMLDivElement>(null)
   const currentPageLayerRef = useRef<HTMLDivElement>(null)
   const peekLayerRef = useRef<HTMLDivElement>(null)
@@ -40,23 +49,29 @@ export function useOuterPageMotion(
   useLayoutEffect(() => {
     if (previous.current.page !== data.page) {
       const released = takeHandoff?.(previous.current.page, data.page)
-      const rtl = peekLayerRef.current && getComputedStyle(peekLayerRef.current).direction === 'rtl'
-      setPageTransition({
-        from: previous.current,
-        toPage: data.page,
-        offset: released?.offset ?? 0,
-        width: released?.width,
-        duration: released
-          ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
-          : data.dragContext === 'outer'
-            ? EDGE_PAGING.pageDuration
-            : COLOROS_MOTION.workspacePageSnapMs,
-        direction: (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1),
+      const track = peekLayerRef.current
+      const rtl = track && getComputedStyle(track).direction === 'rtl'
+      const pitch =
+        released?.width ?? (track?.offsetWidth || track?.getBoundingClientRect().width || width)
+      const direction = (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1)
+      setMotionState({
+        page: data.page,
+        transition: {
+          from: previous.current,
+          toPage: data.page,
+          offset: released?.offset ?? 0,
+          distance: direction * pitch,
+          duration: released
+            ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
+            : data.dragContext === 'outer'
+              ? EDGE_PAGING.pageDuration
+              : COLOROS_MOTION.workspacePageSnapMs,
+        },
       })
       start?.(data.page)
     }
     previous.current = data
-  }, [data, start, takeHandoff])
+  }, [data, start, takeHandoff, width])
 
   useLayoutEffect(() => {
     setPageTransitioning?.(pageTransition !== null)
@@ -67,20 +82,20 @@ export function useOuterPageMotion(
 
   useLayoutEffect(() => {
     const node = peekLayerRef.current
-    if (!node || phase === 'paging' || pageTransition) return
+    if (!node || phase === 'paging' || !pageReady || pageTransition) return
     peekMotion.current?.cancel()
     const target =
       phase === 'peeking' ? (direction === 'left' ? 1 : -1) * EDGE_PAGING.peekDistance : 0
-    peekMotion.current = animatePageTranslation(
+    peekMotion.current = animatePageOffset(
       node,
-      readTranslationX(node),
+      readPageOffset(node),
       target,
       reduced ? 0 : EDGE_PAGING.peekDuration
     )
     return () => {
       peekMotion.current?.cancel()
     }
-  }, [phase, direction, reduced, pageTransition])
+  }, [phase, direction, reduced, pageReady, pageTransition])
 
   useLayoutEffect(() => {
     if (!pageTransition) return
@@ -92,20 +107,19 @@ export function useOuterPageMotion(
     let completionFrame: number | null = null
     peekMotion.current?.cancel()
     const duration = reduced ? 0 : pageTransition.duration
-    const trackWidth = peek.offsetWidth || peek.getBoundingClientRect().width || width
-    const distance = pageTransition.direction * (pageTransition.width ?? trackWidth)
+    const { distance, offset } = pageTransition
     const motions = [
-      animatePageTranslation(old, pageTransition.offset, -distance, duration),
-      // Fading the page would create a backdrop root and isolate its live folder blur.
-      animatePageTranslation(current, distance + pageTransition.offset, 0, duration),
-      animatePageTranslation(peek, readTranslationX(peek), 0, duration),
+      animatePageOffset(old, offset, -distance, duration),
+      // Whole-page opacity would isolate native backdrop sampling from the wallpaper.
+      animatePageOffset(current, distance + offset, 0, duration),
+      animatePageOffset(peek, readPageOffset(peek), 0, duration),
     ]
     void Promise.all(motions.map(motion => motion.finished)).then(() => {
       if (cancelled) return
       completionFrame = window.requestAnimationFrame(() => {
         if (cancelled) return
         end?.(pageTransition.toPage)
-        setPageTransition(null)
+        setMotionState({ page: pageTransition.toPage, transition: null })
       })
     })
     return () => {
@@ -113,7 +127,14 @@ export function useOuterPageMotion(
       if (completionFrame !== null) window.cancelAnimationFrame(completionFrame)
       motions.forEach(motion => motion.cancel())
     }
-  }, [pageTransition, width, reduced, end])
+  }, [pageTransition, reduced, end])
 
-  return { pageTransition, oldPageLayerRef, currentPageLayerRef, peekLayerRef }
+  return {
+    pageReady,
+    pageTransition,
+    incomingStart: pageTransition && !reduced ? pageTransition.distance + pageTransition.offset : 0,
+    oldPageLayerRef,
+    currentPageLayerRef,
+    peekLayerRef,
+  }
 }

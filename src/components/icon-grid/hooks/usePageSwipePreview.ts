@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useReducedMotion } from 'framer-motion'
 import { getPageSwipeOffset, type PageSwipeOrigin } from '../domain/pageSwipePolicy'
-import { animatePageTranslation } from '../views/pageTranslationMotion'
+import { animatePageOffset, writePageOffset } from '../views/pageTranslationMotion'
 
-type Motion = ReturnType<typeof animatePageTranslation>
+type Motion = ReturnType<typeof animatePageOffset>
 export interface PageSwipeHandoff extends PageSwipeOrigin {
   toPage: number
   offset: number
@@ -21,10 +21,6 @@ interface PreviewRefs {
   bounce: RefObject<Motion | null>
 }
 
-function translate(node: HTMLDivElement | null, x: number) {
-  if (node) node.style.transform = `translate3d(${x}px, 0, 0)`
-}
-
 function cancelPreview(
   refs: PreviewRefs,
   setPreview: (value: null) => void,
@@ -40,11 +36,11 @@ function cancelPreview(
   const node = trackRef.current
   if (immediate || previous || !node || reduced || offset.current === 0) {
     offset.current = 0
-    translate(node, 0)
+    if (node) writePageOffset(node, 0)
     setPreview(null)
     return
   }
-  const motion = animatePageTranslation(node, offset.current, 0, 200)
+  const motion = animatePageOffset(node, offset.current, 0, 200)
   bounce.current = motion
   void motion.finished.then(() => {
     if (bounce.current !== motion) return
@@ -68,7 +64,7 @@ function useSwipeTransitionHandoff() {
   return { handoffRef, pageTransitionRef, takeHandoff, setPageTransitioning }
 }
 
-/** Pointer movement writes only a track transform; React renders once when neighbors appear. */
+/** Pointer movement writes the track offset; React renders once when neighbors appear. */
 export function usePageSwipePreview(currentPage: number) {
   const reduced = useReducedMotion() ?? false
   const [preview, setPreview] = useState<PageSwipeOrigin | null>(null)
@@ -83,7 +79,7 @@ export function usePageSwipePreview(currentPage: number) {
 
   useLayoutEffect(() => {
     if (!preview) offset.current = 0
-    translate(trackRef.current, offset.current)
+    if (trackRef.current) writePageOffset(trackRef.current, offset.current)
   }, [preview, currentPage])
   useEffect(
     () => () => {
@@ -107,7 +103,7 @@ export function usePageSwipePreview(currentPage: number) {
     move: (dx: number) => {
       if (!active.current) return
       offset.current = getPageSwipeOffset(active.current, dx)
-      translate(trackRef.current, offset.current)
+      if (trackRef.current) writePageOffset(trackRef.current, offset.current)
     },
     release: (toPage: number) => {
       const origin = active.current

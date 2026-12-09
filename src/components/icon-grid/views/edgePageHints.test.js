@@ -73,8 +73,8 @@ function load(hooks, geometry) {
     '../../../lib/roundedRectContour': contour,
     '../domain/edgePagingPolicy': policy,
     './pageTranslationMotion': {
-      readTranslationX: () => 0,
-      animatePageTranslation: (...args) => {
+      readPageOffset: () => 0,
+      animatePageOffset: (...args) => {
         animations.push(args)
         return { cancel() {} }
       },
@@ -171,7 +171,7 @@ test('hint animation wrapper has a full-size containing block and shows the requ
   const node = { style: { opacity: '0' } }
   view.props.ref.current = node
   childHooks.flushLayout()
-  assert.equal(view.props.className, 'absolute inset-0')
+  assert.equal(view.props.className, 'absolute inset-y-0 left-0 w-full')
   assert.equal(view.props.children.props.width, 1000)
   assert.equal(node.style.opacity, 'var(--edge-page-opacity, 0.2)')
   assert.equal(childModule.animations.at(-1)[2], -34)

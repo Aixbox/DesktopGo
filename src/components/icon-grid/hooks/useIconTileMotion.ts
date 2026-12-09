@@ -1,5 +1,5 @@
 import { useTransform } from 'framer-motion'
-import { ICON_GRID_TILE_PADDING_Y, ICON_GRID_TITLE_GAP } from '../../../types'
+import { getIconGridTitleTop, ICON_GRID_TILE_PADDING_Y, type TitleLineCount } from '../../../types'
 import { scaledRadius, type DesktopFolderTileMetrics } from '../views/folderVisualPolicy'
 import { useFolderResizeMotion } from './useFolderResizeMotion'
 
@@ -19,7 +19,8 @@ const EMPTY_GEOMETRY: DesktopFolderTileMetrics = {
 export function useIconTileMotion(
   metrics: DesktopFolderTileMetrics | undefined,
   artworkSize: number,
-  reducedMotion: boolean
+  reducedMotion: boolean,
+  titleLineCount: TitleLineCount
 ) {
   const display = useFolderResizeMotion(metrics ?? EMPTY_GEOMETRY, reducedMotion, artworkSize)
   const width = useTransform(display, m => m.shapeWidth)
@@ -30,9 +31,8 @@ export function useIconTileMotion(
       `${(m.footprintWidth - m.shapeWidth) / 2}px ${ICON_GRID_TILE_PADDING_Y + (m.bodyHeight - m.shapeHeight) / 2}px`
   )
   const borderRadius = useTransform(display, m => scaledRadius(m.surfaceRadius))
-  const titleY = useTransform(
-    display,
-    m => ICON_GRID_TILE_PADDING_Y + m.bodyHeight + ICON_GRID_TITLE_GAP
+  const titleTop = useTransform(display, m =>
+    getIconGridTitleTop(m.footprintHeight, titleLineCount)
   )
   const titleWidth = useTransform(display, m => m.footprintWidth)
   const foregroundSize = useTransform(display, m => m.artworkSize ?? m.shapeWidth)
@@ -46,7 +46,7 @@ export function useIconTileMotion(
     height,
     translate,
     borderRadius,
-    titleY,
+    titleTop,
     titleWidth,
     foregroundSize,
     indicatorY,

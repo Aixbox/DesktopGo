@@ -1,7 +1,7 @@
 import type { DesktopIcon } from '../types'
 import {
   getIconGridRowHeight,
-  getIconGridTitleMetrics,
+  getIconGridTitleTop,
   ICON_GRID_TILE_PADDING_Y,
   ICON_GRID_TITLE_GAP,
   ICON_SIZE_CONFIG,
@@ -17,6 +17,7 @@ import {
   getFolderChildLabelLayoutId,
 } from './icon-grid/views/folderVisualPolicy'
 import { useIconTileMotion } from './icon-grid/hooks/useIconTileMotion'
+import { getIconGridCaptionStyle, ICON_GRID_CAPTION_CLASS } from './icon-grid/views/iconGridCaption'
 import {
   ENLARGED_ICON_SURFACE_CLASS,
   getIconForegroundSize,
@@ -65,7 +66,6 @@ export const Icon = memo(function Icon({
   const config = ICON_SIZE_CONFIG[iconSize]
   const tileHeight = getIconGridRowHeight(iconSize, titleLineCount)
   const isSingleLineTitle = titleLineCount === 'one'
-  const titleMetrics = getIconGridTitleMetrics(titleLineCount)
   const displayName = customName ?? icon.name
   const reducedMotion = useReducedMotion() ?? false
   const metrics = gridTile?.metrics
@@ -86,7 +86,8 @@ export const Icon = memo(function Icon({
   const tileMotion = useIconTileMotion(
     metrics,
     icon.icon_base64 ? (foregroundSize ?? config.imgSize) : fallbackSize,
-    reducedMotion
+    reducedMotion,
+    titleLineCount
   )
 
   const {
@@ -251,7 +252,7 @@ export const Icon = memo(function Icon({
                   ? ({
                       position: 'absolute',
                       left: 2,
-                      top: ICON_GRID_TILE_PADDING_Y + metrics.bodyHeight + ICON_GRID_TITLE_GAP,
+                      top: getIconGridTitleTop(metrics.footprintHeight, titleLineCount),
                     } as const)
                   : {}),
               }}
@@ -267,27 +268,19 @@ export const Icon = memo(function Icon({
                     : FOLDER_SHARED_LAYOUT_TRANSITION
                   : undefined
               }
-              className="icon-label text-[11px] text-center leading-[15px] text-foreground drop-shadow-md"
+              className={ICON_GRID_CAPTION_CLASS}
               style={{
+                ...getIconGridCaptionStyle(titleLineCount),
                 // 标题不受磁贴左右 padding 限制，和 hover 背景保持同宽。
                 width,
                 maxWidth: width,
                 marginInline: metrics ? 0 : -12,
                 flexShrink: 0,
-                height: titleMetrics.height,
-                display: isSingleLineTitle ? 'block' : '-webkit-box',
-                WebkitLineClamp: titleMetrics.lineClamp,
-                WebkitBoxOrient: isSingleLineTitle ? undefined : 'vertical',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: isSingleLineTitle ? 'nowrap' : 'normal',
-                overflowWrap: 'anywhere',
                 ...(metrics
                   ? ({
                       position: 'absolute',
                       left: 0,
-                      top: 0,
-                      y: tileMotion.titleY,
+                      top: tileMotion.titleTop,
                       width: tileMotion.titleWidth,
                       maxWidth: tileMotion.titleWidth,
                     } as const)

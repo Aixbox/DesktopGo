@@ -9,6 +9,7 @@ import * as metrics from '../domain/folderPreviewMetrics.ts'
 import * as geometry from './folderTilePreviewGeometry.ts'
 import * as motionPolicy from './folderResizeMotion.ts'
 import * as visualPolicy from './folderVisualPolicy.ts'
+import * as captions from './iconGridCaption.ts'
 import * as types from '../../../types/index.ts'
 
 const require = createRequire(import.meta.url)
@@ -29,6 +30,7 @@ const modules = {
   './folderTilePreviewGeometry': geometry,
   './folderResizeMotion': motionPolicy,
   './folderVisualPolicy': visualPolicy,
+  './iconGridCaption': captions,
   './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
   '../../../types': types,
   '../hooks/useFolderResizeMotion': { useFolderResizeMotion: value => value },
@@ -464,6 +466,28 @@ test('folder title projection translates both ways without scaling its fixed bou
     }
     assert.equal(target.targetDelta.x.translate, 0)
     assert.equal(target.targetDelta.y.translate, 0)
+  }
+})
+
+test('folder title anchors align each title line count with the standard icon title row', () => {
+  for (const titleLineCount of ['one', 'two']) {
+    const { body, props } = fixture('1x1', 6, { titleLineCount })
+    const [anchor] = collect(
+      body,
+      node => node.props.layoutId === visualPolicy.getFolderHeaderSharedLayoutId(props.folder.id)
+    )
+    const title = anchor.type(anchor.props)
+    const titleHeight = types.getIconGridTitleHeight(titleLineCount)
+    const expectedTop = props.slotHeight - types.ICON_GRID_TILE_PADDING_Y - titleHeight
+
+    assert.match(title.props.className, /h-8/)
+    assert.match(title.props.className, /items-start/)
+    assert.equal(title.props.style.top, expectedTop)
+    const [button] = collect(title, node => node.props['aria-label'] === props.folder.name)
+    const caption = button.props.children
+    assert.equal(caption.type, 'span')
+    assert.match(button.props.className, /\bflex\b.*\bitems-start\b.*\bpy-0\b/)
+    assert.equal(caption.props.style.height, titleHeight)
   }
 })
 

@@ -70,6 +70,9 @@ export const ICON_GRID_TITLE_HEIGHT = ICON_GRID_TITLE_LINE_HEIGHT * ICON_GRID_TI
 export const getIconGridTitleHeight = (titleLineCount: TitleLineCount): number =>
   titleLineCount === 'one' ? ICON_GRID_TITLE_LINE_HEIGHT : ICON_GRID_TITLE_HEIGHT
 
+export const getIconGridTitleTop = (footprintHeight: number, lineCount: TitleLineCount): number =>
+  footprintHeight - ICON_GRID_TILE_PADDING_Y - getIconGridTitleHeight(lineCount)
+
 export const getIconGridTitleMetrics = (titleLineCount: TitleLineCount) => ({
   singleLine: titleLineCount === 'one',
   height: getIconGridTitleHeight(titleLineCount),

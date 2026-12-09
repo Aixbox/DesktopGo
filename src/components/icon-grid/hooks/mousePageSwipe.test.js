@@ -7,6 +7,7 @@ import * as constants from '../constants.ts'
 import * as pointerCapture from './dragPointerCapture.ts'
 import * as activation from './dragActivationPolicy.ts'
 import * as swipePolicy from '../domain/pageSwipePolicy.ts'
+import { writePageOffset } from '../views/pageTranslationMotion.ts'
 
 function load(path, modules, globals) {
   const exports = {}
@@ -171,8 +172,9 @@ function fixture(t, overrides = {}) {
     'framer-motion': { useReducedMotion: () => viewport.reducedMotion ?? false },
     '../domain/pageSwipePolicy': swipePolicy,
     '../views/pageTranslationMotion': {
-      animatePageTranslation(node, from, to, duration) {
-        node.style.transform = `translate3d(${from}px, 0, 0)`
+      writePageOffset,
+      animatePageOffset(node, from, to, duration) {
+        writePageOffset(node, from)
         let resolve
         const motion = {
           from,
@@ -183,7 +185,7 @@ function fixture(t, overrides = {}) {
           }),
           cancel: () => resolve(),
           finish() {
-            node.style.transform = `translate3d(${to}px, 0, 0)`
+            writePageOffset(node, to)
             resolve()
           },
         }
@@ -646,16 +648,16 @@ test('both neighboring pages share the live track displacement before pointerup'
   h.down()
   h.move(120)
   assert.deepEqual(h.pages, [])
-  assert.equal(h.track.style.transform, 'translate3d(-80px, 0, 0)')
+  assert.equal(h.track.style.left, '-80px')
   const preview = h.visual().preview
   assert.equal(preview.page, 1)
   assert.equal(preview.width, 1400)
   assert.equal(preview.pageCount, 3)
   h.move(50)
-  assert.equal(h.track.style.transform, 'translate3d(-150px, 0, 0)')
+  assert.equal(h.track.style.left, '-150px')
   assert.equal(h.visual().preview, preview, 'movement does not replace preview state')
   h.move(300)
-  assert.equal(h.track.style.transform, 'translate3d(100px, 0, 0)')
+  assert.equal(h.track.style.left, '100px')
 })
 
 test('the page handoff falls back to viewport width when no rendered track is available', t => {
@@ -688,7 +690,7 @@ test('release hands the exact pointer position to the existing page transition',
   assert.equal(handoff.toPage, 2)
   assert.equal(handoff.width, 1400)
   assert.equal(visual.takeHandoff(1, 2), null)
-  assert.equal(h.track.style.transform, 'translate3d(0px, 0, 0)')
+  assert.equal(h.track.style.left, '')
 })
 
 test('short drags keep neighbors mounted while bouncing to the current page', async t => {
@@ -705,20 +707,25 @@ test('short drags keep neighbors mounted while bouncing to the current page', as
   bounce.finish()
   await Promise.resolve()
   assert.equal(h.visual().preview, null)
-  assert.equal(h.track.style.transform, 'translate3d(0px, 0, 0)')
+  assert.equal(h.track.style.left, '')
 })
 
-test('the outermost page has limited resistance and returns without inventing another page', async t => {
-  const h = fixture(t, { currentPage: 0, currentPageRef: { current: 0 } })
-  h.down()
-  h.move(600)
-  assert.equal(h.track.style.transform, 'translate3d(64px, 0, 0)')
-  h.up(600)
-  assert.deepEqual(h.pages, [])
-  h.motions.at(-1).finish()
-  await Promise.resolve()
-  assert.equal(h.visual().preview, null)
-})
+for (const page of [0, 2]) {
+  test(`page ${page} resists an outward swipe and settles without inventing a page`, async t => {
+    const h = fixture(t, { currentPage: page, currentPageRef: { current: page } })
+    const point = page === 0 ? 600 : -200
+    h.down()
+    h.move(point)
+    assert.equal(h.track.style.left, page === 0 ? '64px' : '-64px')
+    assert.equal(h.track.style.transform, undefined)
+    h.up(point)
+    assert.deepEqual(h.pages, [])
+    h.motions.at(-1).finish()
+    await Promise.resolve()
+    assert.equal(h.track.style.left, '')
+    assert.equal(h.visual().preview, null)
+  })
+}
 
 test('quick short flicks turn a page, but holding or reversing before release returns it', t => {
   const flick = fixture(t)
@@ -760,7 +767,7 @@ test('window resize clears the old page width and any unfinished bounce', async 
   const bounce = h.motions.at(-1)
   h.window.emit('resize')
   assert.equal(h.visual().preview, null)
-  assert.equal(h.track.style.transform, 'translate3d(0px, 0, 0)')
+  assert.equal(h.track.style.left, '')
   bounce.finish()
   await Promise.resolve()
   assert.deepEqual(h.pages, [])
@@ -772,9 +779,9 @@ test('reduced motion keeps direct mouse following and returns without a bounce a
   h.render()
   h.down()
   h.move(180)
-  assert.equal(h.track.style.transform, 'translate3d(-20px, 0, 0)')
+  assert.equal(h.track.style.left, '-20px')
   h.up(180)
   assert.equal(h.visual().preview, null)
-  assert.equal(h.track.style.transform, 'translate3d(0px, 0, 0)')
+  assert.equal(h.track.style.left, '')
   assert.equal(h.motions.length, 0)
 })

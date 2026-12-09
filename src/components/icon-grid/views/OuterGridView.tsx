@@ -96,8 +96,8 @@ interface OuterGridViewProps {
 }
 
 const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
-// The track spans the full paging viewport. The actual icon grid stays centered
-// inside each page so wider windows do not shorten the page-to-page distance.
+// Physical left offsets must move the whole box; pinning right as well would resize the page.
+const MOVING_PAGE_BOX = 'absolute inset-y-0 left-0 w-full'
 
 export function OuterGridView({
   pageSwipe,
@@ -175,12 +175,14 @@ export function OuterGridView({
     previewFootprint,
   }
 
-  const { pageTransition, oldPageLayerRef, currentPageLayerRef, peekLayerRef } = useOuterPageMotion(
-    currentPageData,
-    gridWidth,
-    edgePaging,
-    pageSwipe
-  )
+  const {
+    pageReady,
+    pageTransition,
+    incomingStart,
+    oldPageLayerRef,
+    currentPageLayerRef,
+    peekLayerRef,
+  } = useOuterPageMotion(currentPageData, gridWidth, edgePaging, pageSwipe)
 
   const preview = pageSwipe?.preview
   const adjacentPages = useMemo(() => {
@@ -269,7 +271,7 @@ export function OuterGridView({
                 <div
                   ref={oldPageLayerRef}
                   key={`page-transition-from-${pageTransition.from.page}`}
-                  className="pointer-events-none absolute inset-0 z-10 flex justify-center"
+                  className={`pointer-events-none ${MOVING_PAGE_BOX} z-10 flex justify-center`}
                 >
                   <OuterGridPageLayer
                     {...layerProps}
@@ -280,28 +282,33 @@ export function OuterGridView({
                   />
                 </div>
               ) : null}
-              <div
-                ref={currentPageLayerRef}
-                key={`page-${currentPage}`}
-                className={`${pageTransition ? 'absolute inset-0 z-20' : 'relative h-full'} flex justify-center`}
-              >
-                <OuterGridPageLayer
-                  {...layerProps}
-                  pageWidth={gridWidth}
-                  pageHeight={gridHeight}
-                  data={currentPageData}
-                  interactive
-                  pageOrder={pageOrder}
-                  gridRef={gridRef}
-                />
-              </div>
+              {/* A layout effect measures the track before this page mounts. Mount it
+                  at the starting offset so Motion never snapshots an intermediate resting pose. */}
+              {pageReady ? (
+                <div
+                  ref={currentPageLayerRef}
+                  key={`page-${currentPage}`}
+                  className={`${pageTransition ? `${MOVING_PAGE_BOX} z-20` : 'relative h-full w-full'} flex justify-center`}
+                  style={pageTransition ? { left: incomingStart } : undefined}
+                >
+                  <OuterGridPageLayer
+                    {...layerProps}
+                    pageWidth={gridWidth}
+                    pageHeight={gridHeight}
+                    data={currentPageData}
+                    interactive
+                    pageOrder={pageOrder}
+                    gridRef={gridRef}
+                  />
+                </div>
+              ) : null}
             </div>
             {adjacentPages.map(neighbor => (
               <div
                 key={`swipe-preview-${neighbor.page}`}
                 data-page-swipe-neighbor={neighbor.page}
-                className="pointer-events-none absolute inset-0 flex justify-center"
-                style={{ transform: `translate3d(${neighbor.x}px, 0, 0)` }}
+                className={`pointer-events-none ${MOVING_PAGE_BOX} flex justify-center`}
+                style={{ left: neighbor.x }}
                 inert
                 aria-hidden="true"
               >

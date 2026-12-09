@@ -79,6 +79,7 @@ test('retained page transfers render as inert tiles and never register interacti
     data,
     interactive: true,
     pageOrder: ['0', '1', '2', 'a'],
+    pageWidth: 208,
     columns: 2,
     rows: 2,
     itemWidth: 100,
@@ -113,4 +114,21 @@ test('retained page transfers render as inert tiles and never register interacti
   assert.equal(visualRefs.at(-1)[1], node)
   assert.equal(hitRefs.at(-1)[1], null)
   assert.equal(sortableRefs.at(-1), null)
+
+  flight = false
+  entry.item = { kind: 'folder', id: 'a', name: 'Folder', size: '1x2', children: [] }
+  entry.span = { cols: 1, rows: 2 }
+  data.entries = [entry]
+  const preview = exports.OuterGridPageLayer({ ...props, interactive: false })
+  const previewFolder = preview.props.children[2][0].props.children.props.children
+  assert.equal(preview.props.inert, true)
+  assert.equal(previewFolder.props.sharedLayoutSource, false)
+  const activeGrid = exports.OuterGridPageLayer(props)
+  for (const grid of [activeGrid, preview]) {
+    assert.equal(grid.props.style.width, '208px')
+    assert.match(grid.props.className, /\bshrink-0\b/)
+  }
+  const active = activeGrid.props.children[2].props.children[0]
+  const activeFolder = active.type(active.props).props.children
+  assert.equal(activeFolder.props.sharedLayoutSource, true)
 })

@@ -209,8 +209,8 @@ test('page animation continues from peek, locks duration across drop, and acknow
       '../constants': { COLOROS_MOTION: { workspacePageSnapMs: 600 } },
       '../domain/edgePagingPolicy': policy,
       '../views/pageTranslationMotion': {
-        readTranslationX: n => n.x,
-        animatePageTranslation(n, from, to, duration, opacity) {
+        readPageOffset: n => n.x,
+        animatePageOffset(n, from, to, duration, opacity) {
           let resolve
           const motion = {
             n,
@@ -353,26 +353,30 @@ test('edge hovering suppresses reorder but preserves an explicit anchor for drop
   }
 })
 
-for (const [direction, toPage, offset] of [
+for (const [direction, toPage, swipeOffset] of [
   ['ltr', 2, -235],
   ['ltr', 0, 180],
   ['rtl', 2, 235],
   ['rtl', 0, -180],
+  ['ltr', 2, null],
+  ['rtl', 2, null],
 ]) {
   for (const reduced of [false, true]) {
-    test(`mouse page handoff preserves both page positions: ${direction}, page ${toPage}, reduced ${reduced}`, async () => {
+    const gesture = swipeOffset === null ? 'button/wheel' : 'mouse swipe'
+    test(`${gesture} mounts the new page at the correct start: ${direction}, page ${toPage}, reduced ${reduced}`, async () => {
       const hooks = hookRunner(),
         motions = [],
-        frames = []
+        frames = [],
+        commits = []
       let data = { page: 1, dragContext: null },
         busy = false
-      let handoff = { page: 1, toPage, offset, width: 1400 }
+      const offset = swipeOffset ?? 0
+      let handoff = swipeOffset === null ? null : { page: 1, toPage, offset, width: 1400 }
       const node = () => ({
         style: {},
         x: 0,
         offsetWidth: 1400,
-        getBoundingClientRect: () => ({ width: 1400 }),
-        closest: () => ({ getBoundingClientRect: () => ({ width: 1000 }) }),
+        getBoundingClientRect: () => ({ width: 1358 }),
       })
       const nodes = { oldPageLayerRef: node(), currentPageLayerRef: node(), peekLayerRef: node() }
       const swipe = {
@@ -393,8 +397,8 @@ for (const [direction, toPage, offset] of [
           '../constants': { COLOROS_MOTION: { workspacePageSnapMs: 600 } },
           '../domain/edgePagingPolicy': policy,
           '../views/pageTranslationMotion': {
-            readTranslationX: n => n.x,
-            animatePageTranslation(n, from, to, duration) {
+            readPageOffset: n => n.x,
+            animatePageOffset(n, from, to, duration) {
               let resolve
               const motion = {
                 n,
@@ -430,21 +434,28 @@ for (const [direction, toPage, offset] of [
         hooks.render(
           () => useOuterPageMotion(data, 872, undefined, swipe),
           result => {
+            commits.push({ ready: result.pageReady, left: result.incomingStart })
             Object.entries(nodes).forEach(([key, value]) => {
-              result[key].current = value
+              result[key].current =
+                key === 'currentPageLayerRef' && !result.pageReady ? null : value
             })
           }
         )
       render()
       data = { page: toPage, dragContext: null }
+      commits.length = 0
       render()
       const [outgoing, incoming, peek] = motions.slice(-3)
       const distance = (toPage > 1 ? 1 : -1) * (direction === 'rtl' ? -1 : 1) * 1400
-      assert.equal(outgoing.from, offset, 'current page starts at the last pointer offset')
+      assert.deepEqual(commits, [
+        { ready: false, left: 0 },
+        { ready: true, left: reduced ? 0 : distance + offset },
+      ])
+      assert.equal(outgoing.from, offset, 'outgoing page preserves its last offset')
       assert.equal(
         incoming.from,
         distance + offset,
-        'neighbor starts exactly where dragging left it'
+        'incoming page starts outside the viewport or where the swipe left it'
       )
       assert.equal(outgoing.to, -distance)
       assert.equal(incoming.to, 0)
@@ -454,7 +465,11 @@ for (const [direction, toPage, offset] of [
       assert.equal(handoff, null)
       assert.equal(
         outgoing.duration,
-        reduced ? 0 : Math.max(120, 280 * (1 - Math.abs(offset) / 1400))
+        reduced
+          ? 0
+          : swipeOffset === null
+            ? 600
+            : Math.max(120, 280 * (1 - Math.abs(offset) / 1400))
       )
       const count = motions.length
       render()
@@ -464,6 +479,7 @@ for (const [direction, toPage, offset] of [
       frames.splice(0).forEach(fn => fn())
       render()
       assert.equal(busy, false)
+      assert.deepEqual(commits.at(-1), { ready: true, left: 0 })
       hooks.unmount()
     })
   }

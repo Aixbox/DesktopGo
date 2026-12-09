@@ -7,6 +7,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as geometry from './focusedItemMenuGeometry.ts'
 import * as folderVisuals from '../icon-grid/views/folderVisualPolicy.ts'
+import * as captions from '../icon-grid/views/iconGridCaption.ts'
 import * as gridTypes from '../../types/index.ts'
 import * as resizePolicy from '../icon-grid/domain/folderResizePolicy.ts'
 import * as gridConstants from '../icon-grid/constants.ts'
@@ -831,6 +832,7 @@ test('folder handles follow focus state in either selection mode, never the sele
     '../../../types': gridTypes,
     '../hooks/useFolderResizeMotion': { useFolderResizeMotion: () => ({}) },
     './folderVisualPolicy': folderVisuals,
+    './iconGridCaption': captions,
     './FolderTilePreview': { FolderTilePreview: 'Preview' },
     './FolderResizeHandle': { FolderResizeHandle: 'Handle' },
     './FolderDropReceiver': { FolderDropReceiver: 'Receiver' },

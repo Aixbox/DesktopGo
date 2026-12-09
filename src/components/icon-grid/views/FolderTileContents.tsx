@@ -1,9 +1,5 @@
 import { motion, useReducedMotion, useTransform, type MotionValue } from 'framer-motion'
-import {
-  getIconGridTitleMetrics,
-  ICON_GRID_TILE_PADDING_Y,
-  ICON_GRID_TITLE_GAP,
-} from '../../../types'
+import { getIconGridTitleTop, ICON_GRID_TILE_PADDING_Y } from '../../../types'
 import type { FolderItem, FolderSize, GridSpan } from '../model'
 import type { TitleLineCount } from '../../../types'
 import { useFolderResizeMotion } from '../hooks/useFolderResizeMotion'
@@ -21,6 +17,7 @@ import { FolderTilePreview } from './FolderTilePreview'
 import { FolderResizeHandle } from './FolderResizeHandle'
 import { FolderDropReceiver } from './FolderDropReceiver'
 import { useItemMenuFocused } from '../../icons/focusedItemMenuContext'
+import { getIconGridCaptionStyle, ICON_GRID_CAPTION_CLASS } from './iconGridCaption'
 
 interface FolderTileContentsProps {
   folder: FolderItem
@@ -173,38 +170,30 @@ function FolderTileTitle({
   titleLineCount: TitleLineCount
 }) {
   const titleX = useTransform(display, m => (m.footprintWidth - 240) / 2)
-  const titleY = useTransform(
-    display,
-    m => ICON_GRID_TILE_PADDING_Y + m.bodyHeight + ICON_GRID_TITLE_GAP
+  const titleTop = useTransform(display, m =>
+    getIconGridTitleTop(m.footprintHeight, titleLineCount)
   )
-  const title = getIconGridTitleMetrics(titleLineCount)
   return (
     <motion.span
       // Both endpoints use the same fixed bounds; Motion only changes position.
       layoutId={layoutId}
       layoutCrossfade
       transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
-      className="pointer-events-none absolute left-0 top-0 z-20 flex h-8 w-[240px] items-center justify-center overflow-hidden"
-      style={{ left: titleX, top: titleY }}
+      className="pointer-events-none absolute left-0 top-0 z-20 flex h-8 w-[240px] items-start justify-center"
+      style={{ left: titleX, top: titleTop }}
     >
       <button
         type="button"
         aria-label={name}
         title={name}
-        className="icon-label pointer-events-auto block max-w-full truncate rounded-md px-3 py-1 text-center text-[12px] leading-[13px] text-foreground drop-shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-        style={{
-          height: title.height,
-          lineHeight: `${title.lineHeight}px`,
-          display: title.singleLine ? 'block' : '-webkit-box',
-          WebkitLineClamp: title.lineClamp,
-          WebkitBoxOrient: title.singleLine ? undefined : 'vertical',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: title.singleLine ? 'nowrap' : 'normal',
-          overflowWrap: 'anywhere',
-        }}
+        className="pointer-events-auto flex max-w-full items-start rounded-md border-0 px-3 py-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
       >
-        {name}
+        <span
+          className={`${ICON_GRID_CAPTION_CLASS} min-w-0`}
+          style={getIconGridCaptionStyle(titleLineCount)}
+        >
+          {name}
+        </span>
       </button>
     </motion.span>
   )

@@ -13,8 +13,10 @@ import * as topLevel from '../domain/topLevelLayout.ts'
 import * as types from '../../../types/index.ts'
 import * as iconBackground from '../../../lib/iconBackground.ts'
 import * as metrics from '../views/iconTileMetrics.ts'
+import * as captions from '../views/iconGridCaption.ts'
 import * as visuals from '../views/folderVisualPolicy.ts'
 import * as resizePolicy from '../domain/folderResizePolicy.ts'
+import { GRID_GAP } from '../constants.ts'
 
 const require = createRequire(import.meta.url)
 function load(path, modules) {
@@ -25,6 +27,58 @@ function load(path, modules) {
   const exports = {}
   runInNewContext(compiled, { exports, require: name => modules[name] ?? require(name) })
   return exports
+}
+
+function assertWorkspaceCaptionAlignment({ Icon, ResizableIcon, FolderTileContents }, store) {
+  const { iconSize, titleLineCount } = store
+  const { containerWidth } = types.ICON_SIZE_CONFIG[iconSize]
+  const grid = {
+    slotWidth: containerWidth,
+    slotHeight: types.getIconGridRowHeight(iconSize, titleLineCount),
+    gridGap: GRID_GAP,
+    titleLineCount,
+  }
+  const oneCellTop = grid.slotHeight - 4 - (titleLineCount === 'one' ? 15 : 30)
+  for (const cols of [1, 2]) {
+    for (const rows of [1, 2]) {
+      const size = `${cols}x${rows}`
+      const span = { cols, rows }
+      const icon = ResizableIcon({
+        ...grid,
+        span,
+        item: { kind: 'icon', key: 'app', icon: { name: 'App', path: '/app' }, size },
+      })
+      const iconButton = Icon(icon.props).props.children.props.children[0]
+      const iconLabel = iconButton.props.children.find(child =>
+        child?.props?.className?.includes('icon-label ')
+      )
+      const folder = { kind: 'folder', id: 'folder', name: 'Folder', size, children: [] }
+      const folderTile = FolderTileContents({
+        ...grid,
+        folder,
+        span,
+        metrics: visuals.getDesktopFolderTileMetrics({ ...grid, span, folderSize: size }),
+      })
+      const anchor = folderTile.props.children.find(child => child?.props?.titleLineCount)
+      const header = anchor.type(anchor.props)
+      const folderLabel = header.props.children.props.children
+      const iconStyle = iconLabel.props.style
+      // A tall tile's caption shares the single-cell caption line on its final row.
+      const expectedTop = oneCellTop + (rows - 1) * (grid.slotHeight + grid.gridGap)
+      const description = `${iconSize}, ${size}, ${titleLineCount} line mode`
+      assert.equal(iconStyle.top?.get(), expectedTop, description)
+      assert.equal(header.props.style.top.get(), expectedTop, description)
+      assert.equal(iconStyle.y, undefined, 'caption lays out at its resting coordinate')
+      assert.equal(iconLabel.type, folderLabel.type, 'both line boxes belong to spans')
+      const { className, style } = folderLabel.props
+      assert.ok(
+        iconLabel.props.className.split(' ').every(token => className.split(' ').includes(token))
+      )
+      for (const property of ['lineHeight', 'height', 'display', 'WebkitLineClamp', 'whiteSpace']) {
+        assert.equal(iconStyle[property], style[property], `${property}: ${description}`)
+      }
+    }
+  }
 }
 
 test('shared resize controller previews, cancels and repeatedly commits from the committed layout', () => {
@@ -174,6 +228,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     './icon-grid/hooks/useIconTileMotion': { useIconTileMotion },
     './icon-grid/views/folderVisualPolicy': visuals,
     './icon-grid/views/iconTileMetrics': metrics,
+    './icon-grid/views/iconGridCaption': captions,
     './icon-grid/views/IconArtwork': load('../views/IconArtwork.tsx', {
       '../../../lib/iconBackground': iconBackground,
       'framer-motion': motion,
@@ -183,6 +238,17 @@ test('workspace icon wires size actions and renders its handle outside the activ
       },
     }),
     'framer-motion': motion,
+  })
+  const { FolderTileContents } = load('../views/FolderTileContents.tsx', {
+    'framer-motion': motion,
+    '../../../types': types,
+    '../hooks/useFolderResizeMotion': { useFolderResizeMotion: value => ({ get: () => value }) },
+    './folderVisualPolicy': visuals,
+    './iconGridCaption': captions,
+    './FolderTilePreview': { FolderTilePreview: 'Preview' },
+    './FolderResizeHandle': { FolderResizeHandle: 'Handle' },
+    './FolderDropReceiver': { FolderDropReceiver: 'Receiver' },
+    '../../icons/focusedItemMenuContext': { useItemMenuFocused: () => false },
   })
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     const item = {
@@ -326,6 +392,15 @@ test('workspace icon wires size actions and renders its handle outside the activ
       'the shared flight owns both movement and opacity'
     )
   }
+  for (const iconSize of ['small', 'medium', 'large']) {
+    store.iconSize = iconSize
+    for (const titleLineCount of ['one', 'two']) {
+      store.titleLineCount = titleLineCount
+      assertWorkspaceCaptionAlignment({ Icon, ResizableIcon, FolderTileContents }, store)
+    }
+  }
+  store.iconSize = 'medium'
+  store.titleLineCount = 'two'
   const fallback = Icon({
     artworkLayoutId: 'fallback',
     icon: { name: 'Fallback', path: '/fallback' },

@@ -12,6 +12,7 @@ import * as previewPolicy from './folderPreviewPolicy.ts'
 import * as ghostMotion from './dragGhostMotion.ts'
 import * as stackMotion from './stackedIconMotion.ts'
 import * as iconTileMetrics from './iconTileMetrics.ts'
+import * as captions from './iconGridCaption.ts'
 import * as folderTileGeometry from './folderTilePreviewGeometry.ts'
 import * as folderResizePolicy from '../domain/folderResizePolicy.ts'
 import * as folderPreviewTheme from '../domain/folderPreviewThemePolicy.ts'
@@ -43,6 +44,7 @@ const sharedModules = {
   '../../../types': gridTypes,
   './folderVisualPolicy': visualPolicy,
   './iconTileMetrics': iconTileMetrics,
+  './iconGridCaption': captions,
   '../model': gridModel,
   './IconArtwork': loadModule('./IconArtwork.tsx', {
     '../../../lib/iconBackground': iconBackground,

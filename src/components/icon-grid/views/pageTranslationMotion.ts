@@ -1,28 +1,27 @@
 import { quarticOut } from '../domain/edgePagingPolicy'
 
-export function readTranslationX(node: HTMLElement): number {
-  const transform = getComputedStyle(node).transform
-  if (!transform || transform === 'none') return 0
-  const values = transform
-    .slice(transform.indexOf('(') + 1, -1)
-    .split(',')
-    .map(Number)
-  return values.length === 16 ? values[12] : values[4] || 0
+export function readPageOffset(node: HTMLElement): number {
+  return Number.parseFloat(getComputedStyle(node).left) || 0
 }
 
-export function pageTranslationFrames(
+export function pageOffsetFrames(
   from: number,
   to: number
-): Array<{ offset: number; transform: string }> {
+): Array<{ offset: number; left: string }> {
   return Array.from({ length: 61 }, (_, index) => {
     const offset = index / 60
     const x = from + (to - from) * quarticOut(offset)
-    return { offset, transform: `translate3d(` + x + 'px, 0, 0)' }
+    return { offset, left: `${x}px` }
   })
 }
 
+/** Use physical left offsets on fixed-width layers so live folder blur stays in the viewport's paint space. */
+export function writePageOffset(node: HTMLElement, x: number) {
+  node.style.left = x === 0 ? '' : `${x}px`
+}
+
 /** WAAPI and old WebView fallback share the same non-overshooting curve. */
-export function animatePageTranslation(
+export function animatePageOffset(
   node: HTMLElement,
   from: number,
   to: number,
@@ -38,7 +37,7 @@ export function animatePageTranslation(
   })
   const write = (x: number, progress = 0) => {
     if (opacity) node.style.opacity = String(opacity.from + (opacity.to - opacity.from) * progress)
-    node.style.transform = 'translate3d(' + x + 'px, 0, 0)'
+    writePageOffset(node, x)
   }
   const finish = () => {
     if (stopped) return
@@ -48,9 +47,9 @@ export function animatePageTranslation(
     complete()
   }
   write(from)
-  if (duration === 0) finish()
+  if (duration === 0 || (from === to && !opacity)) finish()
   else if (typeof node.animate === 'function') {
-    const frames = pageTranslationFrames(from, to).map(frame =>
+    const frames = pageOffsetFrames(from, to).map(frame =>
       opacity
         ? {
             ...frame,
@@ -81,7 +80,7 @@ export function animatePageTranslation(
     finished,
     cancel() {
       if (stopped) return
-      const x = readTranslationX(node)
+      const x = readPageOffset(node)
       const alpha = opacity ? getComputedStyle(node).opacity : null
       stopped = true
       animation?.cancel()
