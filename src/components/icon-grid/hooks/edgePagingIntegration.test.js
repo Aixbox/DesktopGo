@@ -208,13 +208,14 @@ test('page animation continues from peek, locks duration across drop, and acknow
       '../domain/edgePagingPolicy': policy,
       '../views/pageTranslationMotion': {
         readTranslationX: n => n.x,
-        animatePageTranslation(n, from, to, duration) {
+        animatePageTranslation(n, from, to, duration, opacity) {
           let resolve
           const motion = {
             n,
             from,
             to,
             duration,
+            opacity,
             finished: new Promise(r => {
               resolve = r
             }),
@@ -261,6 +262,7 @@ test('page animation continues from peek, locks duration across drop, and acknow
   const pageMotions = motions.slice(-3)
   assert.equal(pageMotions[0].to, -1000)
   assert.equal(pageMotions[1].from, 1000)
+  assert.equal(pageMotions[1].opacity, undefined, 'page opacity would isolate live folder blur')
   assert.equal(pageMotions[2].from, -60)
   pageMotions.forEach(m => assert.equal(m.duration, 550))
   assert.deepEqual(starts, [1])

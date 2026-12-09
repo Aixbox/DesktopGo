@@ -13,7 +13,6 @@ interface PageTransition {
   toPage: number
   direction: number
   duration: number
-  reveal: boolean
   offset: number
   width?: number
 }
@@ -47,7 +46,6 @@ export function useOuterPageMotion(
         toPage: data.page,
         offset: released?.offset ?? 0,
         width: released?.width,
-        reveal: data.dragContext === 'outer',
         duration: released
           ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
           : data.dragContext === 'outer'
@@ -100,13 +98,8 @@ export function useOuterPageMotion(
       (pageTransition.width ?? (viewport?.getBoundingClientRect().width || width))
     const motions = [
       animatePageTranslation(old, pageTransition.offset, -distance, duration),
-      animatePageTranslation(
-        current,
-        distance + pageTransition.offset,
-        0,
-        duration,
-        pageTransition.reveal ? { from: 0, to: 1 } : undefined
-      ),
+      // Fading the page would create a backdrop root and isolate its live folder blur.
+      animatePageTranslation(current, distance + pageTransition.offset, 0, duration),
       animatePageTranslation(peek, readTranslationX(peek), 0, duration),
     ]
     void Promise.all(motions.map(motion => motion.finished)).then(() => {

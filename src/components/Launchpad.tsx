@@ -726,7 +726,9 @@ export function Launchpad() {
 
           <div className="flex min-h-0 w-full flex-1 items-center justify-start">
             <div
-              className="relative h-full min-h-0 min-w-0 shrink-0 rounded-r-2xl"
+              className={`relative h-full min-h-0 min-w-0 shrink-0 rounded-r-2xl${
+                aiOrganizeLayoutOpen ? ' overflow-x-clip' : ''
+              }`}
               style={
                 aiOrganizeLayoutOpen && aiOrganizeMainWindowWidth !== null
                   ? { width: `${aiOrganizeMainWindowWidth}px` }

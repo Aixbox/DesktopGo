@@ -86,6 +86,8 @@ for (const direction of [1, -1]) {
         `translate3d(${(page - 1) * 1000 * direction}px, 0, 0)`
       )
       assert.equal(neighbor.props.inert, true)
+      assert.match(neighbor.props.className, /-mx-\[var\(--paged-grid-gutter,0px\)\]/)
+      assert.match(neighbor.props.className, /\bpx-\[var\(--paged-grid-gutter,0px\)\]/)
       assert.equal(neighbor.props['aria-hidden'], 'true')
       const [layer] = collect(neighbor, n => n.type === 'PageLayer')
       assert.equal(layer.props.interactive, false)
@@ -111,4 +113,24 @@ test('idle pages do not mount hidden neighbors or duplicate sortable targets', (
   const { tree } = render(1, 1, false)
   assert.equal(collect(tree, n => n.props['data-page-swipe-neighbor'] !== undefined).length, 0)
   assert.equal(collect(tree, n => n.type === 'PageLayer').length, 1)
+})
+
+test('idle, incoming and outgoing pages share paint gutters and leave clipping to their viewport', () => {
+  const paintLayers = tree =>
+    collect(tree, n => [motion.currentPageLayerRef, motion.oldPageLayerRef].includes(n.props.ref))
+  const [idle] = paintLayers(render(1, 1, false).tree)
+  motion.pageTransition = { from: { page: 0 } }
+  try {
+    const layers = paintLayers(render(1, 1, false).tree)
+    assert.equal(layers.length, 2)
+    for (const layer of [idle, ...layers]) {
+      assert.match(
+        layer.props.className,
+        /-mx-\[var\(--paged-grid-gutter,0px\)\] px-\[var\(--paged-grid-gutter,0px\)\]/
+      )
+      assert.doesNotMatch(layer.props.className, /overflow-|opacity-/)
+    }
+  } finally {
+    motion.pageTransition = null
+  }
 })

@@ -96,6 +96,9 @@ interface OuterGridViewProps {
 }
 
 const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
+// Give each moving layer the existing viewport gutters as paint space for live blur.
+// Equal margins and padding keep the measured grid, snap distance and hit targets intact.
+const PAGE_PAINT_GUTTER = '-mx-[var(--paged-grid-gutter,0px)] px-[var(--paged-grid-gutter,0px)]'
 
 export function OuterGridView({
   pageSwipe,
@@ -257,14 +260,13 @@ export function OuterGridView({
             data-page-swipe-track
             data-page-swipe-active={preview ? 'true' : undefined}
             className="relative h-full w-full"
-            style={{ willChange: preview ? 'transform' : undefined }}
           >
             <div ref={peekLayerRef} className="relative h-full w-full">
               {pageTransition ? (
                 <div
                   ref={oldPageLayerRef}
                   key={`page-transition-from-${pageTransition.from.page}`}
-                  className="absolute inset-0 z-10 pointer-events-none"
+                  className={`pointer-events-none absolute inset-0 z-10 ${PAGE_PAINT_GUTTER}`}
                 >
                   <OuterGridPageLayer
                     {...layerProps}
@@ -276,7 +278,7 @@ export function OuterGridView({
               <div
                 ref={currentPageLayerRef}
                 key={`page-${currentPage}`}
-                className={pageTransition ? 'absolute inset-0 z-20' : 'relative h-full w-full'}
+                className={`${pageTransition ? 'absolute inset-0 z-20' : 'relative h-full'} ${PAGE_PAINT_GUTTER}`}
               >
                 <OuterGridPageLayer
                   {...layerProps}
@@ -291,7 +293,7 @@ export function OuterGridView({
               <div
                 key={`swipe-preview-${neighbor.page}`}
                 data-page-swipe-neighbor={neighbor.page}
-                className="pointer-events-none absolute inset-0"
+                className={`pointer-events-none absolute inset-0 ${PAGE_PAINT_GUTTER}`}
                 style={{ transform: `translate3d(${neighbor.x}px, 0, 0)` }}
                 inert
                 aria-hidden="true"

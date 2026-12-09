@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type WheelEvent as ReactWheelEvent,
 } from 'react'
 import type { DesktopIcon } from '../types'
@@ -632,12 +633,13 @@ export function IconGrid({
         data-edge-paging-viewport
         aria-busy={!layoutReady}
         data-single-item-dragging={isSingleDragActive ? 'true' : 'false'}
-        className="relative h-full w-full overflow-x-clip"
+        className="relative h-full w-full"
         style={{
-          paddingInline: gridInsets.horizontal,
+          '--paged-grid-gutter': `${gridInsets.horizontal}px`,
+          paddingInline: 'var(--paged-grid-gutter)',
           paddingTop: `var(--paged-grid-top, ${gridInsets.top}px)`,
           paddingBottom: `var(--paged-grid-bottom, ${gridInsets.bottom}px)`,
-        }}
+        } as CSSProperties}
         {...mousePageSwipe.handlers}
         onWheel={handleWheelPageSwitch}
       >
