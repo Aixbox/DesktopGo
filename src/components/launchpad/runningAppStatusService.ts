@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { DesktopIcon } from '@/types'
 
+export type RunningAppState = 'background' | 'foreground'
+
 type RunningAppEntry = Pick<DesktopIcon, 'id' | 'path' | 'target_path'>
 
 export function getRunningAppEntries(icons: DesktopIcon[]): RunningAppEntry[] {
@@ -10,6 +12,6 @@ export function getRunningAppEntries(icons: DesktopIcon[]): RunningAppEntry[] {
 }
 
 /** A null result means the native window is hidden or minimized. */
-export function fetchRunningAppIds(apps: RunningAppEntry[]) {
-  return invoke<string[] | null>('get_running_app_ids', { apps })
+export function fetchRunningAppStates(apps: RunningAppEntry[]) {
+  return invoke<Record<string, RunningAppState> | null>('get_running_app_states', { apps })
 }

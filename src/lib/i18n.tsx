@@ -965,6 +965,7 @@ const EN_MESSAGES: Record<string, string> = {
     'Use the configured AI model to sort icons into folders by purpose. A preview appears first; the main window layout is updated only after you confirm.',
   '开始 AI 整理': 'Start AI organize',
   运行中: 'Running',
+  前台运行: 'Active window',
 }
 
 const MESSAGES: Record<AppLanguage, Record<string, string>> = {

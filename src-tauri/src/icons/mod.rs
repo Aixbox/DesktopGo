@@ -20,7 +20,7 @@ pub use models::{
 };
 pub use models::{
     DesktopIcon, IconManagerItem, ImportDroppedPathsResult, InvalidIconEntry, RunningAppEntry,
-    ScannedInstalledApp, WebsiteIconResult,
+    RunningAppState, RunningAppStates, ScannedInstalledApp, WebsiteIconResult,
 };
 /// `.lnk` 目标解析。图标提取之外，`crate::shortcut_target` 也要用它做搜索去重。
 #[cfg(windows)]

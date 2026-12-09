@@ -118,10 +118,10 @@ pub async fn rename_icon_entry(
 }
 
 #[tauri::command]
-pub async fn get_running_app_ids(
+pub async fn get_running_app_states(
     window: tauri::Window,
     apps: Vec<icons::RunningAppEntry>,
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<icons::RunningAppStates>, String> {
     #[cfg(windows)]
     {
         if !window.is_visible().map_err(|error| error.to_string())?
@@ -129,10 +129,12 @@ pub async fn get_running_app_ids(
         {
             return Ok(None);
         }
-        tauri::async_runtime::spawn_blocking(move || crate::running_app_status::running_ids(apps))
-            .await
-            .map_err(|error| format!("Could not check running apps: {error}"))?
-            .map(Some)
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::running_app_status::running_states(apps)
+        })
+        .await
+        .map_err(|error| format!("Could not check running apps: {error}"))?
+        .map(Some)
     }
     #[cfg(not(windows))]
     {

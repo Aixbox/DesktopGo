@@ -163,7 +163,9 @@ test('workspace icon wires size actions and renders its handle outside the activ
     '../types': types,
     '@/lib/i18n': { translate: value => value },
     './launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
-    './launchpad/useRunningAppIds': { useIsAppRunning: id => id === 'running-app' },
+    './launchpad/useRunningAppStates': {
+      useRunningAppState: id => (id === 'running-app' ? 'foreground' : undefined),
+    },
     '../stores/iconStore': { useIconStore },
     './icons/useIconRename': { useIconRename: () => ({ isRenaming: false }) },
     './icons/IconContextMenu': { IconContextMenu: 'ContextMenu' },
@@ -221,8 +223,9 @@ test('workspace icon wires size actions and renders its handle outside the activ
     assert.equal(image.props.style.height.get(), entry.props.gridTile.metrics.shapeHeight)
     const indicator = button.props.children.find(child => child?.type === 'app-indicator')
     const imageTop = Number.parseFloat(image.props.style.translate.get().split(' ')[1])
-    assert.equal(indicator.props.style.top.get(), imageTop + image.props.style.height.get() + 1)
-    assert.equal(button.props['aria-description'], '运行中')
+    assert.equal(indicator.props.style.top.get(), imageTop + image.props.style.height.get())
+    assert.equal(indicator.props.state, 'foreground')
+    assert.equal(button.props['aria-description'], '前台运行')
     const idle = Icon({ ...entry.props, icon: { ...item.icon, id: 'idle-app' } })
     assert.ok(
       !idle.props.children.props.children[0].props.children.some(

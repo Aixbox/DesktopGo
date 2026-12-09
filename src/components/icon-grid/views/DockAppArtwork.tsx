@@ -1,3 +1,4 @@
+import type { RunningAppState } from '@/components/launchpad/runningAppStatusService'
 import { RunningAppIndicator } from '@/components/launchpad/RunningAppIndicator'
 import type { DesktopIcon } from '@/types'
 
@@ -6,13 +7,13 @@ export function DockAppArtwork({
   name,
   size,
   folderPreview,
-  isRunning,
+  runningState,
 }: {
   icon: DesktopIcon
   name: string
   size: number
   folderPreview: boolean
-  isRunning: boolean
+  runningState: RunningAppState | undefined
 }) {
   return (
     <div
@@ -33,8 +34,8 @@ export function DockAppArtwork({
           aria-hidden="true"
         />
       )}
-      {isRunning && !folderPreview ? (
-        <RunningAppIndicator style={{ top: 'calc(100% + 1px)' }} />
+      {runningState && !folderPreview ? (
+        <RunningAppIndicator state={runningState} style={{ top: '100%' }} />
       ) : null}
     </div>
   )

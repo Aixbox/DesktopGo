@@ -3,6 +3,7 @@
 @import './corners.css';
 @import './window-frame.css';
 @import './folder-material.css';
+@import './app-running-indicator.css';
 
 @custom-variant dark (&:is(.dark *));
 

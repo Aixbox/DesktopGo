@@ -15,7 +15,11 @@ function loadDock() {
       useRef: value => ({ current: value }),
       useState: value => [value, () => {}],
       useCallback: fn => fn,
-      useContext: () => new Set(['a']),
+      useContext: () =>
+        new Map([
+          ['a', 'foreground'],
+          ['b', 'background'],
+        ]),
       useEffect() {},
       useLayoutEffect() {},
     },
@@ -24,7 +28,7 @@ function loadDock() {
     '@/lib/i18n': { useI18n() {}, translate: value => value },
     '@/stores/iconStore': { useIconStore: () => ({}) },
     '@/components/icons/IconContextMenu': { IconContextMenu: 'menu' },
-    '@/components/launchpad/useRunningAppIds': { RunningAppIdsContext: {} },
+    '@/components/launchpad/useRunningAppStates': { RunningAppStatesContext: {} },
     './DockFolderContextMenu': { DockFolderContextMenu: 'folder-menu' },
     '../domain/dock': { DOCK_GAP, getDockButtonSize },
     './folderVisualPolicy': { getDesktopSingleSlotFolderMetrics: () => ({}), scaledRadius: x => x },
@@ -101,7 +105,7 @@ test('Dock folder hover keeps the insertion slot and item keys while hiding only
   assert.match(slots(merge)[1].props.children.props.className, /opacity-0/)
   assert.match(slots(back)[1].props.children.props.className, /opacity-100/)
   assert.deepEqual(
-    find(merge, node => node.type === 'dock-app-artwork').map(node => node.props.isRunning),
-    [true, false, false]
+    find(merge, node => node.type === 'dock-app-artwork').map(node => node.props.runningState),
+    ['foreground', 'background', undefined]
   )
 })

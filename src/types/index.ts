@@ -60,8 +60,10 @@ export const ICON_GRID_LAYOUT_ROW_HEIGHT = {
   medium: 112,
   small: 96,
 } as const
-export const ICON_GRID_TILE_PADDING_Y = 4
-export const ICON_GRID_TITLE_GAP = 4
+// Reuse the tile's vertical padding for the status mark without changing the saved grid pitch.
+export const ICON_GRID_TILE_PADDING_Y = 1
+export const ICON_GRID_TILE_PADDING_X = 4
+export const ICON_GRID_TITLE_GAP = 10
 // 给 g、p、q、y 等下行字母留出裁剪余量。
 export const ICON_GRID_TITLE_LINE_HEIGHT = 15
 export const ICON_GRID_TITLE_MAX_LINES = 2
@@ -89,7 +91,10 @@ export const getIconGridRowHeight = (
   // Fit both a full-size 1x1 artwork and a square 2x2 surface plus its title.
   return Math.max(
     imgSize + ICON_GRID_TILE_PADDING_Y * 2 + ICON_GRID_TITLE_GAP + titleHeight,
-    columnWidth + Math.ceil((titleHeight + ICON_GRID_TITLE_GAP) / 2)
+    columnWidth -
+      ICON_GRID_TILE_PADDING_X +
+      Math.ceil((titleHeight + ICON_GRID_TITLE_GAP) / 2) +
+      ICON_GRID_TILE_PADDING_Y
   )
 }
 

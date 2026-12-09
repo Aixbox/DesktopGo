@@ -6,6 +6,8 @@ mod commands;
 mod console_exit;
 mod desktop_tile;
 mod everything;
+#[cfg(windows)]
+mod foreground_app;
 mod icons;
 mod launcher_catalog;
 mod launchpad_shortcut;
@@ -48,16 +50,15 @@ use commands::{
     get_default_launcher_folders, get_desktop_tile_enabled, get_drag_preview_icon,
     get_icon_edit_source, get_icon_manager_items, get_icons, get_launch_on_startup_enabled,
     get_launcher_catalog, get_layout_payload, get_layout_payloads, get_layout_version,
-    get_main_window_always_on_top_enabled, get_running_app_ids, get_search_preview,
+    get_main_window_always_on_top_enabled, get_running_app_states, get_search_preview,
     get_search_result_icons, get_search_runtime_status, get_updater_configuration_status,
-    hide_icons, import_app_entries,
-    import_dropped_paths, install_app_update, launch_app, list_layout_versions,
-    load_background_original, notify_main_window_ready, open_wallpaper_viewer, optimize_icon_image,
-    record_search_result_run, rename_icon_entry, rename_layout_version, save_background_original,
-    save_layout_version, scan_installed_apps, scan_invalid_icons, search_files,
-    set_desktop_tile_enabled, set_layout_payload, set_layout_payloads,
-    set_main_window_always_on_top_enabled, set_main_window_position, set_window_mode,
-    show_shell_context_menu, start_main_window_drag, start_search_runtime,
+    hide_icons, import_app_entries, import_dropped_paths, install_app_update, launch_app,
+    list_layout_versions, load_background_original, notify_main_window_ready,
+    open_wallpaper_viewer, optimize_icon_image, record_search_result_run, rename_icon_entry,
+    rename_layout_version, save_background_original, save_layout_version, scan_installed_apps,
+    scan_invalid_icons, search_files, set_desktop_tile_enabled, set_layout_payload,
+    set_layout_payloads, set_main_window_always_on_top_enabled, set_main_window_position,
+    set_window_mode, show_shell_context_menu, start_main_window_drag, start_search_runtime,
     sync_window_persistent_state, toggle_window, unhide_icons, update_icon_entry,
     update_launch_on_startup_enabled, update_launchpad_shortcut,
 };
@@ -199,7 +200,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_icons,
         get_icon_manager_items,
         get_icon_edit_source,
-        get_running_app_ids,
+        get_running_app_states,
         launch_app,
         show_shell_context_menu,
         set_window_mode,

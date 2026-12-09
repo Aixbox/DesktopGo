@@ -17,6 +17,8 @@ use windows::Win32::System::Threading::{
 pub(crate) struct ProcessSnapshot {
     pub image_paths: HashSet<String>,
     pub app_user_model_ids: HashSet<String>,
+    pub foreground_image: Option<String>,
+    pub foreground_app_id: Option<String>,
 }
 
 impl ProcessSnapshot {
@@ -29,18 +31,25 @@ impl ProcessSnapshot {
             ..Default::default()
         };
         let mut processes = Self::default();
+        let foreground = crate::foreground_app::foreground_app_pid();
         let mut next = unsafe { Process32FirstW(*snapshot, &mut entry) };
         while next.is_ok() {
             let pid = entry.th32ProcessID;
             if process_session(pid).is_ok_and(|value| value == session) {
                 if let Ok(process) = open_process(pid) {
                     if include_images {
-                        processes.image_paths.extend(image_path(*process));
+                        let image = image_path(*process);
+                        if pid == foreground {
+                            processes.foreground_image = image.clone();
+                        }
+                        processes.image_paths.extend(image);
                     }
                     if include_app_user_model_ids {
-                        processes
-                            .app_user_model_ids
-                            .extend(app_user_model_id(*process));
+                        let id = app_user_model_id(*process);
+                        if pid == foreground {
+                            processes.foreground_app_id = id.clone();
+                        }
+                        processes.app_user_model_ids.extend(id);
                     }
                 }
             }

@@ -17,7 +17,7 @@ import {
 import { translate, useI18n } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { IconContextMenu } from '@/components/icons/IconContextMenu'
-import { RunningAppIdsContext } from '@/components/launchpad/useRunningAppIds'
+import { RunningAppStatesContext } from '@/components/launchpad/useRunningAppStates'
 import type { GridItem } from '../model'
 import { DockFolderContextMenu } from './DockFolderContextMenu'
 import { DOCK_GAP, getDockButtonSize } from '../domain/dock'
@@ -171,7 +171,7 @@ export function DockBar({
   const prefersReducedMotion = useReducedMotion() ?? false
   const documentDirection = useDocumentDirection()
   const customNames = useIconStore(state => state.customNames)
-  const runningAppIds = useContext(RunningAppIdsContext)
+  const runningAppStates = useContext(RunningAppStatesContext)
 
   const panelRef = useRef<HTMLDivElement | null>(null)
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -709,6 +709,7 @@ export function DockBar({
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
               const selectableIcon = item?.kind === 'icon'
+              const runningState = selectableIcon ? runningAppStates.get(item.icon.id) : undefined
 
               return (
                 <div
@@ -753,7 +754,7 @@ export function DockBar({
                             title={customNames[item.icon.path] ?? item.icon.name}
                             aria-label={customNames[item.icon.path] ?? item.icon.name}
                             aria-description={
-                              runningAppIds.has(item.icon.id) ? translate('运行中') : undefined
+                              runningState ? translate(runningState === 'foreground' ? '前台运行' : '运行中') : undefined
                             }
                             aria-pressed={selectionMode ? selectedSet.has(id) : undefined}
                             className={`relative flex cursor-pointer items-center justify-center rounded-icon-tile border-none bg-transparent p-0 shadow-none ${
@@ -787,7 +788,7 @@ export function DockBar({
                               name={customNames[item.icon.path] ?? item.icon.name}
                               size={iconImageSize}
                               folderPreview={folderPreview}
-                              isRunning={runningAppIds.has(item.icon.id)}
+                              runningState={runningState}
                             />
                             <DockFolderCreatePreview
                               active={folderPreview}

@@ -3,20 +3,24 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LAUNCHPAD_SHOWN_EVENT } from '@/lib/windowPersistent'
 import type { DesktopIcon } from '@/types'
-import { fetchRunningAppIds, getRunningAppEntries } from './runningAppStatusService'
+import {
+  fetchRunningAppStates,
+  getRunningAppEntries,
+  type RunningAppState,
+} from './runningAppStatusService'
 
 const VISIBLE_INTERVAL_MS = 1500
 const HIDDEN_INTERVAL_MS = 5000
-const EMPTY_IDS: ReadonlySet<string> = new Set()
-export const RunningAppIdsContext = createContext(EMPTY_IDS)
+const EMPTY_STATES: ReadonlyMap<string, RunningAppState> = new Map()
+export const RunningAppStatesContext = createContext(EMPTY_STATES)
 
-export function useIsAppRunning(id: string) {
-  return useContext(RunningAppIdsContext).has(id)
+export function useRunningAppState(id: string) {
+  return useContext(RunningAppStatesContext).get(id)
 }
 
-export function useRunningAppIds(icons: DesktopIcon[]) {
+export function useRunningAppStates(icons: DesktopIcon[]) {
   const apps = useMemo(() => getRunningAppEntries(icons), [icons])
-  const [status, setStatus] = useState({ apps, ids: EMPTY_IDS })
+  const [status, setStatus] = useState({ apps, states: EMPTY_STATES })
 
   useEffect(() => {
     if (!isTauri() || !navigator.userAgent.includes('Windows') || apps.length === 0) return
@@ -33,15 +37,16 @@ export function useRunningAppIds(icons: DesktopIcon[]) {
       let delay = HIDDEN_INTERVAL_MS
       try {
         if (!document.hidden) {
-          const ids = await fetchRunningAppIds(apps)
-          if (!disposed && ids !== null) {
+          const result = await fetchRunningAppStates(apps)
+          if (!disposed && result !== null) {
+            const entries = Object.entries(result)
             delay = VISIBLE_INTERVAL_MS
             setStatus(previous =>
               previous.apps === apps &&
-              previous.ids.size === ids.length &&
-              ids.every(id => previous.ids.has(id))
+              previous.states.size === entries.length &&
+              entries.every(([id, state]) => previous.states.get(id) === state)
                 ? previous
-                : { apps, ids: new Set(ids) }
+                : { apps, states: new Map(entries) }
             )
           }
         }
@@ -74,5 +79,5 @@ export function useRunningAppIds(icons: DesktopIcon[]) {
     }
   }, [apps])
 
-  return status.apps === apps ? status.ids : EMPTY_IDS
+  return status.apps === apps ? status.states : EMPTY_STATES
 }

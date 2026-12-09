@@ -56,6 +56,15 @@ pub struct RunningAppEntry {
     pub target_path: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunningAppState {
+    Background,
+    Foreground,
+}
+
+pub type RunningAppStates = BTreeMap<String, RunningAppState>;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InvalidIconEntry {
     pub id: String,

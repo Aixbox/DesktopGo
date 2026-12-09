@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::icons::{uwp_aumid_from_path, RunningAppEntry};
+use crate::icons::{uwp_aumid_from_path, RunningAppEntry, RunningAppState, RunningAppStates};
 use crate::process_snapshot::{normalize_image_path, ProcessSnapshot};
 use crate::shortcut_target::resolve_shortcut_target;
 
@@ -34,21 +34,30 @@ impl AppIdentity {
         })
     }
 
-    fn is_running(&self, snapshot: &ProcessSnapshot) -> bool {
-        match self {
-            Self::ImagePath(path) => snapshot.image_paths.contains(path),
-            Self::AppUserModelId(aumid) => snapshot.app_user_model_ids.contains(aumid),
+    fn state(&self, snapshot: &ProcessSnapshot) -> Option<RunningAppState> {
+        let (key, foreground, running) = match self {
+            Self::ImagePath(path) => (path, &snapshot.foreground_image, &snapshot.image_paths),
+            Self::AppUserModelId(id) => (
+                id,
+                &snapshot.foreground_app_id,
+                &snapshot.app_user_model_ids,
+            ),
+        };
+        if foreground.as_ref() == Some(key) {
+            Some(RunningAppState::Foreground)
+        } else {
+            running.contains(key).then_some(RunningAppState::Background)
         }
     }
 }
 
-pub(crate) fn running_ids(entries: Vec<RunningAppEntry>) -> Result<Vec<String>, String> {
+pub(crate) fn running_states(entries: Vec<RunningAppEntry>) -> Result<RunningAppStates, String> {
     let apps: Vec<_> = entries
         .into_iter()
         .filter_map(|entry| Some((AppIdentity::for_entry(&entry)?, entry.id)))
         .collect();
     if apps.is_empty() {
-        return Ok(Vec::new());
+        return Ok(RunningAppStates::new());
     }
     let include_paths = apps
         .iter()
@@ -58,12 +67,15 @@ pub(crate) fn running_ids(entries: Vec<RunningAppEntry>) -> Result<Vec<String>, 
         .any(|(app, _)| matches!(app, AppIdentity::AppUserModelId(_)));
     let snapshot = ProcessSnapshot::read(include_paths, include_aumids)
         .map_err(|error| format!("Could not read the Windows process list: {error}"))?;
-    Ok(matching_ids(apps, &snapshot))
+    Ok(matching_states(apps, &snapshot))
 }
 
-fn matching_ids(apps: Vec<(AppIdentity, String)>, snapshot: &ProcessSnapshot) -> Vec<String> {
+fn matching_states(
+    apps: Vec<(AppIdentity, String)>,
+    snapshot: &ProcessSnapshot,
+) -> RunningAppStates {
     apps.into_iter()
-        .filter_map(|(app, id)| app.is_running(snapshot).then_some(id))
+        .filter_map(|(app, id)| app.state(snapshot).map(|state| (id, state)))
         .collect()
 }
 
@@ -109,11 +121,18 @@ mod tests {
         let snapshot = ProcessSnapshot {
             image_paths: [normalize_image_path(r"\\?\C:\Apps\Editor.exe")].into(),
             app_user_model_ids: ["publisher.tools_hash!paint".into()].into(),
+            foreground_image: Some(normalize_image_path(r"C:\Apps\Editor.exe")),
+            foreground_app_id: None,
         };
         assert_eq!(apps.len(), 5);
         assert_eq!(
-            matching_ids(apps, &snapshot),
-            ["direct", "shortcut", "packaged"]
+            matching_states(apps, &snapshot),
+            [
+                ("direct".into(), RunningAppState::Foreground),
+                ("shortcut".into(), RunningAppState::Foreground),
+                ("packaged".into(), RunningAppState::Background)
+            ]
+            .into()
         );
     }
 }

@@ -38,7 +38,7 @@ export function useIconTileMotion(
   const foregroundSize = useTransform(display, m => m.artworkSize ?? m.shapeWidth)
   const indicatorY = useTransform(
     display,
-    m => ICON_GRID_TILE_PADDING_Y + (m.bodyHeight + m.shapeHeight) / 2 + 1
+    m => ICON_GRID_TILE_PADDING_Y + (m.bodyHeight + m.shapeHeight) / 2
   )
   return {
     display,

@@ -28,7 +28,7 @@ import { Check } from 'lucide-react'
 import { memo } from 'react'
 import { translate } from '@/lib/i18n'
 import { RunningAppIndicator } from './launchpad/RunningAppIndicator'
-import { useIsAppRunning } from './launchpad/useRunningAppIds'
+import { useRunningAppState } from './launchpad/useRunningAppStates'
 
 interface IconProps {
   artworkLayoutId?: string
@@ -61,7 +61,7 @@ export const Icon = memo(function Icon({
   const iconSize = useIconStore(state => state.iconSize)
   const titleLineCount = useIconStore(state => state.titleLineCount)
   const customName = useIconStore(state => state.customNames[icon.path])
-  const isRunning = useIsAppRunning(icon.id)
+  const runningState = useRunningAppState(icon.id)
   const config = ICON_SIZE_CONFIG[iconSize]
   const tileHeight = getIconGridRowHeight(iconSize, titleLineCount)
   const isSingleLineTitle = titleLineCount === 'one'
@@ -163,7 +163,11 @@ export const Icon = memo(function Icon({
           onClick={handleClick}
           title={displayName}
           aria-label={displayName}
-          aria-description={isRunning ? translate('运行中') : undefined}
+          aria-description={
+            runningState
+              ? translate(runningState === 'foreground' ? '前台运行' : '运行中')
+              : undefined
+          }
           aria-pressed={selectionMode ? selected : undefined}
         >
           {selectionMode ? (
@@ -215,12 +219,13 @@ export const Icon = memo(function Icon({
               fallbackSize={fallbackSize}
             />
           </motion.div>
-          {isRunning ? (
+          {runningState ? (
             <RunningAppIndicator
+              state={runningState}
               style={
                 metrics
                   ? { top: tileMotion.indicatorY }
-                  : { top: ICON_GRID_TILE_PADDING_Y + config.imgSize + 1 }
+                  : { top: ICON_GRID_TILE_PADDING_Y + config.imgSize }
               }
             />
           ) : null}
