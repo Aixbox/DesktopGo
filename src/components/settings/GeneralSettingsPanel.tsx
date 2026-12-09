@@ -156,14 +156,7 @@ export function GeneralSettingsPanel() {
 
         let resolvedLaunchOnStartup = savedLaunchOnStartup
         try {
-          const actualLaunchOnStartup = await invoke<boolean>('get_launch_on_startup_enabled')
-          resolvedLaunchOnStartup = actualLaunchOnStartup
-
-          if (actualLaunchOnStartup !== savedLaunchOnStartup) {
-            void setSetting('launchOnStartup', actualLaunchOnStartup).catch(error =>
-              console.error('Failed to sync launch on startup setting:', error)
-            )
-          }
+          resolvedLaunchOnStartup = await invoke<boolean>('get_launch_on_startup_enabled')
         } catch (error) {
           console.error('Failed to load launch on startup state:', error)
           toast.error(translate('读取系统开机自启状态失败，已回退到本地设置。'), {

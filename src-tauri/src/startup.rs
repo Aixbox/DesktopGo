@@ -1,204 +1,96 @@
+#[cfg(not(all(windows, debug_assertions)))]
 use tauri_plugin_store::StoreExt;
 
-use crate::{autostart, storage_profile};
+#[cfg(not(all(windows, debug_assertions)))]
+use crate::storage_profile;
 
-#[cfg(any(not(windows), not(debug_assertions)))]
-const DEFAULT_LAUNCH_ON_STARTUP: bool = true;
+#[cfg(not(all(windows, debug_assertions)))]
 const LAUNCH_ON_STARTUP_SETTING_KEY: &str = "launchOnStartup";
-const WINDOWS_RUN_VALUE_NAME: &str = "DesktopGo";
-const SHOW_ON_LAUNCH_MARKER_FILE_NAME: &str = ".show_on_launch";
-/// 开机自启命令行参数：注册表 Run 键里的命令带此参数，本次启动保持静默进托盘。
+/// 登录自启与手动启动共用一个程序，由此参数区分是否显示启动台。
 pub(crate) const HIDDEN_LAUNCH_FLAG: &str = "--hidden";
 
-/// 判断命令行参数里是否带静默启动标记。
-/// 抽成纯函数便于单测；调用方跳过 argv[0] 后传入。
-fn is_hidden_launch_args(args: &[String]) -> bool {
+pub(crate) fn is_hidden_launch_args(args: &[String]) -> bool {
     args.iter().any(|arg| arg == HIDDEN_LAUNCH_FLAG)
 }
 
-pub(crate) fn should_show_on_launch(_app: &tauri::AppHandle) -> bool {
-    let exe = std::env::current_exe().ok();
-    let marker = exe
-        .as_ref()
-        .and_then(|path| path.parent())
-        .map(|dir| dir.join(SHOW_ON_LAUNCH_MARKER_FILE_NAME));
-    if let Some(path) = marker {
-        if path.exists() {
-            let _ = std::fs::remove_file(&path);
-            return true;
-        }
+pub(crate) fn should_show_on_launch() -> bool {
+    !is_hidden_launch_args(&std::env::args().skip(1).collect::<Vec<_>>())
+}
+
+pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
+    log::info!("Startup event loop ready");
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        initialize_launch_on_startup(&handle);
+        crate::updater::schedule_startup_update_check(handle);
+    });
+
+    if should_show_on_launch() {
+        crate::window::request_main_window_show(app);
+    } else {
+        crate::window::warm_main_window(app);
     }
-    // 安装完成首启之外：手动启动（开始菜单/桌面/直接运行）直接打开启动台，
-    // 开机自启（命令带 --hidden）保持静默进托盘。
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    !is_hidden_launch_args(&args)
 }
 
-fn read_saved_launch_on_startup(app: &tauri::AppHandle) -> Option<bool> {
+#[cfg(all(windows, not(debug_assertions)))]
+fn read_legacy_preference(app: &tauri::AppHandle) -> Option<bool> {
     app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(LAUNCH_ON_STARTUP_SETTING_KEY)
-                .and_then(|value| value.as_bool())
-        })
+        .ok()?
+        .get(LAUNCH_ON_STARTUP_SETTING_KEY)?
+        .as_bool()
 }
 
-fn save_launch_on_startup_setting(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+fn initialize_launch_on_startup(_app: &tauri::AppHandle) {
+    #[cfg(all(windows, not(debug_assertions)))]
+    if let Err(error) = crate::autostart::migrate_legacy_opt_out(|| read_legacy_preference(_app)) {
+        log::warn!("Failed to migrate launch-on-startup preference: {error}");
+    }
+    #[cfg(all(windows, debug_assertions))]
+    if let Err(error) = crate::autostart::remove_debug_registration() {
+        log::warn!("Failed to remove debug launch-on-startup registration: {error}");
+    }
+}
+
+#[cfg(not(all(windows, debug_assertions)))]
+fn cache_preference(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
     let store = app
         .store(storage_profile::settings_store_path())
-        .map_err(|error| format!("无法打开本地设置存储：{}", error))?;
+        .map_err(|error| format!("无法打开本地设置存储：{error}"))?;
     store.set(LAUNCH_ON_STARTUP_SETTING_KEY, enabled);
     store
         .save()
-        .map_err(|error| format!("无法保存开机自启设置：{}", error))
+        .map_err(|error| format!("无法保存开机自启设置：{error}"))
 }
 
-#[cfg(all(windows, debug_assertions))]
-pub(crate) fn initialize_launch_on_startup(_app: &tauri::AppHandle) {
-    match autostart::get_registered_command(WINDOWS_RUN_VALUE_NAME) {
-        Ok(Some(command)) if autostart::is_debug_launch_command(&command) => {
-            if let Err(error) = autostart::set_enabled(WINDOWS_RUN_VALUE_NAME, false) {
-                eprintln!(
-                    "Warning: Failed to remove debug launch-on-startup registration: {}",
-                    error
-                );
-            }
-        }
-        Ok(_) => {}
-        Err(error) => eprintln!(
-            "Warning: Failed to inspect launch-on-startup registration in debug build: {}",
-            error
-        ),
-    }
+pub(crate) fn read_launch_on_startup_enabled(_app: &tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(windows)]
+    return crate::autostart::is_enabled();
+    #[cfg(not(windows))]
+    Ok(false)
 }
 
-#[cfg(all(windows, not(debug_assertions)))]
-pub(crate) fn initialize_launch_on_startup(app: &tauri::AppHandle) {
-    let saved_launch_on_startup = read_saved_launch_on_startup(app);
-    let enabled = saved_launch_on_startup.unwrap_or(DEFAULT_LAUNCH_ON_STARTUP);
-
-    match autostart::set_enabled(WINDOWS_RUN_VALUE_NAME, enabled) {
-        Ok(()) => {
-            if saved_launch_on_startup.is_none() {
-                if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-                    eprintln!(
-                        "Warning: Failed to persist default launch on startup setting `{}`: {}",
-                        enabled, error
-                    );
-                }
-            }
-        }
-        Err(error) => eprintln!(
-            "Warning: Failed to update launch on startup state `{}`: {}",
-            enabled, error
-        ),
-    }
-}
-
-#[cfg(not(windows))]
-pub(crate) fn initialize_launch_on_startup(app: &tauri::AppHandle) {
-    let saved_launch_on_startup = read_saved_launch_on_startup(app);
-    let enabled = saved_launch_on_startup.unwrap_or(DEFAULT_LAUNCH_ON_STARTUP);
-
-    match autostart::set_enabled(WINDOWS_RUN_VALUE_NAME, enabled) {
-        Ok(()) => {
-            if saved_launch_on_startup.is_none() {
-                if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-                    eprintln!(
-                        "Warning: Failed to persist default launch on startup setting `{}`: {}",
-                        enabled, error
-                    );
-                }
-            }
-        }
-        Err(error) => eprintln!(
-            "Warning: Failed to update launch on startup state `{}`: {}",
-            enabled, error
-        ),
-    }
-}
-
-#[cfg(all(windows, debug_assertions))]
-pub(crate) fn read_launch_on_startup_enabled(app: &tauri::AppHandle) -> Result<bool, String> {
-    let enabled = autostart::get_registered_command(WINDOWS_RUN_VALUE_NAME)?
-        .map(|command| !command.trim().is_empty() && !autostart::is_debug_launch_command(&command))
-        .unwrap_or(false);
-
-    if read_saved_launch_on_startup(app) != Some(enabled) {
-        if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-            eprintln!(
-                "Warning: Failed to synchronize launch on startup setting `{}`: {}",
-                enabled, error
-            );
-        }
-    }
-
-    Ok(enabled)
-}
-
-#[cfg(all(windows, not(debug_assertions)))]
-pub(crate) fn read_launch_on_startup_enabled(app: &tauri::AppHandle) -> Result<bool, String> {
-    let enabled = match autostart::get_registered_command(WINDOWS_RUN_VALUE_NAME)? {
-        Some(command) => command.trim() == autostart::current_launch_command()?,
-        None => false,
-    };
-
-    if read_saved_launch_on_startup(app) != Some(enabled) {
-        if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-            eprintln!(
-                "Warning: Failed to synchronize launch on startup setting `{}`: {}",
-                enabled, error
-            );
-        }
-    }
-
-    Ok(enabled)
-}
-
-#[cfg(not(windows))]
-pub(crate) fn read_launch_on_startup_enabled(app: &tauri::AppHandle) -> Result<bool, String> {
-    let enabled = autostart::is_enabled(WINDOWS_RUN_VALUE_NAME)?;
-
-    if read_saved_launch_on_startup(app) != Some(enabled) {
-        if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-            eprintln!(
-                "Warning: Failed to synchronize launch on startup setting `{}`: {}",
-                enabled, error
-            );
-        }
-    }
-
-    Ok(enabled)
-}
-
-#[cfg(all(windows, debug_assertions))]
-pub(crate) fn set_launch_on_startup_enabled(
-    _app: &tauri::AppHandle,
-    _enabled: bool,
-) -> Result<bool, String> {
-    Err("调试构建不支持开机自启，请使用安装版或发布版 DesktopGo。".to_string())
-}
-
-#[cfg(any(not(windows), all(windows, not(debug_assertions))))]
 pub(crate) fn set_launch_on_startup_enabled(
     app: &tauri::AppHandle,
     enabled: bool,
 ) -> Result<bool, String> {
-    let previous_enabled = autostart::is_enabled(WINDOWS_RUN_VALUE_NAME)?;
-    autostart::set_enabled(WINDOWS_RUN_VALUE_NAME, enabled)?;
-
-    if let Err(error) = save_launch_on_startup_setting(app, enabled) {
-        let rollback_message =
-            match autostart::set_enabled(WINDOWS_RUN_VALUE_NAME, previous_enabled) {
-                Ok(()) => "已回滚系统开机自启状态。".to_string(),
-                Err(rollback_error) => format!("回滚系统开机自启状态也失败了：{}", rollback_error),
-            };
-
-        return Err(format!("{} {}", error, rollback_message));
+    #[cfg(all(windows, debug_assertions))]
+    {
+        let _ = (app, enabled);
+        Err("调试构建不支持开机自启，请使用安装版或发布版 DesktopGo。".into())
     }
-
-    Ok(enabled)
+    #[cfg(not(all(windows, debug_assertions)))]
+    {
+        #[cfg(windows)]
+        crate::autostart::set_enabled(enabled)?;
+        if let Err(error) = cache_preference(app, enabled) {
+            log::warn!("Failed to cache launch-on-startup preference: {error}");
+        }
+        #[cfg(windows)]
+        if enabled && !crate::autostart::is_enabled()? {
+            return Err("Windows 已禁用 DesktopGo 自启，请在 Windows 的“启动应用”中启用。".into());
+        }
+        Ok(enabled)
+    }
 }
 
 #[cfg(test)]

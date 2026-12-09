@@ -31,6 +31,16 @@ const patches = [
   !endif`,
   },
   {
+    name: "capture autostart choice before upgrade",
+    upstream: `  !insertmacro SetContext\n\n  \${If} $INSTDIR == "\${PLACEHOLDER_INSTALL_DIR}"`,
+    custom: `  !insertmacro SetContext
+  !ifmacrodef NSIS_HOOK_CAPTURE_AUTOSTART
+    !insertmacro NSIS_HOOK_CAPTURE_AUTOSTART
+  !endif
+
+  \${If} $INSTDIR == "\${PLACEHOLDER_INSTALL_DIR}"`,
+  },
+  {
     name: "custom installer pages hook",
     upstream: `; 6. Start menu shortcut page
 Var AppStartMenuFolder`,

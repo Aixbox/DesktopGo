@@ -75,6 +75,7 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
 
     match update_registration(app, shortcut_state.inner(), &saved_shortcut) {
         Ok(normalized) => {
+            log::info!("Launchpad shortcut registered: {normalized}");
             if normalized != saved_shortcut {
                 persist(app, &normalized);
             }
@@ -90,7 +91,10 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
             }
 
             match update_registration(app, shortcut_state.inner(), DEFAULT_LAUNCHPAD_SHORTCUT) {
-                Ok(normalized) => persist(app, &normalized),
+                Ok(normalized) => {
+                    log::info!("Fallback launchpad shortcut registered: {normalized}");
+                    persist(app, &normalized);
+                }
                 Err(fallback_error) => eprintln!(
                     "Warning: Failed to register default launchpad shortcut `{}`: {}",
                     DEFAULT_LAUNCHPAD_SHORTCUT, fallback_error

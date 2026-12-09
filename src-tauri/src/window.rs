@@ -27,7 +27,10 @@ use crate::window_style::{
     resolved_theme_is_dark, schedule_main_window_style_refresh, sync_main_window_dom_visibility,
     window_size_with_shadow,
 };
+
+mod activation;
 use crate::{DisplayLayout, MainWindowState};
+pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
 
 const MAIN_WINDOW_FOCUS_RETRY_DELAY_MS: u64 = 40;
 const MAIN_WINDOW_BLUR_GUARD_MS: u64 = 1200;
@@ -63,34 +66,6 @@ fn main_window_blur_guard_active(state: &MainWindowState) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn request_main_window_show(app: &tauri::AppHandle) {
-    let state = app.state::<MainWindowState>();
-    if state.desktop_tile_transitioning.load(Ordering::SeqCst) {
-        return;
-    }
-
-    if let Ok(mut last) = state.last_show_request.lock() {
-        let now = Instant::now();
-        if let Some(previous) = *last {
-            if now.duration_since(previous).as_millis() < 300 {
-                return;
-            }
-        }
-        *last = Some(now);
-    }
-
-    if app.get_webview_window("main").is_none() {
-        create_main_window(app);
-    }
-    set_main_window_blur_guard(&state, MAIN_WINDOW_BLUR_GUARD_MS);
-
-    if state.ready.load(Ordering::SeqCst) {
-        show_main_window(app);
-    } else {
-        state.pending_show.store(true, Ordering::SeqCst);
-    }
-}
-
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     let state = app.state::<MainWindowState>();
     if state.desktop_tile_transitioning.load(Ordering::SeqCst)
@@ -102,6 +77,8 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         if main_window_desktop_tile_enabled(state.inner()) {
             clear_main_window_blur_guard(state.inner());
+        } else {
+            set_main_window_blur_guard(&state, MAIN_WINDOW_BLUR_GUARD_MS);
         }
         apply_main_window_runtime_mode(app, state.inner());
 
@@ -379,12 +356,7 @@ fn schedule_main_window_focus_retry(app: tauri::AppHandle) {
     });
 }
 
-pub(crate) fn create_main_window(app: &tauri::AppHandle) {
-    if let Err(error) = open_main_window(app, "index.html") {
-        log::error!("Failed to create main window: {error}");
-    }
-}
-
+#[cfg(windows)]
 pub(crate) fn open_main_window(app: &tauri::AppHandle, page: &str) -> Result<(), String> {
     let window = build_main_window(app, page)?;
     app.run_on_main_thread(move || {

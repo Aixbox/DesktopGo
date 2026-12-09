@@ -7,13 +7,15 @@ Var UnattendedArg
 Var AutoStartCheckbox
 Var AutoStartCheckboxState
 Var AutoStartCheckboxCreated
+Var OriginalAutoStartCheckboxState
 
 ; DesktopGo 开机自启：
 ; - 复选框位于安装完成页（MUI2 finish page），与“运行应用”“创建桌面快捷方式”
 ;   并列，由 NSIS_HOOK_FINISH_PAGE 宏挂载（模板在 MUI_PAGE_FINISH 前插入调用点）；
 ; - Run 键值名固定为 ${PRODUCTNAME}，与模板卸载段的清理逻辑保持一致；
 ; - 用户在完成页的选择记录在 ${MANUPRODUCTKEY} 的 AutoStartDisabled 偏好里，
-;   静默/被动/更新等无人值守流程沿用该偏好，从未设置过时默认开启。
+;   静默/被动/更新等无人值守流程沿用该偏好；全新安装默认开启。
+; - 固定 Run 值名，保留 Windows 自己管理的 StartupApproved 状态。
 !define AUTORUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define AUTOSTART_DISABLED_VALUE "AutoStartDisabled"
 
@@ -49,17 +51,37 @@ Var AutoStartCheckboxCreated
     !insertmacro MUI_LANGDLL_DISPLAY
   ${EndIf}
 
-  ; 开机自启默认状态：读用户偏好（AutoStartDisabled=1 表示曾明确关闭），否则默认开启。
-  ; 此宏在 .onInit 内展开，位于模板 Var/define 之后，可安全使用 ${MANUPRODUCTKEY}；
-  ; 完成页的 FinishPageShow/FinishPageLeave 函数体经 NSIS_HOOK_FINISH_PAGE 宏延迟到
-  ; 模板内展开编译，同样可安全引用模板 define。
-  ClearErrors
-  ReadRegDWORD $AutoStartCheckboxState HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
-  ${If} ${Errors}
-  ${OrIf} $AutoStartCheckboxState != 1
-    StrCpy $AutoStartCheckboxState ${BST_CHECKED}
-  ${Else}
+!macroend
+
+!macro NSIS_HOOK_CAPTURE_AUTOSTART
+  ; 在交互升级可能调用旧卸载器之前读取，兼容曾经只删除 Run 值的设置开关。
+  StrCpy $AutoStartCheckboxState ${BST_CHECKED}
+  ReadRegDWORD $0 HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
+  ${If} $0 = 1
     StrCpy $AutoStartCheckboxState ${BST_UNCHECKED}
+  ${Else}
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "UninstallString"
+    ${If} $0 != ""
+      ReadRegStr $0 HKCU "${AUTORUNKEY}" "${PRODUCTNAME}"
+      ${If} $0 == ""
+        StrCpy $AutoStartCheckboxState ${BST_UNCHECKED}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCpy $OriginalAutoStartCheckboxState $AutoStartCheckboxState
+!macroend
+
+!macro ApplyAutoStartSelection
+  ${If} $AutoStartCheckboxState = ${BST_CHECKED}
+    ClearErrors
+    WriteRegStr HKCU "${AUTORUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe" --hidden'
+    ${IfNot} ${Errors}
+    ${AndIf} $AutoStartCheckboxState != $OriginalAutoStartCheckboxState
+      WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}" 0
+    ${EndIf}
+  ${Else}
+    WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}" 1
+    DeleteRegValue HKCU "${AUTORUNKEY}" "${PRODUCTNAME}"
   ${EndIf}
 !macroend
 
@@ -205,14 +227,8 @@ FunctionEnd
   Function FinishPageLeave
     ${If} $AutoStartCheckboxCreated = 1
       SendMessage $AutoStartCheckbox ${BM_GETCHECK} 0 0 $AutoStartCheckboxState
-      ; 落库规则与 NSIS_HOOK_POSTINSTALL 一致：勾选写 Run 键并清除偏好，取消则
-      ; 删 Run 键并记录偏好；交互安装以完成页的最终勾选为准（覆盖安装段先写的结果）。
-      ${If} $AutoStartCheckboxState = ${BST_CHECKED}
-        DeleteRegValue HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
-        WriteRegStr HKCU "${AUTORUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe" --hidden'
-      ${Else}
-        WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}" 1
-        DeleteRegValue HKCU "${AUTORUNKEY}" "${PRODUCTNAME}"
+      ${If} $AutoStartCheckboxState != $OriginalAutoStartCheckboxState
+        !insertmacro ApplyAutoStartSelection
       ${EndIf}
     ${EndIf}
   FunctionEnd
@@ -224,38 +240,13 @@ FunctionEnd
   FileOpen $1 "$INSTDIR\.install_language" w
   FileWrite $1 "$(installLanguageCode)"
   FileClose $1
-  ; 写入标记文件，让应用启动后自动显示启动台窗口
-  FileOpen $0 "$INSTDIR\.show_on_launch" w
-  FileClose $0
-
-  ; 开机自启（HKCU Run 键，值名 ${PRODUCTNAME}，由模板卸载段负责删除）：
-  ; - 此处按当前状态先落一次结果，是无人值守流程（静默/被动/更新）的最终值——
-  ;   沿用偏好，从未设置过时默认开启；更新时重写 Run 键修正安装路径漂移；
-  ; - 交互安装的最终结果由完成页复选框（FinishPageLeave）在此之上覆盖。
-  ${If} $AutoStartCheckboxState == ""
-    ClearErrors
-    ReadRegDWORD $0 HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
-    ${If} ${Errors}
-      StrCpy $AutoStartCheckboxState ${BST_CHECKED}
-    ${ElseIf} $0 != 1
-      StrCpy $AutoStartCheckboxState ${BST_CHECKED}
-    ${Else}
-      StrCpy $AutoStartCheckboxState ${BST_UNCHECKED}
-    ${EndIf}
-  ${EndIf}
-
-  ${If} $AutoStartCheckboxState = ${BST_CHECKED}
-    DeleteRegValue HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
-    WriteRegStr HKCU "${AUTORUNKEY}" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe" --hidden'
-  ${Else}
-    WriteRegDWORD HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}" 1
-    DeleteRegValue HKCU "${AUTORUNKEY}" "${PRODUCTNAME}"
-  ${EndIf}
+  Delete "$INSTDIR\.show_on_launch"
+  ; 静默/被动/更新在这里应用选择，交互安装可在完成页覆盖。
+  !insertmacro ApplyAutoStartSelection
 !macroend
 
-!macro NSIS_HOOK_POSTUNINSTALL
-  ; 清除自启关闭偏好：卸载后重新安装时恢复默认开启。
-  ; （HKCU Run 下的自启值由模板卸载段删除；用户勾选“删除应用数据”时
-  ; 整个 ${MANUPRODUCTKEY} 已被模板清掉，这里的删除是无害的空操作。）
-  DeleteRegValue HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
+!macro NSIS_HOOK_PREUNINSTALL
+  ; 清掉旧版遗留的标记，使空目录可被模板移除。
+  Delete "$INSTDIR\.show_on_launch"
+  ; 模板在普通卸载时删除 Run，删除应用数据时才移除偏好。
 !macroend
