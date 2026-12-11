@@ -7,8 +7,8 @@ use super::super::image::{
 use super::super::item::{is_automatic_target_icon, set_automatic_target_icon_cache};
 use super::super::source::{IconSource, AUTOMATIC_TARGET_ICON_CACHE_VERSION};
 use super::super::storage::{
-    is_legacy_bucket_icon_path, load_icon_library_snapshot, remove_cached_icon_file,
-    snapshot_base_dir, write_icon_snapshot,
+    is_legacy_bucket_icon_path, load_icon_library_snapshot, lock_icon_library,
+    remove_cached_icon_file, snapshot_base_dir, write_icon_snapshot,
 };
 use super::super::view::{
     snapshot_to_ordered_desktop_icons, snapshot_to_ordered_icon_manager_items,
@@ -81,6 +81,7 @@ fn refresh_outdated_target_icon_cache(
 }
 
 fn load_icon_library_query_snapshot(app_handle: &tauri::AppHandle) -> Result<IconSnapshot, String> {
+    let _library = lock_icon_library()?;
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
     let refreshed_caches = refresh_outdated_target_icon_cache(app_handle, &mut snapshot);
     if refreshed_caches.is_empty() {
@@ -204,6 +205,7 @@ mod tests {
             icon_text_color: String::new(),
             item_type: "shortcut".to_string(),
             origin: "import".to_string(),
+            drag_out_source: String::new(),
             hidden: false,
             icon: "icons/library/item-id.img".to_string(),
             automatic_target_icon_cache: false,

@@ -13,7 +13,7 @@ import type { FolderLayoutProfile } from '../domain/folderLayout'
 import { getId } from '../model'
 import { areSlotsEqual } from '../domain/slots'
 import { getFolderChildrenById } from '../domain/folderPolicy'
-import { usePointerDragController } from '../hooks/usePointerDragController'
+import { useGridDragLifecycle } from '../hooks/useGridDragLifecycle'
 import { useEdgeAutoPaging } from '../hooks/useEdgeAutoPaging'
 import { useScrollableDragDropCommit } from './useScrollableDragDropCommit'
 import { useScrollableDragGeometryController } from './useScrollableDragGeometryController'
@@ -731,71 +731,30 @@ export function useScrollableIconGridDragWorkflow({
     restoreDragOriginFocus(dragOriginFocusRef)
   }
 
-  const armPointerControllerSession = () => {
-    beginDragFnRef.current = beginDrag
-    onDragMoveFnRef.current = handleActiveDragMove
-    flushDragMoveFnRef.current = flushDragMove
-    finishDragFnRef.current = finishActiveDrag
-    clearPendingFnRef.current = clearPending
-    abortPendingFnRef.current = abortPendingDrag
-    cancelDragFnRef.current = cancelActiveDrag
-  }
-
-  useEffect(() => {
-    armPointerControllerSession()
-  })
-
-  useEffect(() => {
-    const cancelActiveInteractions = () => {
-      const activeDrag = dragRef.current
-      if (activeDrag) {
-        cancelDragFnRef.current(activeDrag.pointerId)
-        return
-      }
-      if (pendingRef.current) {
-        clearPendingFnRef.current()
-      }
-    }
-
-    const handleWindowBlur = () => {
-      cancelActiveInteractions()
-    }
-
-    const handleDocumentVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        cancelActiveInteractions()
-      }
-    }
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      if (!dragRef.current && !pendingRef.current) return
-      event.preventDefault()
-      event.stopPropagation()
-      cancelActiveInteractions()
-    }
-
-    window.addEventListener('blur', handleWindowBlur)
-    document.addEventListener('visibilitychange', handleDocumentVisibilityChange)
-    window.addEventListener('keydown', handleEscape, true)
-    return () => {
-      window.removeEventListener('blur', handleWindowBlur)
-      document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
-      window.removeEventListener('keydown', handleEscape, true)
-    }
-  }, [])
-
-  usePointerDragController({
+  const { armPointerControllerSession, prepareDragOut } = useGridDragLifecycle({
     pendingRef,
     dragRef,
-    beginDragFnRef,
-    onDragMoveFnRef,
-    flushDragMoveFnRef,
-    finishDragFnRef,
-    clearPendingFnRef,
-    abortPendingFnRef,
-    cancelDragFnRef,
+    controllerRefs: {
+      beginDrag: beginDragFnRef,
+      onDragMove: onDragMoveFnRef,
+      flushDragMove: flushDragMoveFnRef,
+      finishDrag: finishDragFnRef,
+      clearPending: clearPendingFnRef,
+      abortPending: abortPendingFnRef,
+      cancelDrag: cancelDragFnRef,
+    },
+    actions: {
+      beginDrag,
+      onDragMove: handleActiveDragMove,
+      flushDragMove,
+      finishDrag: finishActiveDrag,
+      clearPending,
+      abortPending: abortPendingDrag,
+      cancelDrag: cancelActiveDrag,
+    },
     pendingMoveTolerance: config.dragPendingMoveTolerance,
+    selectionMode,
+    suppressClickUntilRef,
   })
 
   const handleTilePointerDown = (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => {
@@ -803,17 +762,24 @@ export function useScrollableIconGridDragWorkflow({
     armPointerControllerSession()
     dragOriginFocusRef.current = captureDragOriginFocus(event.currentTarget)
     const rect = event.currentTarget.getBoundingClientRect()
-    pendingPointerCaptureTargetRef.current = event.currentTarget
+    const { dragOutOrigin, captureTarget } = prepareDragOut(
+      'outer',
+      itemById.get(itemId),
+      event,
+      rect
+    )
+    pendingPointerCaptureTargetRef.current = captureTarget
     pendingRef.current = {
       context: 'outer',
       sourceFolderId: null,
-      activateOnMove: isCompactOuterDrop,
+      activateOnMove: isCompactOuterDrop || Boolean(dragOutOrigin),
       pointerId: event.pointerId,
       itemId,
       startX: event.clientX,
       startY: event.clientY,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
+      dragOutOrigin,
     }
     clearTimer()
     timerRef.current = window.setTimeout(() => {

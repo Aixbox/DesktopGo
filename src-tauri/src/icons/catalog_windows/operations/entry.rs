@@ -180,6 +180,14 @@ impl NormalizedIconEntry {
     pub fn writes_direct_snapshot(&self) -> bool {
         self.is_web || self.is_special
     }
+
+    pub fn record_drag_out_source(&self, item: &mut SnapshotIconItem) {
+        item.drag_out_source = if self.source_path.is_absolute() && !self.writes_direct_snapshot() {
+            self.source_path.to_string_lossy().into_owned()
+        } else {
+            String::new()
+        };
+    }
 }
 
 fn normalized_local_value(is_web: bool, value: &str) -> String {
@@ -241,21 +249,34 @@ pub(super) fn has_duplicate_entry(
 ) -> bool {
     let target_identity = import_identity_key(&entry.scanned_item);
     snapshot.icons.iter().any(|item| {
-        if excluded_id.is_some_and(|id| item.id == id) {
-            return false;
-        }
-        let item_identity = if item.target_path.trim().is_empty() {
-            item.path.trim()
-        } else {
-            item.target_path.trim()
-        };
-        item_identity.eq_ignore_ascii_case(&target_identity)
-            && item.launch_arguments.trim() == entry.launch_arguments
-            && item
-                .working_directory
-                .trim()
-                .eq_ignore_ascii_case(&entry.working_directory)
+        excluded_id != Some(item.id.as_str())
+            && matches_launch_identity(item, entry, &target_identity)
     })
+}
+
+pub(super) fn preserves_launch_identity(
+    item: &SnapshotIconItem,
+    entry: &NormalizedIconEntry,
+) -> bool {
+    matches_launch_identity(item, entry, &import_identity_key(&entry.scanned_item))
+}
+
+fn matches_launch_identity(
+    item: &SnapshotIconItem,
+    entry: &NormalizedIconEntry,
+    target: &str,
+) -> bool {
+    let item_target = if item.target_path.trim().is_empty() {
+        item.path.trim()
+    } else {
+        item.target_path.trim()
+    };
+    item_target.eq_ignore_ascii_case(target)
+        && item.launch_arguments.trim() == entry.launch_arguments
+        && item
+            .working_directory
+            .trim()
+            .eq_ignore_ascii_case(&entry.working_directory)
 }
 
 pub(super) fn create_managed_shortcut(
@@ -309,8 +330,18 @@ mod tests {
             origin: String::new(),
             move_source_file: false,
             source_move_confirmed: false,
+            source_move_confirmation_reason: String::new(),
             source_move_destination: String::new(),
         }
+    }
+
+    fn duplicate_snapshot_item(name: &str, target: &str, arguments: &str) -> SnapshotIconItem {
+        serde_json::from_value(serde_json::json!({
+            "id": "existing-id", "key": "existing-key", "name": name,
+            "path": "C:\\Library\\shortcut.lnk", "target_path": target,
+            "item_type": "shortcut", "launch_arguments": arguments
+        }))
+        .unwrap()
     }
 
     fn update_input() -> UpdateIconEntryInput {
@@ -340,6 +371,30 @@ mod tests {
         assert_eq!(entry.scanned_item.target_path, "https://example.com/");
         assert!(entry.launch_arguments.is_empty());
         assert!(entry.working_directory.is_empty());
+    }
+
+    #[test]
+    fn duplicate_entry_uses_target_and_launch_identity_not_display_name() {
+        let snapshot = IconSnapshot {
+            version: 1,
+            icons: vec![duplicate_snapshot_item(
+                "A different title",
+                "https://example.com/",
+                "",
+            )],
+        };
+        let entry = NormalizedIconEntry::from_create(&create_input()).unwrap();
+        assert!(has_duplicate_entry(&snapshot, None, &entry));
+
+        let snapshot = IconSnapshot {
+            version: 1,
+            icons: vec![duplicate_snapshot_item(
+                "Example",
+                "https://example.com/",
+                "--other",
+            )],
+        };
+        assert!(!has_duplicate_entry(&snapshot, None, &entry));
     }
 
     #[test]

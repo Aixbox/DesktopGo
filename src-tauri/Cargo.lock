@@ -955,6 +955,7 @@ dependencies = [
  "reqwest 0.12.28",
  "resvg",
  "rusqlite",
+ "same-file",
  "scraper",
  "serde",
  "serde_json",

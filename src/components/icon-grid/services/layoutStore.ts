@@ -4,6 +4,7 @@ import { normalizeDockKeys } from '../domain/dock'
 import { buildPersistedItemCoordinates } from '../domain/topLevelLayout'
 import { formatLayoutValidationIssues, validatePersistedLayout } from '../domain/layoutValidation'
 import { repairLegacyCanonicalPages } from '../domain/legacyCanonicalPageMigration'
+import { removeLayoutIcon } from '../domain/removeLayoutIcon'
 import {
   createCanonicalLayoutSnapshot,
   materializeLayoutFromCanonicalPlacements,
@@ -617,6 +618,7 @@ const lastWrittenPayloadByKey = new Map<string, string>()
 const lastWrittenContentByKey = new Map<string, string>()
 const lastRevisionByKey = new Map<string, number>()
 const writeQueueByKey = new Map<string, Promise<void>>()
+const movedOutIconIds = new Set<string>()
 
 const rememberSuccessfulLayout = (key: string, serialized: string, layout?: PersistedLayout) => {
   lastWrittenPayloadByKey.set(key, serialized)
@@ -664,48 +666,73 @@ const writePersistedLayoutSnapshot = (
   layout: PersistedLayout,
   scope: LaunchpadLayoutScope,
   recordSnapshot: boolean
-): Promise<void> => {
-  const key = getLayoutKey(scope)
-  return enqueueLayoutWrite(key, async () => {
-    const canonicalLayout = createCanonicalLayoutSnapshot(layout)
-    const basePayload = buildIntegrityPayload(canonicalLayout)
-    const content = JSON.stringify(basePayload)
-    if (lastWrittenContentByKey.get(key) === content) {
-      writeDiagnosticsByKey.delete(key)
-      return
-    }
+): Promise<void> =>
+  enqueueLayoutWrite(getLayoutKey(scope), () => commitLayoutSnapshot(layout, scope, recordSnapshot))
 
-    const revision = (lastRevisionByKey.get(key) ?? 0) + 1
-    const nextLayout: PersistedLayout = { ...canonicalLayout, revision }
-    const serialized = JSON.stringify({
-      ...basePayload,
-      revision,
-      checksum: calculateLayoutChecksum(nextLayout),
-    })
-    try {
-      const validation = validatePersistedLayout(nextLayout)
-      if (!validation.valid) {
-        throw new Error(
-          `Refusing to persist invalid layout: ${formatLayoutValidationIssues(validation.issues)}`
-        )
-      }
-      await invoke('set_layout_payload', { key, payload: serialized })
-    } catch (error) {
-      lastWrittenPayloadByKey.delete(key)
-      const previousFailure = writeDiagnosticsByKey.get(key)
-      writeDiagnosticsByKey.set(key, {
-        scope,
-        key,
-        payload: serialized,
-        attempts: (previousFailure?.attempts ?? 0) + 1,
-        error: String(error),
-      })
-      throw error
-    }
+async function commitLayoutSnapshot(
+  layout: PersistedLayout,
+  scope: LaunchpadLayoutScope,
+  recordSnapshot: boolean
+): Promise<void> {
+  const key = getLayoutKey(scope)
+  // Grid effects can still have a write queued with the pre-drag catalog.
+  let currentLayout = layout
+  for (const id of movedOutIconIds) currentLayout = removeLayoutIcon(currentLayout, id)
+  const canonicalLayout = createCanonicalLayoutSnapshot(currentLayout)
+  const basePayload = buildIntegrityPayload(canonicalLayout)
+  const content = JSON.stringify(basePayload)
+  if (lastWrittenContentByKey.get(key) === content) {
     writeDiagnosticsByKey.delete(key)
-    rememberSuccessfulLayout(key, serialized, nextLayout)
-    if (recordSnapshot) recordAutoLayoutSnapshot(serialized, scope)
+    return
+  }
+
+  const revision = (lastRevisionByKey.get(key) ?? 0) + 1
+  const nextLayout: PersistedLayout = { ...canonicalLayout, revision }
+  const serialized = JSON.stringify({
+    ...basePayload,
+    revision,
+    checksum: calculateLayoutChecksum(nextLayout),
   })
+  try {
+    const validation = validatePersistedLayout(nextLayout)
+    if (!validation.valid) {
+      throw new Error(
+        `Refusing to persist invalid layout: ${formatLayoutValidationIssues(validation.issues)}`
+      )
+    }
+    await invoke('set_layout_payload', { key, payload: serialized })
+  } catch (error) {
+    lastWrittenPayloadByKey.delete(key)
+    const previousFailure = writeDiagnosticsByKey.get(key)
+    writeDiagnosticsByKey.set(key, {
+      scope,
+      key,
+      payload: serialized,
+      attempts: (previousFailure?.attempts ?? 0) + 1,
+      error: String(error),
+    })
+    throw error
+  }
+  writeDiagnosticsByKey.delete(key)
+  rememberSuccessfulLayout(key, serialized, nextLayout)
+  if (recordSnapshot) recordAutoLayoutSnapshot(serialized, scope)
+}
+
+export async function removeIconFromCurrentLayouts(iconId: string): Promise<void> {
+  movedOutIconIds.add(iconId)
+  const scopes = ['paged', 'scroll'] as const
+  const results = await Promise.allSettled(
+    scopes.map(scope =>
+      enqueueLayoutWrite(getLayoutKey(scope), async () => {
+        const layout = await readLayoutStrict(scope)
+        if (!layout) return
+        const next = removeLayoutIcon(layout, iconId)
+        if (next !== layout) await commitLayoutSnapshot(next, scope, false)
+      })
+    )
+  )
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
 }
 
 export const writeLayout = async (

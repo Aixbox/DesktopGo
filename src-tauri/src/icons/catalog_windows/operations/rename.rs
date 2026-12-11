@@ -10,16 +10,20 @@ use windows::Win32::UI::Shell::{
 use super::super::item::{scan_existing_item, stable_item_key};
 use super::super::shell_entry::shell_entry_path;
 use super::super::source::IconSource;
-use super::super::storage::{load_icon_library_snapshot, write_icon_snapshot};
+use super::super::storage::{
+    load_icon_library_snapshot, lock_icon_library_for_edit, write_icon_snapshot,
+};
 use super::import::icon_entry_dir_windows;
 use super::rename_shortcuts::{prepare_rewrites, ShortcutRewrite};
 use crate::icons::models::{IconRenameResult, IconSnapshot, ScannedDesktopItem};
+use crate::windows_file_name::validate_file_name;
 
 pub(in crate::icons) fn rename_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     id: &str,
     name: &str,
 ) -> Result<Vec<IconRenameResult>, String> {
+    let _library = lock_icon_library_for_edit()?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
     let entry_dir = icon_entry_dir_windows(app_handle)?;
     rename_entry(&snapshot, id, name, &entry_dir, |updated| {
@@ -119,6 +123,7 @@ fn updated_snapshot(
         let original = &snapshot.icons[index];
         item.path = remap_path(&item.path, source, destination, is_directory);
         item.target_path = remap_path(&item.target_path, source, destination, is_directory);
+        item.drag_out_source = remap_path(&item.drag_out_source, source, destination, is_directory);
         item.working_directory =
             remap_path(&item.working_directory, source, destination, is_directory);
         if index == selected {
@@ -223,48 +228,6 @@ fn renamed_path(source: &Path, name: &str) -> Result<PathBuf, String> {
         .parent()
         .ok_or_else(|| "无法重命名根目录。".to_string())?;
     Ok(parent.join(name))
-}
-
-fn validate_file_name(name: &str) -> Result<(), String> {
-    if name.is_empty() || name.chars().all(|ch| ch == ' ') {
-        return Err("文件名不能为空。".to_string());
-    }
-    if name
-        .chars()
-        .any(|ch| ch <= '\u{1f}' || "<>:\"/\\|?*".contains(ch))
-    {
-        return Err("文件名不能包含字符 < > : \" / \\ | ? * 或控制字符。".to_string());
-    }
-    if name.ends_with('.') {
-        return Err("Windows 文件名不能以句点结尾。".to_string());
-    }
-    if name.ends_with(' ') {
-        return Err("Windows 文件名不能以空格结尾。".to_string());
-    }
-    if name.encode_utf16().count() > 255 {
-        return Err("文件名过长，请缩短后重试。".to_string());
-    }
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches(' ')
-        .to_ascii_uppercase();
-    let device = matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || ["COM", "LPT"].iter().any(|prefix| {
-        stem.strip_prefix(prefix).is_some_and(|suffix| {
-            matches!(
-                suffix,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
-    });
-    if device {
-        return Err("此名称是 Windows 保留名称，请更换文件名。".to_string());
-    }
-    Ok(())
 }
 
 fn move_without_replacing(source: &Path, destination: &Path) -> Result<(), String> {

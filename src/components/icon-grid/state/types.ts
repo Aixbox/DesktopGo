@@ -1,5 +1,6 @@
 import type { DesktopIcon } from '../../../types'
 import type { DragContext, GridItem, HoverZone } from '../model'
+import type { DragOutOrigin } from '../domain/directIconDragOut'
 
 export interface DragState {
   context: DragContext
@@ -9,6 +10,7 @@ export interface DragState {
   draggingId: string
   draggingItem: GridItem
   draggingIds: string[]
+  dragOutOrigin?: DragOutOrigin
   pointerX: number
   pointerY: number
   offsetX: number
@@ -67,6 +69,7 @@ export interface PendingDrag {
   startY: number
   offsetX: number
   offsetY: number
+  dragOutOrigin?: DragOutOrigin
 }
 
 export interface FolderDropFlight {

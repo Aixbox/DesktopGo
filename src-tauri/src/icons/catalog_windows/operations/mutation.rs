@@ -6,8 +6,8 @@ use crate::icons::models::{IconMutationTarget, InvalidIconEntry};
 use super::super::item::is_web_url;
 use super::super::source::IconSource;
 use super::super::storage::{
-    load_icon_library_snapshot, max_snapshot_display_order, read_icon_snapshot,
-    remove_cached_icon_file, write_icon_snapshot,
+    load_icon_library_snapshot, lock_icon_library, lock_icon_library_for_edit,
+    max_snapshot_display_order, read_icon_snapshot, remove_cached_icon_file, write_icon_snapshot,
 };
 use super::super::view::{invalid_icon_reason, invalid_icon_reason_for_entry};
 use super::import::icon_entry_dir_windows;
@@ -20,8 +20,11 @@ pub(in crate::icons) fn scan_invalid_icons_windows(
     app_handle: &tauri::AppHandle,
 ) -> Result<Vec<InvalidIconEntry>, String> {
     let mut invalid_icons = Vec::new();
-
-    for item in load_icon_library_snapshot(app_handle)?.icons {
+    let snapshot = {
+        let _library = lock_icon_library()?;
+        load_icon_library_snapshot(app_handle)?
+    };
+    for item in snapshot.icons {
         let Some(reason) = invalid_icon_reason(&item) else {
             continue;
         };
@@ -49,6 +52,7 @@ pub(in crate::icons) fn validate_icon_path_for_launch_windows(
     path: &str,
     icon_id: Option<&str>,
 ) -> Result<(), String> {
+    let _library = lock_icon_library()?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
     if let Some(reason) = invalid_icon_reason_for_entry(&snapshot, path, icon_id) {
         let description = match reason {
@@ -67,6 +71,7 @@ fn set_icons_hidden_state_in_snapshot_windows(
     id_set: &HashSet<String>,
     hidden: bool,
 ) -> Result<usize, String> {
+    let _library = lock_icon_library_for_edit()?;
     if id_set.is_empty() {
         return Ok(0);
     }
@@ -106,6 +111,7 @@ fn delete_icons_in_snapshot_windows(
     id_set: &HashSet<String>,
     preserve_source_files: bool,
 ) -> Result<usize, String> {
+    let _library = lock_icon_library_for_edit()?;
     if id_set.is_empty() {
         return Ok(0);
     }

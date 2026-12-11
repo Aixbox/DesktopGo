@@ -36,7 +36,7 @@ use crate::icons::search_icon_plan::is_special_shell_path;
 use crate::icons::url_shortcut::{is_url_shortcut, read_url_shortcut};
 use crate::shortcut_target::resolve_shortcut_target;
 
-use super::storage::load_icon_library_snapshot;
+use super::storage::{load_icon_library_snapshot, lock_icon_library};
 
 #[cfg(windows)]
 use windows::Win32::Foundation::PROPERTYKEY;
@@ -232,7 +232,8 @@ pub(in crate::icons) fn scan_installed_apps_windows(
     let mut candidates = collect_folder_candidates();
     candidates.extend(collect_registered_app_candidates());
     let (deduped, merges) = dedupe_candidates(candidates);
-    let existing = load_icon_library_snapshot(app_handle)
+    let existing = lock_icon_library()
+        .and_then(|_guard| load_icon_library_snapshot(app_handle))
         .map(|snapshot| snapshot.icons)
         .unwrap_or_default();
     // 图标库加载失败时按空库处理：扫描结果仍然可用，只是重复标记可能缺失。

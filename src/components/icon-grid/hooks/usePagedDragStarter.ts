@@ -206,6 +206,7 @@ function buildInitialDragState(
     draggingId: pending.itemId,
     draggingItem,
     draggingIds,
+    dragOutOrigin: pending.dragOutOrigin,
     pointerX: x,
     pointerY: y,
     offsetX: pending.offsetX,

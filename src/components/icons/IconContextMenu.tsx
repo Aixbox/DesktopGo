@@ -7,6 +7,7 @@ import { useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
 import { MenuItem, MenuSeparator, MenuShortcut } from '@/components/ui/menu'
 import { FocusedItemMenu } from './FocusedItemMenu'
+import { IconDragOutMenuItem } from './IconDragOutMenuItem'
 import { GridItemSizeMenu } from '../icon-grid/views/GridItemSizeMenu'
 import type { TileSize } from '../icon-grid/model'
 
@@ -36,21 +37,27 @@ export function IconContextMenu({
   } = useIconStore()
   const isInvalid = !!invalidIcons?.[icon.id]
 
-  // 菜单打开时读取删除源文件的两个开关，用于刷新删除项文案。
+  // 菜单打开时读取文件操作设置，刷新删除文案与拖出入口。
   const [deleteSourceAll, setDeleteSourceAll] = useState(false)
   const [deleteSourceNew, setDeleteSourceNew] = useState(false)
+  const [moveDroppedFiles, setMoveDroppedFiles] = useState(false)
 
-  const refreshDeleteSourceSettings = () => {
-    void Promise.all([getSetting('deleteIconSourceFile'), getSetting('deleteNewFileSource')])
-      .then(([all, newOnly]) => {
+  const refreshFileActionSettings = () => {
+    void Promise.all([
+      getSetting('deleteIconSourceFile'),
+      getSetting('deleteNewFileSource'),
+      getSetting('moveDroppedFiles'),
+    ])
+      .then(([all, newOnly, moveFiles]) => {
         setDeleteSourceAll(all)
         setDeleteSourceNew(newOnly)
+        setMoveDroppedFiles(moveFiles)
       })
-      .catch(e => console.error('Failed to load delete source settings:', e))
+      .catch(e => console.error('Failed to load file action settings:', e))
   }
 
   useEffect(() => {
-    refreshDeleteSourceSettings()
+    refreshFileActionSettings()
   }, [])
 
   const openSystemMenu = () => {
@@ -106,7 +113,7 @@ export function IconContextMenu({
       trigger={children}
       disabled={disabled}
       label={icon.name}
-      onOpen={refreshDeleteSourceSettings}
+      onOpen={refreshFileActionSettings}
       onContextMenuCapture={handleContextMenuCapture}
     >
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={handleOpen} disabled={isInvalid}>
@@ -118,6 +125,9 @@ export function IconContextMenu({
         <span>{translate('编辑图标信息')}</span>
       </MenuItem>
       {resize ? <GridItemSizeMenu label={translate('图标大小')} {...resize} /> : null}
+      {moveDroppedFiles && icon.drag_out_kind ? (
+        <IconDragOutMenuItem iconId={icon.id} kind={icon.drag_out_kind} />
+      ) : null}
       <MenuItem
         className="gap-2 px-2.5 py-2"
         onSelect={() => {

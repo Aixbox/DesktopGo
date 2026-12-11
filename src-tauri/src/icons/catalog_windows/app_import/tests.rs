@@ -236,6 +236,7 @@ fn classification_matches_identity_and_name() {
         icon_text_color: String::new(),
         item_type: "shortcut".to_string(),
         origin: "import".to_string(),
+        drag_out_source: String::new(),
         hidden: false,
         icon: String::new(),
         automatic_target_icon_cache: false,

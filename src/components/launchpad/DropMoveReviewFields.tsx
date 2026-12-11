@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { translate } from '@/lib/i18n'
 import { pickImportedFilesDirectory } from '@/lib/importedFilesDirectory'
-import { needsDroppedMoveChoice, type MoveRisk } from './droppedFileMove'
+import { getDroppedDisplayName, needsDroppedMoveChoice, type MoveRisk } from './droppedFileMove'
 import type { DroppedIconDraft } from './useLaunchpadIconImportController'
 
 const impacts: Partial<Record<MoveRisk, string>> = {
@@ -51,7 +51,9 @@ export function DropMoveReviewFields({
       className="min-w-0 space-y-2 rounded-lg border border-border p-3 text-xs"
       disabled={disabled || busy}
     >
-      <legend className="max-w-full truncate px-1 font-medium">{draft.displayName}</legend>
+      <legend className="max-w-full truncate px-1 font-medium">
+        {getDroppedDisplayName(draft)}
+      </legend>
       <p className="break-all">
         {translate('源位置：{path}', { path: review?.sourcePath || draft.targetPath })}
       </p>
@@ -61,12 +63,12 @@ export function DropMoveReviewFields({
       {impact ? <p className="text-muted-foreground">{translate(impact)}</p> : null}
       {blocking ? (
         <p role="alert" className="break-words text-destructive">
-          {plan.error}
+          {translate(plan.error)}
         </p>
       ) : null}
       {draft.importError ? (
         <p role="alert" className="break-words text-destructive">
-          {draft.importError}
+          {translate(draft.importError)}
         </p>
       ) : null}
       {directoryError ? (
@@ -75,7 +77,7 @@ export function DropMoveReviewFields({
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {review && (review.requiresConfirmation || draft.importError) ? (
+        {review && (pending || review.requiresConfirmation || draft.importError) ? (
           <Button
             type="button"
             size="sm"

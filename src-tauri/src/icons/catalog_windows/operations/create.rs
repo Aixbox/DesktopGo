@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use crate::imported_files;
 
@@ -14,28 +13,29 @@ use super::super::item::{
 };
 use super::super::source::IconSource;
 use super::super::storage::{
-    load_icon_library_snapshot, max_snapshot_display_order, remove_cached_icon_file,
-    write_icon_snapshot,
+    load_icon_library_snapshot, lock_icon_library_for_edit, max_snapshot_display_order,
+    remove_cached_icon_file, write_icon_snapshot,
 };
 use super::entry::{create_managed_shortcut, has_duplicate_entry, NormalizedIconEntry};
 use super::import::icon_entry_dir_windows;
-
-static CREATE_ENTRY_LOCK: Mutex<()> = Mutex::new(());
 
 pub(in crate::icons) fn create_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: CreateIconEntryInput,
 ) -> Result<ImportDroppedPathsResult, String> {
-    let _guard = CREATE_ENTRY_LOCK
-        .lock()
-        .map_err(|error| error.to_string())?;
+    let _guard = lock_icon_library_for_edit()?;
     let mut entry = NormalizedIconEntry::from_create(&input)?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
     let moving =
         input.move_source_file && !entry.writes_direct_snapshot() && entry.origin == "import";
-    if has_duplicate_entry(&snapshot, None, &entry)
-        || (moving && snapshot_references_source(&snapshot, &entry.source_path))
-    {
+    let duplicate = if moving {
+        // Moving imports a specific filesystem entry. Separate shortcuts may launch
+        // the same target, including ones already copied into the icon library.
+        snapshot_references_source(&snapshot, &entry.source_path)?
+    } else {
+        has_duplicate_entry(&snapshot, None, &entry)
+    };
+    if duplicate {
         return Ok(ImportDroppedPathsResult {
             imported_count: 0,
             duplicate_count: 1,
@@ -54,6 +54,7 @@ pub(in crate::icons) fn create_icon_entry_windows(
             &entry.source_path,
             Path::new(&input.source_move_destination),
             input.source_move_confirmed,
+            &input.source_move_confirmation_reason,
         )?;
         if let Some(path) = working_directory {
             entry.working_directory = imported_files::display_path(&destination.join(path));
@@ -158,6 +159,7 @@ fn prepare_batch_entry(
 
     let icon_before_apply = item.icon.clone();
     item.origin = entry.origin.clone();
+    entry.record_drag_out_source(&mut item);
     entry.apply_metadata(&mut item);
     if apply_explicit_icon(app_handle, &entry, &mut item).is_err() {
         let _ = remove_cached_icon_file(app_handle, &icon_before_apply);
@@ -188,9 +190,7 @@ pub(in crate::icons) fn create_icon_entries_windows(
         return Ok(result);
     }
 
-    let _guard = CREATE_ENTRY_LOCK
-        .lock()
-        .map_err(|error| error.to_string())?;
+    let _guard = lock_icon_library_for_edit()?;
     let entry_dir = icon_entry_dir_windows(app_handle)?;
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
     let mut next_display_order = max_snapshot_display_order(&snapshot);
@@ -232,19 +232,38 @@ pub(in crate::icons) fn create_icon_entries_windows(
     Ok(result)
 }
 
-fn snapshot_references_source(snapshot: &IconSnapshot, source: &Path) -> bool {
-    let Ok(source) = std::fs::canonicalize(source) else {
-        return false;
-    };
-    snapshot.icons.iter().any(|item| {
-        [&item.path, &item.target_path]
-            .into_iter()
-            .any(|candidate| {
-                Path::new(candidate).is_absolute()
-                    && relative_metadata_path(candidate, &source)
-                        .is_some_and(|relative| relative.as_os_str().is_empty())
-            })
-    })
+fn snapshot_references_source(snapshot: &IconSnapshot, source: &Path) -> Result<bool, String> {
+    let source = std::fs::canonicalize(source).map_err(|error| error.to_string())?;
+    let identity = same_file::Handle::from_path(&source).map_err(|error| error.to_string())?;
+    for item in &snapshot.icons {
+        for candidate in [
+            &item.path,
+            &item.target_path,
+            &item.working_directory,
+            &item.custom_icon_path,
+        ] {
+            let candidate = Path::new(candidate);
+            if !candidate.is_absolute() {
+                continue;
+            }
+            let candidate = match std::fs::canonicalize(candidate) {
+                Ok(path) => path,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "Could not verify a library file reference: {error}"
+                    ));
+                }
+            };
+            if imported_files::relative_to(&candidate, &source).is_some()
+                || same_file::Handle::from_path(candidate).map_err(|error| error.to_string())?
+                    == identity
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn relative_metadata_path(value: &str, source: &Path) -> Option<PathBuf> {
@@ -308,6 +327,7 @@ fn write_created_entry(
     )?;
     created_icon.replace(item.icon.clone());
     item.origin = entry.origin.clone();
+    entry.record_drag_out_source(&mut item);
     entry.apply_metadata(&mut item);
     apply_explicit_icon(app_handle, &entry, &mut item)?;
     created_icon.replace(item.icon.clone());
@@ -356,5 +376,48 @@ fn apply_explicit_icon(
 fn remove_destination(path: Option<&Path>) {
     if let Some(path) = path {
         let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::imported_files::tests::TestDirectory;
+    use std::fs;
+
+    #[test]
+    fn moved_shortcuts_can_share_launch_identity_but_not_a_referenced_physical_file() {
+        let fixture = TestDirectory::new("move-entry-source-identity");
+        let library = fixture.0.join("library");
+        fs::create_dir(&library).unwrap();
+        let source = fixture.0.join("game.url");
+        let copied_entry = library.join("game.url");
+        let url = "https://example.com/";
+        fs::write(&source, format!("[InternetShortcut]\r\nURL={url}\r\n")).unwrap();
+        fs::copy(&source, &copied_entry).unwrap();
+        let input: CreateIconEntryInput = serde_json::from_value(serde_json::json!({
+            "displayName": "Game", "targetPath": source
+        }))
+        .unwrap();
+        let entry = NormalizedIconEntry::from_create(&input).unwrap();
+        let item = serde_json::from_value(serde_json::json!({
+            "id": "existing", "key": "existing", "name": "Game",
+            "path": copied_entry, "target_path": url, "item_type": "shortcut"
+        }))
+        .unwrap();
+        let mut snapshot = IconSnapshot {
+            version: 1,
+            icons: vec![item],
+        };
+        assert!(has_duplicate_entry(&snapshot, None, &entry));
+        assert!(!snapshot_references_source(&snapshot, &source).unwrap());
+
+        let alias = fixture.0.join("hard-link.url");
+        fs::hard_link(&source, &alias).unwrap();
+        snapshot.icons[0].path = alias.to_string_lossy().into_owned();
+        assert!(snapshot_references_source(&snapshot, &source).unwrap());
+        snapshot.icons[0].path = copied_entry.to_string_lossy().into_owned();
+        snapshot.icons[0].target_path = source.to_string_lossy().into_owned();
+        assert!(snapshot_references_source(&snapshot, &source).unwrap());
     }
 }

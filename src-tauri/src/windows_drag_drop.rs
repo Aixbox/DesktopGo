@@ -230,6 +230,13 @@ impl IDropTarget_Impl for ShellDropTarget_Impl {
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        if crate::windows_drag_out::is_active() {
+            self.enter_is_valid.set(false);
+            self.entered_items.borrow_mut().clear();
+            self.cursor_effect.set(DROPEFFECT_NONE);
+            unsafe { *effect = DROPEFFECT_NONE };
+            return Ok(());
+        }
         let Some(data_object_ref) = data_object.as_ref() else {
             self.entered_items.borrow_mut().clear();
             unsafe { *effect = DROPEFFECT_NONE };
@@ -299,6 +306,10 @@ impl IDropTarget_Impl for ShellDropTarget_Impl {
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
+        if crate::windows_drag_out::is_active() {
+            unsafe { *effect = DROPEFFECT_NONE };
+            return self.DragLeave();
+        }
         let allowed_effects = unsafe { *effect };
         let cursor_effect = resolve_cursor_effect(self.enter_is_valid.get(), allowed_effects);
         unsafe { *effect = cursor_effect };

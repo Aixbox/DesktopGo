@@ -69,7 +69,9 @@ export function ImportedFilesSettings() {
       <ToggleRow
         settingId="move-dropped-files"
         title={translate('拖入时移动源文件')}
-        description={translate('开启后将移动外部拖入的本地文件；有风险的项目会先要求确认。')}
+        description={translate(
+          '开启后可移动拖入的本地文件。也可按住支持的图标，拖过启动台边界以移出文件。导入有风险的项目时会先要求确认。'
+        )}
         checked={moveEnabled}
         disabled={!loaded || busy}
         onChange={enabled => void handleToggle(enabled)}

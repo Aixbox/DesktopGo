@@ -2,10 +2,25 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::icons::models::{IconSnapshot, LegacySnapshotIconPaths};
 
 use super::source::{IconSource, ICON_SNAPSHOT_VERSION};
+
+static ICON_LIBRARY_LOCK: Mutex<()> = Mutex::new(());
+
+pub(super) fn lock_icon_library() -> Result<MutexGuard<'static, ()>, String> {
+    ICON_LIBRARY_LOCK.lock().map_err(|error| error.to_string())
+}
+
+pub(super) fn lock_icon_library_for_edit() -> Result<MutexGuard<'static, ()>, String> {
+    let guard = lock_icon_library()?;
+    if crate::windows_drag_out::is_active() {
+        return Err("Finish dragging the file before changing the icon library".into());
+    }
+    Ok(guard)
+}
 
 pub(super) fn snapshot_base_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
     crate::storage_profile::app_local_data_dir(app_handle)

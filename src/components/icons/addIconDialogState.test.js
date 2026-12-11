@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createAddIconDialogInitialState } from './addIconDialogState.ts'
+import { createAddIconDialogInitialState, getIconEditTarget } from './addIconDialogState.ts'
 import { createIconAppearanceDraft } from './iconAppearanceDraft.ts'
 import {
   buildQuickImportEditDraft,
@@ -27,6 +27,29 @@ const originalDraft = {
   currentIconBase64: 'data:image/png;base64,current',
   iconColor: 'none',
 }
+
+test('editing a directly moved shortcut uses its entry path while wrappers still show the target', () => {
+  const icon = {
+    item_type: 'shortcut',
+    path: 'D:\\Imported Files\\Terminal.lnk',
+    target_path: originalDraft.targetPath,
+    is_direct_shortcut: true,
+  }
+  assert.equal(getIconEditTarget(icon), icon.path)
+  assert.equal(getIconEditTarget({ ...icon, is_direct_shortcut: false }), icon.target_path)
+  assert.equal(getIconEditTarget({ ...icon, item_type: 'file' }), icon.target_path)
+})
+
+test('dropped drafts leave the automatic title editable and preserve custom titles on reopen', () => {
+  assert.equal(
+    createAddIconDialogInitialState({ ...originalDraft, displayNameCustomized: false }).name,
+    ''
+  )
+  assert.equal(
+    createAddIconDialogInitialState({ ...originalDraft, displayNameCustomized: true }).name,
+    'Terminal'
+  )
+})
 
 const appearanceInput = (overrides = {}) => ({
   initialDraft: { ...originalDraft, iconSource: 'target' },

@@ -1,7 +1,9 @@
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use crate::icons::models::{DesktopIcon, IconManagerItem, IconSnapshot, SnapshotIconItem};
+use crate::icons::models::{
+    DesktopIcon, DragOutKind, IconManagerItem, IconSnapshot, SnapshotIconItem,
+};
 use crate::icons::search_icon_plan::{is_special_shell_path, is_uwp_shell_path};
 use crate::icons::url_shortcut::{is_url_shortcut, read_url_shortcut};
 
@@ -9,7 +11,7 @@ use super::image::read_icon_file_as_data_uri;
 use super::item::{
     has_extension, is_web_url, normalize_icon_text_color, resolved_icon_color, resolved_icon_source,
 };
-use super::shell_entry::shell_entry_path;
+use super::shell_entry::{drag_out_path, is_direct_shortcut, shell_entry_path};
 use super::storage::snapshot_base_dir;
 
 pub(super) fn snapshot_to_ordered_desktop_icons(
@@ -31,6 +33,7 @@ pub(super) fn snapshot_to_ordered_desktop_icons(
         .filter(|item| !item.hidden)
         .collect::<Vec<_>>();
     ordered_items.sort_by_key(|item| item.display_order);
+    let entry_dir = base_dir.join("icon-library-entries");
 
     ordered_items
         .into_iter()
@@ -47,9 +50,19 @@ pub(super) fn snapshot_to_ordered_desktop_icons(
                     id: item.id.clone(),
                     name: item.name.clone(),
                     path: item.path.clone(),
-                    shell_path: shell_entry_path(item, &base_dir.join("icon-library-entries"))
-                        .to_string(),
+                    shell_path: shell_entry_path(item, &entry_dir).to_string(),
+                    drag_out_kind: drag_out_path(item, &entry_dir)
+                        .map(Path::new)
+                        .filter(|path| path.is_file())
+                        .map(|path| {
+                            if has_extension(path, "lnk") || has_extension(path, "url") {
+                                DragOutKind::Shortcut
+                            } else {
+                                DragOutKind::File
+                            }
+                        }),
                     target_path: item.target_path.clone(),
+                    is_direct_shortcut: is_direct_shortcut(item, &entry_dir),
                     launch_arguments: item.launch_arguments.clone(),
                     working_directory: item.working_directory.clone(),
                     custom_icon_path: item.custom_icon_path.clone(),
@@ -250,6 +263,7 @@ mod invalid_icon_tests {
             icon_text_color: String::new(),
             item_type: item_type.to_string(),
             origin: "import".to_string(),
+            drag_out_source: String::new(),
             hidden: false,
             icon: String::new(),
             automatic_target_icon_cache: false,

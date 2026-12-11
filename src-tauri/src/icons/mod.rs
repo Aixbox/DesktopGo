@@ -15,12 +15,23 @@ mod website;
 /// 「无快捷方式」的注册应用来源（App Paths + 商店应用）。最佳匹配目录表
 /// （`crate::launcher_catalog`）复用这份清单，目录清单扫不到的应用从这里补。
 pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, ScannedCandidate};
+#[cfg(windows)]
+pub(crate) use catalog_windows::operations::drag_out_icon;
+
+#[cfg(all(test, windows))]
+pub(crate) fn create_shortcut_for_drag_out_test(
+    path: &std::path::Path,
+    target: &std::path::Path,
+) -> Result<(), String> {
+    platform_windows::create_shortcut_windows(path, &target.to_string_lossy(), "", "")
+}
 pub use models::{
     CreateIconEntryInput, IconMutationTarget, IconRenameResult, UpdateIconEntryInput,
 };
 pub use models::{
-    DesktopIcon, IconManagerItem, ImportDroppedPathsResult, InvalidIconEntry, RunningAppEntry,
-    RunningAppState, RunningAppStates, ScannedInstalledApp, WebsiteIconResult,
+    DesktopIcon, DragOutAnchor, DragOutIconResult, IconManagerItem, ImportDroppedPathsResult,
+    InvalidIconEntry, RunningAppEntry, RunningAppState, RunningAppStates, ScannedInstalledApp,
+    WebsiteIconResult,
 };
 /// `.lnk` 目标解析。图标提取之外，`crate::shortcut_target` 也要用它做搜索去重。
 #[cfg(windows)]

@@ -10,7 +10,8 @@ use super::super::item::{
 };
 use super::super::source::IconSource;
 use super::super::storage::{
-    load_icon_library_snapshot, max_snapshot_display_order, snapshot_base_dir, write_icon_snapshot,
+    load_icon_library_snapshot, lock_icon_library_for_edit, max_snapshot_display_order,
+    snapshot_base_dir, write_icon_snapshot,
 };
 
 pub(super) fn icon_entry_dir_windows(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -30,6 +31,7 @@ pub(in crate::icons) fn import_dropped_paths_windows(
     app_handle: &tauri::AppHandle,
     paths: Vec<String>,
 ) -> Result<ImportDroppedPathsResult, String> {
+    let _library = lock_icon_library_for_edit()?;
     let entry_dir = icon_entry_dir_windows(app_handle)?;
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
     let mut known_keys = snapshot
@@ -82,12 +84,16 @@ pub(in crate::icons) fn import_dropped_paths_windows(
         let created_scan = build_scanned_item_from_path(&destination_path)
             .ok_or_else(|| "Imported icon entry could not be read".to_string())?;
         next_display_order = next_display_order.saturating_add(1);
-        snapshot.icons.push(build_snapshot_item(
+        let mut item = build_snapshot_item(
             app_handle,
             &created_scan,
             IconSource::Library,
             next_display_order,
-        )?);
+        )?;
+        if source_path.is_absolute() {
+            item.drag_out_source = source_path.to_string_lossy().into_owned();
+        }
+        snapshot.icons.push(item);
 
         let _ = known_keys.insert(identity_key);
         imported_count = imported_count.saturating_add(1);

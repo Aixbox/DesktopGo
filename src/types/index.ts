@@ -7,7 +7,10 @@ export interface DesktopIcon {
   path: string
   /** Windows 文件操作的真实入口；文档使用源文件，程序使用快捷方式。 */
   shell_path?: string
+  drag_out_kind?: 'file' | 'shortcut' | null
   target_path: string
+  /** 此快捷方式本身是图标库入口，不是应用创建的托管包装。 */
+  is_direct_shortcut?: boolean
   launch_arguments?: string
   working_directory?: string
   custom_icon_path?: string

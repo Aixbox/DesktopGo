@@ -1,10 +1,12 @@
 import { lazy, Suspense } from 'react'
 import { Check, Download, FileIcon, Pencil, RefreshCw, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
+import { getPathLeaf } from '@/lib/iconManager'
 import { Button } from '@/components/ui/button'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { DropMoveReviewFields } from './DropMoveReviewFields'
-import { needsDroppedMoveChoice } from './droppedFileMove'
+import { DropMoveRenameDialog } from './DropMoveRenameDialog'
+import { getDroppedDisplayName, needsDroppedMoveResolution } from './droppedFileMove'
 import type { LaunchpadIconImportController } from './useLaunchpadIconImportController'
 
 const AddIconDialog = lazy(() =>
@@ -20,7 +22,7 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
     addIconDialogOpen,
     addIconInitialDraft,
     chooseDropMove,
-    chooseSingleDropMove,
+    droppedAutomaticName,
     createDroppedEntry,
     refreshDroppedMove,
     dismissPendingDrop,
@@ -36,13 +38,24 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
     isImportingDrop,
     pendingDropDrafts,
     plannedTargetPath,
+    renameConflict,
+    renameWithinAddDialog,
     toggleDroppedDraft,
   } = controller
   const showDropLayer =
     isExternalDragActive || (pendingDropDrafts.length > 0 && editingDropIndex === null)
   const selectedCount = pendingDropDrafts.filter(draft => draft.selected).length
   const needsMoveChoice = pendingDropDrafts.some(
-    draft => draft.selected && needsDroppedMoveChoice(draft)
+    draft => draft.selected && needsDroppedMoveResolution(draft)
+  )
+  const renameDialog = renameConflict && renameConflict.conflict.conflictingName && (
+    <DropMoveRenameDialog
+      key={renameConflict.conflict.sourcePath}
+      conflictingName={renameConflict.conflict.conflictingName}
+      suggestedName={getPathLeaf(renameConflict.conflict.targetPath)}
+      onCancel={renameConflict.cancel}
+      onConfirm={renameConflict.confirm}
+    />
   )
 
   return (
@@ -101,63 +114,66 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
                 <NativeScrollArea asChild>
                   <div className="max-h-[min(28rem,56vh)] overflow-y-auto px-4 py-3 sm:px-5">
                     <div className="grid justify-start gap-x-2 gap-y-1 [grid-template-columns:repeat(auto-fill,5rem)]">
-                      {pendingDropDrafts.map((draft, index) => (
-                        <div key={draft.key} className="group relative min-w-0">
-                          <button
-                            type="button"
-                            aria-pressed={draft.selected}
-                            aria-label={
-                              draft.selected
-                                ? translate('取消选择 {name}', { name: draft.displayName })
-                                : translate('选择 {name}', { name: draft.displayName })
-                            }
-                            onClick={() => toggleDroppedDraft(index)}
-                            disabled={isImportingDrop}
-                            className={`flex h-[4.75rem] w-full min-w-0 flex-col items-center justify-start gap-1 px-1 py-1 text-center transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-                              draft.selected ? 'opacity-100' : 'opacity-70 hover:opacity-100'
-                            }`}
-                          >
-                            <span
-                              className={`pointer-events-none absolute left-1.5 top-0.5 z-10 flex h-3.5 w-3.5 items-center justify-center rounded-full transition-opacity ${
+                      {pendingDropDrafts.map((draft, index) => {
+                        const displayName = getDroppedDisplayName(draft)
+                        return (
+                          <div key={draft.key} className="group relative min-w-0">
+                            <button
+                              type="button"
+                              aria-pressed={draft.selected}
+                              aria-label={
                                 draft.selected
-                                  ? 'bg-primary text-primary-foreground opacity-100'
-                                  : 'border border-border bg-background opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                                  ? translate('取消选择 {name}', { name: displayName })
+                                  : translate('选择 {name}', { name: displayName })
+                              }
+                              onClick={() => toggleDroppedDraft(index)}
+                              disabled={isImportingDrop}
+                              className={`flex h-[4.75rem] w-full min-w-0 flex-col items-center justify-start gap-1 px-1 py-1 text-center transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                                draft.selected ? 'opacity-100' : 'opacity-70 hover:opacity-100'
                               }`}
                             >
-                              {draft.selected ? <Check className="h-2.5 w-2.5" /> : null}
-                            </span>
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden">
-                              {draft.previewLoading ? (
-                                <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
-                              ) : draft.preview ? (
-                                <img
-                                  src={draft.preview}
-                                  alt=""
-                                  className="h-full w-full object-contain"
-                                />
-                              ) : (
-                                <FileIcon className="h-5 w-5 text-muted-foreground" />
-                              )}
-                            </span>
-                            <span
-                              className="min-h-6 w-full overflow-hidden text-[11px] font-medium leading-3 text-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
-                              title={draft.displayName}
+                              <span
+                                className={`pointer-events-none absolute left-1.5 top-0.5 z-10 flex h-3.5 w-3.5 items-center justify-center rounded-full transition-opacity ${
+                                  draft.selected
+                                    ? 'bg-primary text-primary-foreground opacity-100'
+                                    : 'border border-border bg-background opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                                }`}
+                              >
+                                {draft.selected ? <Check className="h-2.5 w-2.5" /> : null}
+                              </span>
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden">
+                                {draft.previewLoading ? (
+                                  <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
+                                ) : draft.preview ? (
+                                  <img
+                                    src={draft.preview}
+                                    alt=""
+                                    className="h-full w-full object-contain"
+                                  />
+                                ) : (
+                                  <FileIcon className="h-5 w-5 text-muted-foreground" />
+                                )}
+                              </span>
+                              <span
+                                className="min-h-6 w-full overflow-hidden text-[11px] font-medium leading-3 text-foreground [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2]"
+                                title={displayName}
+                              >
+                                {displayName}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={translate('编辑 {name}', { name: displayName })}
+                              title={translate('编辑')}
+                              onClick={() => handleEditDroppedDraft(index)}
+                              disabled={isImportingDrop}
+                              className="absolute right-0.5 top-0.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-background/90 text-muted-foreground opacity-100 shadow-sm transition-[opacity,color] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
                             >
-                              {draft.displayName}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={translate('编辑 {name}', { name: draft.displayName })}
-                            title={translate('编辑')}
-                            onClick={() => handleEditDroppedDraft(index)}
-                            disabled={isImportingDrop}
-                            className="absolute right-0.5 top-0.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-background/90 text-muted-foreground opacity-100 shadow-sm transition-[opacity,color] hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )
+                      })}
                     </div>
                     <div className="mt-2 space-y-3">
                       {pendingDropDrafts.map(draft => (
@@ -165,11 +181,7 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
                           key={draft.key}
                           draft={draft}
                           disabled={isImportingDrop}
-                          onChoose={choice =>
-                            pendingDropDrafts.length === 1
-                              ? chooseSingleDropMove(choice)
-                              : chooseDropMove(draft.key, choice)
-                          }
+                          onChoose={choice => chooseDropMove(draft.key, choice)}
                           onRefresh={() => refreshDroppedMove(draft.key)}
                         />
                       ))}
@@ -216,6 +228,7 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
             onCreated={handleIconCreated}
             initialDraft={addIconInitialDraft}
             plannedTargetPath={plannedTargetPath}
+            droppedAutomaticName={droppedAutomaticName}
             createEntry={createDroppedEntry}
             onSubmitDraft={
               editingIcon
@@ -226,7 +239,10 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
             }
           />
         ) : null}
+        {/* Mount after the lazy form so its initial focus cannot steal modal focus. */}
+        {renameWithinAddDialog && renameDialog}
       </Suspense>
+      {!renameWithinAddDialog && renameDialog}
     </>
   )
 }

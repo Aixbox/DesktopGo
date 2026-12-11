@@ -253,6 +253,7 @@ export function IconGrid({
     handleTilePointerDown,
     handleFolderTilePointerDown,
     handleDockItemPointerDown,
+    hasPendingDragOut,
     handleTileClickCapture,
     clearOuterDragInteractionForPageSwitch,
     syncDockDragPreview,
@@ -487,6 +488,7 @@ export function IconGrid({
     currentPageRef,
     setCurrentPage,
     dragRef,
+    hasPendingDragOut,
     clearEdgeSwitchTimer,
   })
 

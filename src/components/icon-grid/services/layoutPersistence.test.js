@@ -230,3 +230,30 @@ test('invalid writes cannot overwrite a previously saved layout', async t => {
   await store.writePersistedLayout(layout, 'paged')
   assert.equal(store.getLayoutWriteDiagnostic('paged'), null)
 })
+
+test('moves remove the selected ID from both saved layouts and retain unrelated placements', async t => {
+  mockDatabase(t)
+  const store = await import('./layoutStore.ts?drag-out')
+  const { layout } = fixture()
+  for (const scope of ['paged', 'scroll']) {
+    await store.writePersistedLayout(layout, scope)
+  }
+  await store.removeIconFromCurrentLayouts('child-b')
+  await store.removeIconFromCurrentLayouts('child-a')
+  await store.removeIconFromCurrentLayouts('dock-app')
+  // A grid effect can still enqueue a write with references from before the drag.
+  await store.writePersistedLayout(layout, 'paged')
+  const cold = await import('./layoutStore.ts?drag-out-restart')
+  for (const scope of ['paged', 'scroll']) {
+    const saved = await cold.readLayoutStrict(scope)
+    assert.ok(validatePersistedLayout(saved).valid)
+    assert.equal(saved.slots[0], 'child-c')
+    assert.equal(saved.slots[8], 'page-two')
+    assert.equal(saved.slots[19], 'page-three')
+    assert.ok(saved.dockKeys.every(key => key === null))
+    assert.deepEqual(
+      saved.items.map(item => item.key),
+      ['child-c', 'page-two', 'page-three']
+    )
+  }
+})

@@ -67,6 +67,10 @@ fn main_window_blur_guard_active(state: &MainWindowState) -> bool {
 }
 
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if crate::windows_drag_out::is_active() {
+        return;
+    }
     let state = app.state::<MainWindowState>();
     if state.desktop_tile_transitioning.load(Ordering::SeqCst)
         || !state.ready.load(Ordering::SeqCst)
@@ -244,6 +248,10 @@ fn align_main_window_to_display(app: &tauri::AppHandle, window: &tauri::WebviewW
 }
 
 pub(crate) fn hide_main_window(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    if crate::windows_drag_out::is_active() {
+        return;
+    }
     let state = app.state::<MainWindowState>();
     if main_window_desktop_tile_enabled(state.inner())
         || state.desktop_tile_transitioning.load(Ordering::SeqCst)
@@ -658,6 +666,10 @@ fn attach_blur_handler(app: &tauri::AppHandle) {
                 refresh_tray_menu(&app_handle);
             }
             tauri::WindowEvent::Focused(false) => {
+                #[cfg(windows)]
+                if crate::windows_drag_out::is_active() {
+                    return;
+                }
                 let state = app_handle.state::<MainWindowState>();
                 if main_window_persistent_enabled(&state)
                     || main_window_desktop_tile_enabled(&state)

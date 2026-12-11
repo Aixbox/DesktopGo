@@ -16,7 +16,9 @@ pub struct DesktopIcon {
     pub name: String,
     pub path: String,
     pub shell_path: String,
+    pub drag_out_kind: Option<DragOutKind>,
     pub target_path: String,
+    pub is_direct_shortcut: bool,
     pub launch_arguments: String,
     pub working_directory: String,
     pub custom_icon_path: String,
@@ -80,6 +82,27 @@ pub struct IconMutationTarget {
     pub id: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DragOutKind {
+    File,
+    Shortcut,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DragOutIconResult {
+    Cancelled,
+    Retained,
+    Moved,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct DragOutAnchor {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct IconRenameResult {
     pub id: String,
@@ -114,6 +137,9 @@ pub(crate) struct SnapshotIconItem {
     pub(crate) name: String,
     pub(crate) path: String,
     pub(crate) target_path: String,
+    /// Original filesystem entry, before shortcut target resolution.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) drag_out_source: String,
     #[serde(default)]
     pub(crate) launch_arguments: String,
     #[serde(default)]
@@ -179,6 +205,8 @@ pub struct CreateIconEntryInput {
     pub move_source_file: bool,
     #[serde(default)]
     pub source_move_confirmed: bool,
+    #[serde(default)]
+    pub source_move_confirmation_reason: String,
     #[serde(default)]
     pub source_move_destination: String,
 }

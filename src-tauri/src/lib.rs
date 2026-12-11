@@ -40,6 +40,9 @@ mod window_icon;
 mod window_style;
 #[cfg(windows)]
 mod windows_drag_drop;
+#[cfg(windows)]
+mod windows_drag_out;
+mod windows_file_name;
 
 use agent::icon_agent::{ai_organize_icons_agent, ai_organize_record_apply};
 use ai::{ai_cancel, ai_chat, ai_classify_icons, get_builtin_icon_categories};
@@ -190,7 +193,10 @@ fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
 }
 
 /// 注册供前端调用的 Tauri 命令。
-#[expect(clippy::too_many_lines, reason = "Tauri IPC 命令集中在同一个声明式注册表")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Tauri IPC 命令集中在同一个声明式注册表"
+)]
 fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         toggle_window,
@@ -199,6 +205,10 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         create_settings_window,
         activate_settings_window,
         get_icons,
+        commands::drag_out_icon,
+        commands::icon_drag_out_threshold,
+        commands::register_icon_drag_out_watch,
+        commands::cancel_icon_drag_out_watch,
         get_icon_manager_items,
         get_icon_edit_source,
         get_running_app_states,

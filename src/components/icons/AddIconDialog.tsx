@@ -41,6 +41,7 @@ import {
   type IconChoice,
 } from './addIconDialogState'
 import { createIconAppearanceDraft } from './iconAppearanceDraft'
+import { useAddIconDialogFocus } from './useAddIconDialogFocus'
 import { useTextIconDraft } from './useTextIconDraft'
 import { useIconArtworkSource } from './useIconArtworkSource'
 
@@ -71,8 +72,10 @@ interface AddIconDialogProps {
   onCreated?: (entry: AddIconDialogCreatedEntry) => void | Promise<void>
   initialDraft?: AddIconDialogDraft | null
   plannedTargetPath?: string
+  droppedAutomaticName?: string
   onSubmitDraft?: (draft: AddIconDialogDraft) => void | Promise<void>
-  createEntry?: (draft: AddIconDialogDraft) => Promise<ImportIconsResult>
+  /** A null result pauses submission and keeps the live form open. */
+  createEntry?: (draft: AddIconDialogDraft) => Promise<ImportIconsResult | null>
 }
 
 export function AddIconDialog(props: AddIconDialogProps) {
@@ -85,6 +88,7 @@ function AddIconDialogSession({
   onCreated,
   initialDraft = null,
   plannedTargetPath,
+  droppedAutomaticName,
   onSubmitDraft,
   createEntry,
 }: AddIconDialogProps) {
@@ -100,7 +104,6 @@ function AddIconDialogSession({
   const targetInputRef = useRef<HTMLInputElement | null>(null)
   const targetPickerRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
-  const previousFocusRef = useRef<HTMLElement | null>(null)
   const targetPreviewRequestRef = useRef(0)
   const customPreviewRequestRef = useRef(0)
   const [name, setName] = useState(initialState.name)
@@ -147,23 +150,11 @@ function AddIconDialogSession({
   const [editedRasterCornerRadii, setEditedRasterCornerRadii] = useState<
     Array<{ dataUri: string; cornerRadii: CropCornerRadii }>
   >([])
-
   const closeDialog = () => {
     if (!submitting) onOpenChange(false)
   }
 
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement | null
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    const focusFrame = window.requestAnimationFrame(() => targetInputRef.current?.focus())
-
-    return () => {
-      window.cancelAnimationFrame(focusFrame)
-      document.body.style.overflow = previousOverflow
-      window.requestAnimationFrame(() => previousFocusRef.current?.focus())
-    }
-  }, [])
+  useAddIconDialogFocus(targetInputRef)
 
   useEffect(() => {
     if (!targetPickerOpen) return
@@ -585,6 +576,7 @@ function AddIconDialogSession({
       const draft: AddIconDialogDraft = {
         entryKind,
         displayName,
+        displayNameCustomized: Boolean(name.trim()),
         targetPath: normalizedTargetPath,
         launchArguments: entryKind === 'app' ? launchArguments.trim() : '',
         workingDirectory: entryKind === 'app' ? workingDirectory.trim() : '',
@@ -599,7 +591,7 @@ function AddIconDialogSession({
       const result = createEntry
         ? await createEntry(draft)
         : await invoke<ImportIconsResult>('create_icon_entry', { input: draft })
-
+      if (!result) return
       if (result.duplicate_count > 0) {
         toast.info(translate('图标库中已经存在相同目标。'), {
           key: 'add-icon-dialog-submit',
@@ -631,7 +623,6 @@ function AddIconDialogSession({
       setSubmitting(false)
     }
   }
-
   const normalizedTargetPath =
     entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
   const displayedMoveDestination =
@@ -642,7 +633,8 @@ function AddIconDialogSession({
     name.trim() ||
     (entryKind === 'website'
       ? deriveWebsiteName(normalizedTargetPath)
-      : deriveIconEntryName(normalizedTargetPath))
+      : (normalizedTargetPath === initialDraft?.targetPath.trim() && droppedAutomaticName) ||
+        deriveIconEntryName(normalizedTargetPath))
   const hasTargetPreviewFailure = Boolean(
     entryKind === 'app' && normalizedTargetPath && !targetPreviewLoading && !targetPreview
   )
@@ -660,7 +652,6 @@ function AddIconDialogSession({
     selectedIconSource !== 'text' &&
     iconColor !== 'none' &&
     !selectedRasterPreview
-
   const dialogPortal = createPortal(
     <div
       className="window-portal-overlay fixed z-[300] flex items-center justify-center bg-black/25 p-3 backdrop-blur-[2px] dark:bg-black/55 sm:p-5"
@@ -983,7 +974,6 @@ function AddIconDialogSession({
     </div>,
     document.body
   )
-
   return (
     <>
       {dialogPortal}

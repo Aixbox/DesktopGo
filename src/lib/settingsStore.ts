@@ -334,3 +334,13 @@ export async function setSetting<K extends ExtendedSettingKey>(
   await ensureStoreReady()
   await store.set(key, value)
 }
+
+export async function onSettingChange<K extends ExtendedSettingKey>(
+  key: K,
+  listener: (value: SettingValueMap[K]) => void
+): Promise<() => void> {
+  await ensureStoreReady()
+  return store.onKeyChange<unknown>(key, value => {
+    listener(validators[key](value) ? value : DEFAULT_SETTINGS[key])
+  })
+}

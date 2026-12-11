@@ -36,6 +36,7 @@ interface MousePageSwipeParams {
   currentPageRef: MutableRefObject<number>
   setCurrentPage: (page: number) => void
   dragRef: MutableRefObject<unknown>
+  hasPendingDragOut?: (pointerId: number) => boolean
   clearEdgeSwitchTimer: () => void
 }
 
@@ -70,6 +71,7 @@ function moveSwipe(event: PointerEvent, refs: SwipeRefs, params: MousePageSwipeP
   if (
     !params.enabled ||
     params.dragRef.current ||
+    params.hasPendingDragOut?.(event.pointerId) ||
     params.currentPageRef.current !== session.page ||
     (event.buttons & 1) === 0
   ) {

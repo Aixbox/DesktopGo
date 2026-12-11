@@ -2,10 +2,19 @@ import type { IconColorId } from '../../lib/textIcon'
 import { normalizeIconColor } from '../../lib/iconColors'
 import { resolveTextIconColor, type TextIconColor } from '../../lib/textIconColor'
 import { isWebsiteTarget } from '../../lib/websiteIcon'
+import type { DesktopIcon } from '../../types'
 
 export type AddIconKind = 'app' | 'website'
 export type IconSource = 'target' | 'custom' | 'text'
 export type IconChoice = IconSource | 'current'
+
+export function getIconEditTarget(
+  icon: Pick<DesktopIcon, 'item_type' | 'is_direct_shortcut' | 'path' | 'target_path'>
+) {
+  return icon.item_type === 'shortcut' && icon.is_direct_shortcut
+    ? icon.path
+    : icon.target_path || icon.path
+}
 
 export const DEFAULT_TEXT_ICON_TEXT = 'D'
 export const DEFAULT_TEXT_ICON_COLOR: IconColorId = 'ocean'
@@ -13,6 +22,8 @@ export const DEFAULT_TEXT_ICON_COLOR: IconColorId = 'ocean'
 export interface AddIconDialogDraft {
   entryKind?: AddIconKind
   displayName: string
+  /** 外部拖入草稿用此字段区分自动名称与手动编辑的标题。 */
+  displayNameCustomized?: boolean
   targetPath: string
   launchArguments: string
   workingDirectory: string
@@ -91,7 +102,7 @@ export function createAddIconDialogInitialState(
 
   return {
     entryKind,
-    name: draft.displayName,
+    name: draft.displayNameCustomized === false ? '' : draft.displayName,
     targetPath: draft.targetPath,
     launchArguments: draft.launchArguments,
     workingDirectory: draft.workingDirectory,

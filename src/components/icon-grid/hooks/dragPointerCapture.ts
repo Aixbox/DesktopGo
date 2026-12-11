@@ -17,6 +17,21 @@ export function activateDragPointerCapture<T extends PointerCaptureTargetLike>(
   return target
 }
 
+export function captureIconDragOutPointer(
+  event: { target: EventTarget; currentTarget: HTMLElement; pointerId: number },
+  eligible: boolean
+): HTMLElement {
+  const { target, currentTarget, pointerId } = event
+  if (!eligible) return currentTarget
+  // Capture the hit element before a fast move can leave the WebView. Keeping
+  // capture on that element also lets a stationary click reach its icon button.
+  const hit = target instanceof Element ? target : currentTarget
+  const tile = hit instanceof HTMLElement ? hit : hit.closest<HTMLElement>('button,[role="button"]')
+  if (!tile) return currentTarget
+  activateDragPointerCapture(tile, pointerId)
+  return tile
+}
+
 export function releaseDragPointerCapture<T extends PointerCaptureTargetLike>(
   target: T | null | undefined,
   pointerId: number | null | undefined

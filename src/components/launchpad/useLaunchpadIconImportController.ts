@@ -8,14 +8,21 @@ import { deriveIconEntryName } from '@/lib/iconManager'
 import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
-import type { AddIconDialogDraft } from '../icons/addIconDialogState'
+import { getIconEditTarget, type AddIconDialogDraft } from '../icons/addIconDialogState'
 import {
   buildDroppedCreateInput,
   chooseDroppedFileMove,
+  getDroppedAutomaticName,
+  getDroppedMoveConflict,
   getDroppedMoveDestination,
   needsDroppedMoveChoice,
+  needsDroppedMoveResolution,
+  refreshDroppedFile,
   reviewDroppedFile,
+  submitSingleDroppedEntry,
+  validateDroppedMoveName,
   type DropMovePlan,
+  type ImportDroppedPathsResult,
 } from './droppedFileMove'
 
 const NATIVE_FILE_DRAG_EVENT = 'desktopgo://native-file-drag'
@@ -29,12 +36,6 @@ type NativeFileDragPayload = {
 type NativeFileDragItem = {
   path: string
   displayName?: string
-}
-
-type ImportDroppedPathsResult = {
-  imported_count: number
-  duplicate_count: number
-  invalid_count: number
 }
 
 export type DroppedIconDraft = AddIconDialogDraft & {
@@ -124,7 +125,7 @@ export function useLaunchpadIconImportController({
         setAddIconInitialDraft({
           entryKind: editRequestedIcon.item_type === 'website' ? 'website' : 'app',
           displayName: customNames[editRequestedIcon.path] ?? editRequestedIcon.name,
-          targetPath: editRequestedIcon.target_path || editRequestedIcon.path,
+          targetPath: getIconEditTarget(editRequestedIcon),
           launchArguments: editRequestedIcon.launch_arguments ?? '',
           workingDirectory: editRequestedIcon.working_directory ?? '',
           customIconPath: editRequestedIcon.custom_icon_path ?? '',
@@ -225,6 +226,7 @@ export function useLaunchpadIconImportController({
           isSpecialShellPath(item.path) && item.displayName
             ? item.displayName
             : deriveIconEntryName(item.path),
+        displayNameCustomized: Boolean(isSpecialShellPath(item.path) && item.displayName),
         targetPath: item.path,
         launchArguments: '',
         workingDirectory: '',
@@ -281,29 +283,43 @@ export function useLaunchpadIconImportController({
   const handleCreateDroppedEntry = useCallback(
     async (draft: AddIconDialogDraft) => {
       if (!singleDrop) throw new Error('Missing dropped item')
-      const input = buildDroppedCreateInput(draft, singleDrop.key, singleDrop.movePlan)
-      try {
-        return await invoke<ImportDroppedPathsResult>('create_icon_entry', { input })
-      } catch (error) {
-        if ('moveSourceFile' in input) {
-          setSingleDrop(null)
-          setAddIconDialogOpen(false)
-          setPendingDropDrafts([
-            { ...singleDrop, ...draft, previewLoading: false, importError: String(error) },
-          ])
-        }
-        throw error
+      const outcome = await submitSingleDroppedEntry(draft, singleDrop)
+      if (outcome.kind === 'created') return outcome.result
+      if (outcome.kind === 'rename') {
+        setSingleDrop(current =>
+          current === singleDrop ? { ...current, movePlan: outcome.movePlan } : current
+        )
+        return null
       }
+      setSingleDrop(null)
+      setAddIconDialogOpen(false)
+      setPendingDropDrafts([
+        {
+          ...singleDrop,
+          ...draft,
+          movePlan: outcome.movePlan,
+          previewLoading: false,
+          importError: String(outcome.error),
+        },
+      ])
+      throw outcome.error
     },
     [singleDrop]
   )
 
-  const refreshDroppedMove = useCallback(async (key: string) => {
-    const movePlan = await reviewDroppedFile(key)
-    setPendingDropDrafts(current =>
-      current.map(draft => (draft.key === key ? { ...draft, movePlan } : draft))
-    )
-  }, [])
+  const refreshDroppedMove = useCallback(
+    async (key: string) => {
+      const previous = pendingDropDrafts.find(draft => draft.key === key)
+      if (!previous) return
+      const movePlan = await refreshDroppedFile(key, previous.movePlan)
+      setPendingDropDrafts(current =>
+        current.map(draft =>
+          draft.key === key && draft.movePlan === previous.movePlan ? { ...draft, movePlan } : draft
+        )
+      )
+    },
+    [pendingDropDrafts]
+  )
 
   const chooseDropMove = useCallback((key: string, choice: 'move' | 'keep') => {
     setPendingDropDrafts(current =>
@@ -312,14 +328,6 @@ export function useLaunchpadIconImportController({
           ? { ...draft, movePlan: chooseDroppedFileMove(draft.movePlan, choice) }
           : draft
       )
-    )
-  }, [])
-
-  const chooseSingleDropMove = useCallback((choice: 'move' | 'keep') => {
-    setPendingDropDrafts(current =>
-      current.length === 1 && current[0].movePlan
-        ? [{ ...current[0], movePlan: chooseDroppedFileMove(current[0].movePlan, choice) }]
-        : current
     )
   }, [])
 
@@ -398,7 +406,7 @@ export function useLaunchpadIconImportController({
     const selectedDrafts = pendingDropDrafts.filter(draft => draft.selected)
     if (
       selectedDrafts.length === 0 ||
-      selectedDrafts.some(needsDroppedMoveChoice) ||
+      selectedDrafts.some(needsDroppedMoveResolution) ||
       isImportingDrop
     )
       return
@@ -418,25 +426,35 @@ export function useLaunchpadIconImportController({
     try {
       const previousIconKeySet = new Set(icons.map(buildIconSelectionKey))
       const result = { imported_count: 0, duplicate_count: 0, invalid_count: 0 }
-      const failed = new Map<string, string>()
+      const failed = new Map<string, { importError: string; movePlan?: DropMovePlan }>()
       for (const draft of selectedDrafts) {
+        const input = buildDroppedCreateInput(draft, draft.key, draft.movePlan)
+        const moving = 'moveSourceFile' in input
         try {
-          const itemResult = await invoke<ImportDroppedPathsResult>('create_icon_entry', {
-            input: buildDroppedCreateInput(draft, draft.key, draft.movePlan),
-          })
+          const itemResult = await invoke<ImportDroppedPathsResult>('create_icon_entry', { input })
           result.imported_count += itemResult.imported_count
           result.duplicate_count += itemResult.duplicate_count
           result.invalid_count += itemResult.invalid_count
-          if (itemResult.invalid_count > 0) failed.set(draft.key, translate('目标路径无效'))
+          if (itemResult.invalid_count > 0 || (moving && itemResult.duplicate_count > 0)) {
+            failed.set(draft.key, {
+              importError: translate(
+                itemResult.duplicate_count > 0 ? '图标库已引用此源文件，无法移动。' : '目标路径无效'
+              ),
+              movePlan: draft.movePlan,
+            })
+          }
         } catch (error) {
-          failed.set(draft.key, String(error))
+          failed.set(draft.key, {
+            importError: String(error),
+            movePlan: moving ? await refreshDroppedFile(draft.key, draft.movePlan) : draft.movePlan,
+          })
           result.invalid_count += 1
         }
       }
       setPendingDropDrafts(current =>
         current.flatMap(draft => {
-          const importError = failed.get(draft.key)
-          if (importError) return [{ ...draft, importError }]
+          const failure = failed.get(draft.key)
+          if (failure) return [{ ...draft, ...failure }]
           return draft.selected ? [] : [draft]
         })
       )
@@ -533,12 +551,63 @@ export function useLaunchpadIconImportController({
 
   const dialogDrop =
     singleDrop ?? (editingDropIndex === null ? null : pendingDropDrafts[editingDropIndex])
+  const conflictDraft =
+    singleDrop ??
+    (editingDropIndex === null
+      ? pendingDropDrafts.find(draft => getDroppedMoveConflict(draft))
+      : undefined)
+  const conflict = conflictDraft && getDroppedMoveConflict(conflictDraft)
+  const renameConflict =
+    conflictDraft && conflict
+      ? {
+          conflict,
+          cancel: () => {
+            if (singleDrop) handleAddIconDialogOpenChange(false)
+            else
+              setPendingDropDrafts(current =>
+                current.map(draft =>
+                  draft.key === conflictDraft.key &&
+                  draft.movePlan === conflictDraft.movePlan &&
+                  draft.movePlan?.kind === 'review'
+                    ? {
+                        ...draft,
+                        selected: false,
+                        movePlan: { ...draft.movePlan, choice: 'pending' },
+                      }
+                    : draft
+                )
+              )
+          },
+          confirm: async (fileName: string) => {
+            const review = await validateDroppedMoveName(conflictDraft.key, conflict, fileName)
+            if (review.conflictingName) return review
+            const movePlan: DropMovePlan = {
+              kind: 'review',
+              review,
+              choice: 'move',
+            }
+            const updateDraft = (draft: DroppedIconDraft) =>
+              draft.key === conflictDraft.key && draft.movePlan === conflictDraft.movePlan
+                ? {
+                    ...draft,
+                    movePlan,
+                    importError: undefined,
+                  }
+                : draft
+            if (singleDrop) setSingleDrop(current => current && updateDraft(current))
+            else setPendingDropDrafts(current => current.map(updateDraft))
+            return review
+          },
+        }
+      : undefined
   return {
     addIconDialogOpen,
     addIconInitialDraft,
     plannedTargetPath: dialogDrop ? getDroppedMoveDestination(dialogDrop) : undefined,
+    droppedAutomaticName: dialogDrop ? getDroppedAutomaticName(dialogDrop) : undefined,
+    renameConflict,
+    renameWithinAddDialog: Boolean(singleDrop),
     chooseDropMove,
-    chooseSingleDropMove,
     createDroppedEntry: singleDrop ? handleCreateDroppedEntry : undefined,
     refreshDroppedMove,
     dismissPendingDrop: () => setPendingDropDrafts([]),

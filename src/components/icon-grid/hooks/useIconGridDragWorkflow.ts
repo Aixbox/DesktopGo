@@ -19,7 +19,7 @@ import {
   isFolderAutoOpenIntentValid,
   isPointOutsideFolderContent,
 } from '../domain/folderPolicy'
-import { usePagedDragLifecycle } from './usePagedDragLifecycle'
+import { useGridDragLifecycle } from './useGridDragLifecycle'
 import { useEdgeAutoPaging } from './useEdgeAutoPaging'
 import { useDragDropCommit } from './useDragDropCommit'
 import { activateDragPointerCapture, releaseDragPointerCapture } from './dragPointerCapture'
@@ -113,6 +113,7 @@ interface UseIconGridDragWorkflowResult {
   hiddenOuterItemIds: string[]
   frozenOuterOrder: Array<string | null> | null
   handleTilePointerDown: (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => void
+  hasPendingDragOut: (pointerId: number) => boolean
   handleFolderTilePointerDown: (
     event: ReactPointerEvent<HTMLDivElement>,
     folderId: string,
@@ -855,7 +856,7 @@ export function useIconGridDragWorkflow({
     dragPointerRef,
   })
 
-  const { armPointerControllerSession } = usePagedDragLifecycle({
+  const { armPointerControllerSession, prepareDragOut, hasPendingDragOut } = useGridDragLifecycle({
     pendingRef,
     dragRef,
     controllerRefs: {
@@ -877,9 +878,10 @@ export function useIconGridDragWorkflow({
       cancelDrag: cancelActiveDrag,
     },
     pendingMoveTolerance: config.dragPendingMoveTolerance,
+    selectionMode,
+    suppressClickUntilRef,
   })
 
-  /** 三处按下入口共用：记下起点，长按到时间才真正开始拖。 */
   const armPendingPointerDrag = (
     event: ReactPointerEvent<HTMLDivElement>,
     pending: Pick<PendingDrag, 'context' | 'sourceFolderId' | 'itemId'>
@@ -889,14 +891,22 @@ export function useIconGridDragWorkflow({
     dragOriginFocusRef.current = captureDragOriginFocus(event.currentTarget)
     const rect = event.currentTarget.getBoundingClientRect()
     const pointerId = event.pointerId
-    pendingPointerCaptureTargetRef.current = event.currentTarget
+    const { dragOutOrigin, captureTarget } = prepareDragOut(
+      pending.context,
+      itemById.get(pending.itemId),
+      event,
+      rect
+    )
+    pendingPointerCaptureTargetRef.current = captureTarget
     pendingRef.current = {
       ...pending,
+      activateOnMove: Boolean(dragOutOrigin),
       pointerId,
       startX: event.clientX,
       startY: event.clientY,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
+      dragOutOrigin,
     }
     clearTimer()
     timerRef.current = window.setTimeout(() => {
@@ -908,7 +918,6 @@ export function useIconGridDragWorkflow({
 
   const handleTilePointerDown = (event: ReactPointerEvent<HTMLDivElement>, itemId: string) =>
     armPendingPointerDrag(event, { context: 'outer', sourceFolderId: null, itemId })
-
   const handleFolderTilePointerDown = (
     event: ReactPointerEvent<HTMLDivElement>,
     folderId: string,
@@ -929,17 +938,12 @@ export function useIconGridDragWorkflow({
     const current = dragRef.current
     if (!current || current.context !== 'outer') return
     clearOuterDwellTimer()
-    const next = {
-      ...clearOuterInteractionForPageSwitch(current),
-      dockPreviewIndex: null,
-    }
-    commitDragState(next)
+    commitDragState({ ...clearOuterInteractionForPageSwitch(current), dockPreviewIndex: null })
   }
 
   const syncDockDragPreview = () => {
     const current = dragRef.current
     if (!current || current.context !== 'dock') return
-
     const pointer = dragPointerRef.current
     scheduleDragMove(
       current.pointerId,
@@ -981,6 +985,7 @@ export function useIconGridDragWorkflow({
     hiddenOuterItemIds,
     frozenOuterOrder,
     keyboard: keyboardWorkflow,
+    hasPendingDragOut,
     handleTilePointerDown,
     handleFolderTilePointerDown,
     handleDockItemPointerDown,

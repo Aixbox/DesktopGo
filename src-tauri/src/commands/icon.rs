@@ -9,6 +9,68 @@ pub fn get_icons(app_handle: tauri::AppHandle, icon_size: i32) -> Vec<DesktopIco
 }
 
 #[tauri::command]
+pub async fn drag_out_icon(
+    window: tauri::WebviewWindow,
+    id: String,
+    anchor: Option<icons::DragOutAnchor>,
+) -> Result<icons::DragOutIconResult, String> {
+    #[cfg(windows)]
+    return icons::drag_out_icon(window, id, anchor).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (window, id, anchor);
+        Err("File drag-out requires Windows".into())
+    }
+}
+
+#[tauri::command]
+pub fn icon_drag_out_threshold(window: tauri::WebviewWindow) -> Result<[f64; 2], String> {
+    #[cfg(windows)]
+    return crate::windows_drag_out::boundary::threshold(&window);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Err("File drag-out requires Windows".into())
+    }
+}
+
+#[tauri::command]
+pub fn register_icon_drag_out_watch(
+    window: tauri::WebviewWindow,
+    icon_id: String,
+    pointer_id: i32,
+    token: String,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if window.label() != "main" {
+            return Err("Drag from the DesktopGo launchpad".into());
+        }
+        crate::windows_drag_out::boundary::register(
+            window,
+            crate::windows_drag_out::boundary::Candidate {
+                icon_id,
+                pointer_id,
+                token,
+            },
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, icon_id, pointer_id, token);
+        Err("File drag-out requires Windows".into())
+    }
+}
+
+#[tauri::command]
+pub fn cancel_icon_drag_out_watch(token: String) {
+    #[cfg(windows)]
+    crate::windows_drag_out::boundary::cancel(&token);
+    #[cfg(not(windows))]
+    let _ = token;
+}
+
+#[tauri::command]
 pub fn get_icon_manager_items(
     app_handle: tauri::AppHandle,
     icon_size: i32,
@@ -94,8 +156,9 @@ pub fn set_imported_files_directory(
 pub fn review_dropped_file_move(
     app_handle: tauri::AppHandle,
     path: String,
+    file_name: Option<String>,
 ) -> Result<crate::imported_files::MoveReview, String> {
-    crate::imported_files::review_source(&app_handle, &path)
+    crate::imported_files::review_source(&app_handle, &path, file_name.as_deref())
 }
 
 /// 「快捷导入」：扫描已安装应用并标注重复状态。COM 解析与目录枚举都可能有

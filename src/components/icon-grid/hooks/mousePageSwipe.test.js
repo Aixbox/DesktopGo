@@ -7,6 +7,7 @@ import * as constants from '../constants.ts'
 import * as pointerCapture from './dragPointerCapture.ts'
 import * as activation from './dragActivationPolicy.ts'
 import * as swipePolicy from '../domain/pageSwipePolicy.ts'
+import * as directDragOut from '../domain/directIconDragOut.ts'
 import { writePageOffset } from '../views/pageTranslationMotion.ts'
 
 function load(path, modules, globals) {
@@ -49,6 +50,7 @@ function hookRunner() {
           cells[i] = { deps, cleanup: effect() }
         })
       },
+      useCallback: fn => fn,
       useEffectEvent: fn => {
         const cell = (cells[cursor++] ??= { fn, stable: (...args) => cell.fn(...args) })
         cell.fn = fn
@@ -134,7 +136,7 @@ function pointer(overrides = {}) {
   }
 }
 
-function fixture(t, overrides = {}) {
+function fixture(t, overrides = {}, dragOut = null) {
   const hooks = hookRunner(),
     window = eventTarget(),
     document = eventTarget()
@@ -150,15 +152,20 @@ function fixture(t, overrides = {}) {
     return timerId
   }
   window.clearTimeout = id => timers.delete(id)
+  window.innerWidth = 1000
+  window.innerHeight = 800
   document.visibilityState = 'visible'
   const viewport = new ElementStub(),
     background = new ElementStub()
   const globals = {
     window,
     document,
+    performance: { now: () => 100 },
     Element: ElementStub,
+    HTMLElement: ElementStub,
     getComputedStyle: () => ({ direction: viewport.direction ?? 'ltr' }),
   }
+  const browserPointerCapture = load('./dragPointerCapture.ts', {}, globals)
   const track = { style: {} }
   const pageTrack = {
     ...new ElementStub(),
@@ -202,6 +209,20 @@ function fixture(t, overrides = {}) {
   modules['./usePageSwipePreview'] = load('./usePageSwipePreview.ts', modules, globals)
   const { useMousePageSwipe } = load('./useMousePageSwipe.ts', modules, globals)
   const { usePointerDragController } = load('./usePointerDragController.ts', modules, globals)
+  let useGridDragLifecycle
+  if (dragOut) {
+    Object.assign(modules, {
+      './usePointerDragController': { usePointerDragController },
+      './dragPointerCapture': browserPointerCapture,
+      '../domain/directIconDragOut': directDragOut,
+      '@/lib/settingsStore': dragOut.settings,
+      '@tauri-apps/api/core': { invoke: dragOut.command },
+      '@tauri-apps/api/event': { listen: dragOut.listen },
+      '../../icons/useIconDragOut': { useIconDragOut: () => dragOut.invoke },
+    })
+    modules['./useDirectIconDragOut'] = load('./useDirectIconDragOut.ts', modules, globals)
+    useGridDragLifecycle = load('./useGridDragLifecycle.ts', modules, globals).useGridDragLifecycle
+  }
   const { useLaunchpadSurfaceInteractions } = load(
     '../../launchpad/useLaunchpadSurfaceInteractions.ts',
     modules,
@@ -223,11 +244,15 @@ function fixture(t, overrides = {}) {
   const pendingRef = { current: null }
   let itemTimer = null
   const clearPending = () => {
+    if (dragOut && pendingRef.current && !params.dragRef.current) {
+      viewport.releasePointerCapture(pendingRef.current.pointerId)
+    }
     pendingRef.current = null
     window.clearTimeout(itemTimer)
   }
   const beginDrag = pending => {
     params.dragRef.current = pending
+    if (dragOut) viewport.setPointerCapture(pending.pointerId)
     dragged.push(pending)
     clearPending()
   }
@@ -247,6 +272,8 @@ function fixture(t, overrides = {}) {
     abortPendingFnRef: { current: clearPending },
     cancelDragFnRef: { current: clearPending },
   }
+  params.hasPendingDragOut = pointerId =>
+    pendingRef.current?.pointerId === pointerId && Boolean(pendingRef.current.dragOutOrigin)
   const surfaceParams = {
     selectionMode: false,
     selectedIconKeys: [],
@@ -262,11 +289,36 @@ function fixture(t, overrides = {}) {
     isBackgroundCloseSuppressed: () => false,
     requestCloseLaunchpad: () => closed.push(true),
   }
-  let swipe, surface
+  let swipe, surface, gridLifecycle
+  const suppressClickUntilRef = { current: 0 }
   const render = () =>
     hooks.render(() => {
       // Deliberately register item drag first; paging must inspect it in capture phase.
-      usePointerDragController(controller)
+      if (useGridDragLifecycle) {
+        const controllerRefs = {
+          beginDrag: controller.beginDragFnRef,
+          onDragMove: controller.onDragMoveFnRef,
+          flushDragMove: controller.flushDragMoveFnRef,
+          finishDrag: controller.finishDragFnRef,
+          clearPending: controller.clearPendingFnRef,
+          abortPending: controller.abortPendingFnRef,
+          cancelDrag: controller.cancelDragFnRef,
+        }
+        gridLifecycle = useGridDragLifecycle({
+          pendingRef,
+          dragRef: params.dragRef,
+          controllerRefs,
+          actions: Object.fromEntries(
+            Object.entries(controllerRefs).map(([key, ref]) => [key, ref.current])
+          ),
+          pendingMoveTolerance: controller.pendingMoveTolerance,
+          selectionMode: false,
+          suppressClickUntilRef,
+        })
+        params.hasPendingDragOut = gridLifecycle.hasPendingDragOut
+      } else {
+        usePointerDragController(controller)
+      }
       swipe = useMousePageSwipe(params)
       swipe.visual.trackRef.current = track
       surface = useLaunchpadSurfaceInteractions(surfaceParams)
@@ -274,6 +326,7 @@ function fixture(t, overrides = {}) {
   render()
   const api = {
     params,
+    controller,
     surfaceParams,
     globals,
     render,
@@ -286,6 +339,7 @@ function fixture(t, overrides = {}) {
     dragged,
     motions,
     track,
+    suppressClickUntilRef,
     visual: () => {
       render()
       return swipe.visual
@@ -296,12 +350,24 @@ function fixture(t, overrides = {}) {
       if (!event.stopped) surface.handleBackgroundPointerDown(event)
       return event
     },
-    downOnIcon() {
-      const event = api.down({ target: new ElementStub(['[data-icon]']) })
+    downOnIcon(icon) {
+      const target = dragOut ? viewport : new ElementStub(['[data-icon]'])
+      target.selectors = ['[data-icon]']
+      const event = api.down({ target })
+      const draggingItem = icon ? { kind: 'icon', icon } : undefined
+      const tile = { left: 180, top: 180, width: 80, height: 80 }
+      const dragOutOrigin = gridLifecycle
+        ? gridLifecycle.prepareDragOut('outer', draggingItem, event, tile).dragOutOrigin
+        : undefined
       pendingRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
+        activateOnMove: Boolean(dragOutOrigin),
+        dragOutOrigin,
+        context: 'outer',
+        draggingItem,
+        draggingIds: icon ? [icon.id] : [],
       }
       itemTimer = window.setTimeout(() => {
         if (pendingRef.current) beginDrag(pendingRef.current)
@@ -392,6 +458,137 @@ test('pointerup checks active item drag before the item controller finishes it',
   assert.equal(h.params.dragRef.current, null)
 })
 
+function dragOutFixture(t, enabled = true) {
+  const commands = [],
+    order = []
+  let receive, settingChanged, h
+  h = fixture(
+    t,
+    {},
+    {
+      settings: {
+        getSetting: async () => enabled,
+        onSettingChange: async (_, callback) => {
+          settingChanged = callback
+          return () => {}
+        },
+      },
+      command: async (name, args) => {
+        if (name === 'icon_drag_out_threshold') return [4, 4]
+        commands.push([name, args])
+      },
+      listen: async (_, listener) => {
+        receive = listener
+        return () => {}
+      },
+      invoke: (id, handoff, anchor) => {
+        assert.equal(id, 'file')
+        assert.equal(anchor.x, 0.25)
+        assert.equal(anchor.y, 0.25)
+        assert.equal(h.viewport.hasPointerCapture(1), true)
+        handoff()
+        assert.equal(h.viewport.hasPointerCapture(1), false)
+        order.push('OLE')
+        return true
+      },
+    }
+  )
+  h.controller.cancelDragFnRef.current = pointerId => {
+    h.viewport.releasePointerCapture(pointerId)
+    h.params.dragRef.current = null
+    order.push('cancel layout')
+  }
+  h.controller.finishDragFnRef.current = pointerId => {
+    h.viewport.releasePointerCapture(pointerId)
+    h.params.dragRef.current = null
+    order.push('commit layout')
+  }
+  h.render()
+  return {
+    ...h,
+    commands,
+    order,
+    settingChanged: value => settingChanged(value),
+    notice: payload => receive({ payload }),
+    candidate: () => commands.find(([name]) => name === 'register_icon_drag_out_watch')?.[1],
+    press: () => h.downOnIcon({ id: 'file', drag_out_kind: 'file' }),
+  }
+}
+
+const drainDragOutEffects = () => new Promise(setImmediate)
+test('a captured pointer registers once after travel and hands off only on the matching native event', async t => {
+  const h = dragOutFixture(t)
+  await drainDragOutEffects()
+  h.press()
+  assert.ok(h.viewport.hasPointerCapture(1))
+  h.move(204)
+  assert.deepEqual(h.commands, [])
+  h.move(215)
+  h.move(230)
+  assert.equal(h.commands.length, 1)
+  assert.deepEqual(h.order, [])
+  const candidate = h.candidate()
+  for (const invalid of [{ iconId: 'other' }, { token: 'old' }, { pointerId: 2 }]) {
+    h.notice({ ...candidate, ...invalid })
+  }
+  assert.deepEqual(h.order, [])
+  h.notice(candidate)
+  h.notice(candidate)
+  h.up(230)
+  assert.deepEqual(h.order, ['cancel layout', 'OLE'])
+  assert.deepEqual(h.pages, [])
+})
+
+test('an ordinary click never registers a watch and an in-window reorder commits on release', async t => {
+  const h = dragOutFixture(t)
+  await drainDragOutEffects()
+  h.press()
+  h.move(203)
+  h.up(203)
+  assert.deepEqual(h.commands, [])
+  h.press()
+  h.move(220)
+  const candidate = h.candidate()
+  h.up(220)
+  h.notice(candidate)
+  assert.deepEqual(h.order, ['commit layout'])
+  assert.ok(h.commands.some(([name]) => name === 'cancel_icon_drag_out_watch'))
+})
+
+for (const type of ['pointercancel', 'blur', 'keydown', 'visibilitychange']) {
+  test(`${type} cancels the native candidate before a late notice can hand off`, async t => {
+    const h = dragOutFixture(t)
+    await drainDragOutEffects()
+    h.press()
+    h.move(220)
+    const candidate = h.candidate()
+    await drainDragOutEffects()
+    if (type === 'visibilitychange') {
+      h.document.visibilityState = 'hidden'
+      h.document.emit(type)
+    } else {
+      h.window.emit(type, pointer({ key: 'Escape' }))
+    }
+    const [command, args] = h.commands.at(-1)
+    assert.equal(command, 'cancel_icon_drag_out_watch')
+    assert.equal(args.token, candidate.token)
+    assert.equal(h.viewport.hasPointerCapture(1), false)
+    h.notice(candidate)
+    assert.ok(!h.order.includes('OLE'))
+  })
+}
+
+test('disabling moveDroppedFiles disarms an existing native watch', async t => {
+  const h = dragOutFixture(t)
+  await drainDragOutEffects()
+  h.press()
+  h.move(230)
+  const candidate = h.candidate()
+  h.settingChanged(false)
+  h.notice(candidate)
+  assert.ok(h.commands.some(([name]) => name === 'cancel_icon_drag_out_watch'))
+  assert.deepEqual(h.order, [])
+})
 test('small pointer jitter still permits stationary background long press', t => {
   const h = fixture(t)
   h.down()

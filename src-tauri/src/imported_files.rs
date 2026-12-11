@@ -1,10 +1,19 @@
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri_plugin_store::StoreExt;
 use uuid::Uuid;
 
+mod destination;
+mod move_risk;
+
+use move_risk::move_risk;
+#[cfg(test)]
+use move_risk::APPROVED_STANDALONE_EXTENSIONS;
+
+static IMPORT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
 const IMPORTED_FILES_DIRECTORY_KEY: &str = "importedFilesDirectory";
 
 #[derive(Debug, Serialize)]
@@ -15,6 +24,8 @@ pub(crate) struct MoveReview {
     pub requires_confirmation: bool,
     pub reason: String,
     pub allowed: bool,
+    pub conflicting_name: Option<String>,
+    pub is_directory: bool,
 }
 
 pub(crate) fn default_directory() -> Result<PathBuf, String> {
@@ -40,6 +51,9 @@ pub(crate) fn configured_directory(app: &tauri::AppHandle) -> Result<PathBuf, St
 }
 
 pub(crate) fn set_directory(app: &tauri::AppHandle, value: &str) -> Result<String, String> {
+    let _guard = IMPORT_DIRECTORY_LOCK
+        .lock()
+        .map_err(|error| error.to_string())?;
     let value = value.trim();
     let (directory, stored) = if value.is_empty() {
         (default_directory()?, String::new())
@@ -86,9 +100,9 @@ fn writable_directory(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf, St
     check_uninstall(path)?;
     let cannot_write = |error| {
         format!(
-        "Cannot write to import directory {}: {error}. Choose a writable directory in Settings.",
-        display_path(path),
-    )
+            "Cannot write to import directory {}: {error}. Choose a writable directory in Settings.",
+            display_path(path),
+        )
     };
     fs::create_dir_all(path).map_err(cannot_write)?;
     reject_reparse_path(path)?;
@@ -110,7 +124,11 @@ pub(crate) fn default_directory_string() -> Result<String, String> {
     Ok(display_path(&default_directory()?))
 }
 
-pub(crate) fn review_source(app: &tauri::AppHandle, source: &str) -> Result<MoveReview, String> {
+pub(crate) fn review_source(
+    app: &tauri::AppHandle,
+    source: &str,
+    file_name: Option<&str>,
+) -> Result<MoveReview, String> {
     let trimmed = source.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower.starts_with("http://")
@@ -124,33 +142,67 @@ pub(crate) fn review_source(app: &tauri::AppHandle, source: &str) -> Result<Move
             requires_confirmation: false,
             reason: String::new(),
             allowed: false,
+            conflicting_name: None,
+            is_directory: false,
         });
     }
-    let source_path = Path::new(trimmed);
-    validate_local_path(source_path)?;
-    reject_reparse_path(source_path)?;
-    let source_path = fs::canonicalize(source_path)
-        .map_err(|error| format!("Cannot resolve source path {}: {error}", trimmed))?;
+    let _guard = IMPORT_DIRECTORY_LOCK
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let prepared = prepare_move(app, Path::new(trimmed))?;
+    let (target, conflicting_name) = destination::planned_destination(
+        &prepared.directory,
+        prepared.name()?,
+        prepared.is_directory,
+        file_name,
+    )?;
+    Ok(MoveReview {
+        source_path: display_path(&prepared.source),
+        target_path: display_path(&target),
+        requires_confirmation: prepared.risk.0,
+        reason: prepared.risk.1.to_string(),
+        allowed: true,
+        conflicting_name,
+        is_directory: prepared.is_directory,
+    })
+}
+
+struct PreparedMove {
+    source: PathBuf,
+    directory: PathBuf,
+    is_directory: bool,
+    risk: (bool, &'static str),
+}
+
+impl PreparedMove {
+    fn name(&self) -> Result<&std::ffi::OsStr, String> {
+        self.source
+            .file_name()
+            .ok_or_else(|| "The source path has no file name".to_string())
+    }
+}
+
+fn prepare_move(app: &tauri::AppHandle, source: &Path) -> Result<PreparedMove, String> {
+    validate_local_path(source)?;
+    reject_reparse_path(source)?;
+    let source =
+        fs::canonicalize(source).map_err(|error| format!("Cannot resolve source path: {error}"))?;
     let configured = configured_directory(app)?;
-    check_path_relationship(&source_path, &configured)?;
-    let destination_dir = writable_directory(app, &configured)?;
-    check_path_relationship(&source_path, &destination_dir)?;
-    let name = source_path
-        .file_name()
-        .ok_or("The source path has no file name")?;
-    let destination = unique_destination(&destination_dir, name)?;
-    let extension = source_path
+    check_path_relationship(&source, &configured)?;
+    let directory = writable_directory(app, &configured)?;
+    check_path_relationship(&source, &directory)?;
+    let is_directory = source.is_dir();
+    let extension = source
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let (requires_confirmation, reason) = move_risk(source_path.is_dir(), &extension);
-    Ok(MoveReview {
-        source_path: display_path(&source_path),
-        target_path: display_path(&destination),
-        requires_confirmation,
-        reason: reason.to_string(),
-        allowed: true,
+    let risk = move_risk(is_directory, &extension);
+    Ok(PreparedMove {
+        source,
+        directory,
+        is_directory,
+        risk,
     })
 }
 
@@ -159,7 +211,11 @@ pub(crate) fn move_source(
     source: &Path,
     expected_destination: &Path,
     confirmed: bool,
+    confirmed_reason: &str,
 ) -> Result<PathBuf, String> {
+    let _guard = IMPORT_DIRECTORY_LOCK
+        .lock()
+        .map_err(|error| error.to_string())?;
     let move_enabled = app
         .store(crate::storage_profile::settings_store_path())
         .ok()
@@ -169,24 +225,30 @@ pub(crate) fn move_source(
     if !move_enabled {
         return Err("Moving dropped files is disabled in Settings".to_string());
     }
-    let review = review_source(app, &source.to_string_lossy())?;
-    if !review.allowed || (review.requires_confirmation && !confirmed) {
+    let prepared = prepare_move(app, source)?;
+    if prepared.risk.0 && (!confirmed || confirmed_reason != prepared.risk.1) {
         return Err("This item cannot move without explicit move confirmation".to_string());
     }
-    let source = PathBuf::from(review.source_path);
-    let destination = PathBuf::from(review.target_path);
-    if destination != expected_destination {
-        return Err(format!(
-            "The import destination changed to {}. Review the new destination and retry.",
-            display_path(&destination)
-        ));
-    }
-    reject_reparse_tree(&source)?;
-    move_without_replacing(&source, &destination)?;
-    Ok(destination)
+    let destination = destination::revalidate_destination(
+        &prepared.directory,
+        prepared.name()?,
+        prepared.is_directory,
+        expected_destination,
+    )?;
+    reject_reparse_tree(&prepared.source)?;
+    move_without_replacing(&prepared.source, &destination)?;
+    Ok(PathBuf::from(display_path(&destination)))
 }
 
-fn validate_local_path(path: &Path) -> Result<(), String> {
+pub(crate) fn move_dropped_files_enabled(app: &tauri::AppHandle) -> bool {
+    app.store(crate::storage_profile::settings_store_path())
+        .ok()
+        .and_then(|store| store.get("moveDroppedFiles"))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false)
+}
+
+pub(crate) fn validate_local_path(path: &Path) -> Result<(), String> {
     use std::path::Component;
     let has_parent_or_stream = path.components().any(|component| match component {
         Component::ParentDir => true,
@@ -250,314 +312,7 @@ fn path_starts_with(path: &Path, base: &Path) -> bool {
     relative_to(path, base).is_some()
 }
 
-fn unique_destination(directory: &Path, name: &std::ffi::OsStr) -> Result<PathBuf, String> {
-    let stem = Path::new(name)
-        .file_stem()
-        .unwrap_or(name)
-        .to_string_lossy();
-    let extension = Path::new(name).extension().map(|ext| ext.to_string_lossy());
-    for index in 1..u32::MAX {
-        let candidate = if index == 1 {
-            directory.join(name)
-        } else if let Some(extension) = &extension {
-            directory.join(format!("{stem} ({index}).{extension}"))
-        } else {
-            directory.join(format!("{stem} ({index})"))
-        };
-        match fs::symlink_metadata(&candidate) {
-            Ok(_) => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
-            Err(error) => {
-                return Err(format!(
-                    "Cannot check import destination {}: {error}",
-                    display_path(&candidate)
-                ))
-            }
-        }
-    }
-    Err("Could not reserve a unique import file name".to_string())
-}
-
-const APPROVED_STANDALONE_EXTENSIONS: &[&str] = &[
-    "pps",
-    "pot",
-    "xlt",
-    "one",
-    "vsd",
-    "vsdx",
-    "pub",
-    "ott",
-    "fodt",
-    "fods",
-    "otp",
-    "ots",
-    "odg",
-    "otg",
-    "odf",
-    "odm",
-    "odb",
-    "sxw",
-    "stw",
-    "sxc",
-    "stc",
-    "sxi",
-    "sti",
-    "sxd",
-    "std",
-    "sxm",
-    "epub",
-    "djvu",
-    "dvi",
-    "ps",
-    "tex",
-    "bib",
-    "log",
-    "nfo",
-    "cfg",
-    "ini",
-    "conf",
-    "properties",
-    "yaml",
-    "yml",
-    "toml",
-    "json",
-    "xml",
-    "xsd",
-    "xsl",
-    "xslt",
-    "svg",
-    "mht",
-    "tif",
-    "tiff",
-    "avif",
-    "heic",
-    "heif",
-    "jp2",
-    "j2k",
-    "jxl",
-    "ppm",
-    "pgm",
-    "pbm",
-    "pnm",
-    "tga",
-    "pcx",
-    "ico",
-    "icns",
-    "dds",
-    "exr",
-    "hdr",
-    "ai",
-    "eps",
-    "otf",
-    "ttf",
-    "ttc",
-    "woff",
-    "woff2",
-    "pfb",
-    "pfa",
-    "afm",
-    "acfm",
-    "amfm",
-    "pfm",
-    "bdf",
-    "pcf",
-    "sfd",
-    "gpl",
-    "ase",
-    "acb",
-    "icc",
-    "icm",
-    "flac",
-    "ogg",
-    "oga",
-    "opus",
-    "m4a",
-    "aac",
-    "aiff",
-    "aif",
-    "aifc",
-    "wma",
-    "ape",
-    "wv",
-    "mpc",
-    "mid",
-    "midi",
-    "kar",
-    "mov",
-    "qt",
-    "m4v",
-    "webm",
-    "avi",
-    "wmv",
-    "mpg",
-    "mpeg",
-    "m2v",
-    "mts",
-    "m2ts",
-    "ts",
-    "mxf",
-    "vob",
-    "ogv",
-    "3gp",
-    "3g2",
-    "asf",
-    "flv",
-    "f4v",
-    "srt",
-    "vtt",
-    "ass",
-    "ssa",
-    "sub",
-    "sbv",
-    "smi",
-    "sami",
-    "dng",
-    "cr2",
-    "cr3",
-    "nef",
-    "nrw",
-    "arw",
-    "srf",
-    "sr2",
-    "raf",
-    "orf",
-    "rw2",
-    "pef",
-    "ptx",
-    "x3f",
-    "3fr",
-    "fff",
-    "iiq",
-    "kdc",
-    "dcr",
-    "mos",
-    "mrw",
-    "rwl",
-    "erf",
-    "mef",
-    "cap",
-    "eip",
-    "7z",
-    "zip",
-    "tar",
-    "gz",
-    "tgz",
-    "bz2",
-    "tbz",
-    "tbz2",
-    "xz",
-    "txz",
-    "zst",
-    "zstd",
-    "lz4",
-    "lz",
-    "lzip",
-    "lzma",
-    "br",
-    "cab",
-    "arj",
-    "lzh",
-    "lha",
-    "ace",
-    "arc",
-    "zoo",
-    "sit",
-    "sitx",
-    "sea",
-    "hqx",
-    "bin",
-    "uu",
-    "uue",
-    "xxe",
-    "yenc",
-    "par2",
-    "sfv",
-    "crc",
-    "md5",
-    "sha1",
-    "sha256",
-    "sha512",
-    "eml",
-    "msg",
-    "vcf",
-    "ics",
-];
-
-fn move_risk(is_directory: bool, extension: &str) -> (bool, &'static str) {
-    if is_directory {
-        return (true, "directory");
-    }
-    if matches!(
-        extension,
-        "exe"
-            | "com"
-            | "msi"
-            | "msp"
-            | "bat"
-            | "cmd"
-            | "ps1"
-            | "vbs"
-            | "js"
-            | "wsf"
-            | "reg"
-            | "scr"
-            | "msix"
-            | "appx"
-            | "py"
-            | "sh"
-    ) {
-        return (true, "program");
-    }
-    if matches!(
-        extension,
-        "lnk"
-            | "url"
-            | "doc"
-            | "docx"
-            | "docm"
-            | "dot"
-            | "dotx"
-            | "dotm"
-            | "xls"
-            | "xlsx"
-            | "xlsm"
-            | "xlsb"
-            | "xltx"
-            | "xltm"
-            | "ppt"
-            | "pptx"
-            | "pptm"
-            | "ppsx"
-            | "ppsm"
-            | "potx"
-            | "potm"
-            | "odt"
-            | "ods"
-            | "odp"
-            | "pdf"
-            | "rtf"
-            | "txt"
-            | "md"
-            | "csv"
-            | "tsv"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "bmp"
-            | "webp"
-            | "mp3"
-            | "wav"
-            | "mp4"
-            | "mkv"
-    ) || APPROVED_STANDALONE_EXTENSIONS.contains(&extension)
-    {
-        return (false, "standalone");
-    }
-    (true, "relatedFiles")
-}
-
-fn reject_reparse_path(path: &Path) -> Result<(), String> {
+pub(crate) fn reject_reparse_path(path: &Path) -> Result<(), String> {
     for ancestor in path
         .ancestors()
         .filter(|path| path.has_root())
@@ -578,7 +333,7 @@ fn reject_reparse_path(path: &Path) -> Result<(), String> {
                 return Err(format!(
                     "Cannot inspect path {}: {error}",
                     display_path(ancestor)
-                ))
+                ));
             }
         }
     }
@@ -679,7 +434,10 @@ fn move_with(
     }
     let metadata = fs::symlink_metadata(source).map_err(describe)?;
     if !metadata.is_file() {
-        return Err(format!("Cannot safely move directory {} across volumes. Choose a directory on the same volume, or keep the source in place.", display_path(source)));
+        return Err(format!(
+            "Cannot safely move directory {} across volumes. Choose a directory on the same volume, or keep the source in place.",
+            display_path(source)
+        ));
     }
     let parent = destination
         .parent()
@@ -780,13 +538,13 @@ fn move_path_platform(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    struct TestDirectory(PathBuf);
+    pub(crate) struct TestDirectory(pub(crate) PathBuf);
 
     impl TestDirectory {
-        fn new(label: &str) -> Self {
+        pub(crate) fn new(label: &str) -> Self {
             let path = std::env::temp_dir().join(format!("desktopgo-{label}-{}", Uuid::new_v4()));
             fs::create_dir(&path).expect("create isolated test directory");
             Self(path)

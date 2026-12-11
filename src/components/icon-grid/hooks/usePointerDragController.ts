@@ -54,6 +54,10 @@ export function usePointerDragController<
 
       const pending = pendingRef.current
       if (!pending || pending.pointerId !== event.pointerId) return
+      if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
+        abortPendingFnRef.current(event.pointerId)
+        return
+      }
       const distance = Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY)
       const action = resolvePendingDragMoveAction(pending, distance, pendingMoveTolerance)
       if (action === 'begin') {

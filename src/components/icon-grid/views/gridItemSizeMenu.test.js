@@ -117,6 +117,7 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
       },
       '@/components/ui/menu': menu,
       './FocusedItemMenu': { FocusedItemMenu: 'FocusedItemMenu' },
+      './IconDragOutMenuItem': { IconDragOutMenuItem: 'IconDragOutMenuItem' },
       '../icon-grid/views/GridItemSizeMenu': { GridItemSizeMenu: 'GridItemSizeMenu' },
     },
     { window: { setTimeout: callback => callback() } }
