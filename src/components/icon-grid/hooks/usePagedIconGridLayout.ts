@@ -477,7 +477,6 @@ export function usePagedIconGridLayout({
     }
   }, [
     columnWidth,
-    currentPage,
     dockEnabled,
     geometryKey,
     itemLayoutSignature,

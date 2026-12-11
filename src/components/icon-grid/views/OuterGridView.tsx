@@ -20,6 +20,7 @@ import { getPageAnchorEntries, type PageAnchorEntry } from '../domain/topLevelLa
 import type { PageSwipeVisual } from '../hooks/usePageSwipePreview'
 import { OuterGridPageLayer, type OuterGridPageData } from './OuterGridPageLayer'
 import { useOuterPageMotion } from '../hooks/useOuterPageMotion'
+import type { WheelPageMotion } from '../hooks/useWheelPageStep'
 import type { EdgePagingControl } from '../hooks/useEdgeAutoPaging'
 
 interface IconConfigLike {
@@ -93,6 +94,7 @@ interface OuterGridViewProps {
   hoverPage?: number | null
   onHoverPage?: (page: number | null) => void
   onSwitchPage?: (page: number) => void
+  wheelPageMotion?: WheelPageMotion
 }
 
 const EMPTY_SHARED_LAYOUT_IDS = new Set<string>()
@@ -161,6 +163,7 @@ export function OuterGridView({
   hoverPage,
   onHoverPage,
   onSwitchPage,
+  wheelPageMotion,
 }: OuterGridViewProps) {
   const currentPageData: OuterGridPageData = {
     page: currentPage,
@@ -182,7 +185,7 @@ export function OuterGridView({
     oldPageLayerRef,
     currentPageLayerRef,
     peekLayerRef,
-  } = useOuterPageMotion(currentPageData, gridWidth, edgePaging, pageSwipe)
+  } = useOuterPageMotion(currentPageData, gridWidth, edgePaging, pageSwipe, wheelPageMotion)
 
   const preview = pageSwipe?.preview
   const adjacentPages = useMemo(() => {

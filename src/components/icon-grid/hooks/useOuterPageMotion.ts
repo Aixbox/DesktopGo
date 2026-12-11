@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'framer-motion'
-import { COLOROS_MOTION } from '../constants'
+import { COLOROS_MOTION, WHEEL_PAGE_TRANSITION_MS } from '../constants'
 import { EDGE_PAGING } from '../domain/edgePagingPolicy'
 import { animatePageOffset, readPageOffset } from '../views/pageTranslationMotion'
 import type { OuterGridPageData } from '../views/OuterGridPageLayer'
 import type { EdgePagingControl } from './useEdgeAutoPaging'
 import type { PageSwipeVisual } from './usePageSwipePreview'
+import type { WheelPageMotion } from './useWheelPageStep'
 
 type Motion = ReturnType<typeof animatePageOffset>
 interface PageTransition {
@@ -25,7 +26,8 @@ export function useOuterPageMotion(
   data: OuterGridPageData,
   width: number,
   edge?: EdgePagingControl,
-  swipe?: PageSwipeVisual
+  swipe?: PageSwipeVisual,
+  wheel?: WheelPageMotion
 ) {
   const reduced = useReducedMotion() ?? false
   const previous = useRef(data)
@@ -45,6 +47,11 @@ export function useOuterPageMotion(
   const direction = edge?.state.target?.direction
   const takeHandoff = swipe?.takeHandoff
   const setPageTransitioning = swipe?.setPageTransitioning
+  const startWheelTransition = wheel?.startPageTransition
+  const completeWheelTransition = wheel?.completePageTransition
+  const cancelWheelTransition = wheel?.cancelPageTransition
+
+  useLayoutEffect(() => cancelWheelTransition, [cancelWheelTransition])
 
   useLayoutEffect(() => {
     if (previous.current.page !== data.page) {
@@ -54,6 +61,7 @@ export function useOuterPageMotion(
       const pitch =
         released?.width ?? (track?.offsetWidth || track?.getBoundingClientRect().width || width)
       const direction = (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1)
+      const wheelTransition = startWheelTransition?.(data.page) ?? false
       setMotionState({
         page: data.page,
         transition: {
@@ -61,17 +69,19 @@ export function useOuterPageMotion(
           toPage: data.page,
           offset: released?.offset ?? 0,
           distance: direction * pitch,
-          duration: released
-            ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
-            : data.dragContext === 'outer'
-              ? EDGE_PAGING.pageDuration
-              : COLOROS_MOTION.workspacePageSnapMs,
+          duration: wheelTransition
+            ? WHEEL_PAGE_TRANSITION_MS
+            : released
+              ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
+              : data.dragContext === 'outer'
+                ? EDGE_PAGING.pageDuration
+                : COLOROS_MOTION.workspacePageSnapMs,
         },
       })
       start?.(data.page)
     }
     previous.current = data
-  }, [data, start, takeHandoff, width])
+  }, [data, start, takeHandoff, width, startWheelTransition])
 
   useLayoutEffect(() => {
     setPageTransitioning?.(pageTransition !== null)
@@ -120,6 +130,7 @@ export function useOuterPageMotion(
         if (cancelled) return
         end?.(pageTransition.toPage)
         setMotionState({ page: pageTransition.toPage, transition: null })
+        completeWheelTransition?.()
       })
     })
     return () => {
@@ -127,7 +138,7 @@ export function useOuterPageMotion(
       if (completionFrame !== null) window.cancelAnimationFrame(completionFrame)
       motions.forEach(motion => motion.cancel())
     }
-  }, [pageTransition, reduced, end])
+  }, [pageTransition, reduced, end, completeWheelTransition])
 
   return {
     pageReady,

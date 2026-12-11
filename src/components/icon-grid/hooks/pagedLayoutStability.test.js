@@ -9,6 +9,7 @@ import { buildPersistedItemCoordinates } from '../domain/topLevelLayout.ts'
 import { getPageCountBySlots } from '../domain/slots.ts'
 import { getIconGridRowHeight, ICON_SIZE_CONFIG, WINDOW_SIZE_CONFIG } from '../../../types/index.ts'
 import { getPagedGridInsets, getPagedGridGeometrySuffix } from '../domain/pagedGridMetrics.ts'
+import { setLayoutPerformanceSink } from '../domain/layoutPerformance.ts'
 
 const source = readFileSync(new URL('./usePagedIconGridLayout.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, {
@@ -66,10 +67,23 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
     frames = new Map(),
     observers = new Set(),
     listeners = new Map()
-  const container = { clientWidth: 1120, clientHeight: 480 }
+  let width = 1120
+  let geometryReads = 0
+  const container = {
+    get clientWidth() {
+      geometryReads++
+      return width
+    },
+    set clientWidth(value) {
+      width = value
+    },
+    clientHeight: 480,
+  }
   const writes = []
   const renders = []
-  let cursor = 0,
+  let resizeObserverCreations = 0,
+    resizeObserverDisconnects = 0,
+    cursor = 0,
     dirty = true,
     frameId = 0,
     output
@@ -145,12 +159,14 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
     cancelAnimationFrame: id => frames.delete(id),
     ResizeObserver: class {
       constructor(callback) {
+        resizeObserverCreations++
         this.callback = callback
       }
       observe() {
         observers.add(this.callback)
       }
       disconnect() {
+        resizeObserverDisconnects++
         observers.delete(this.callback)
       }
     },
@@ -217,6 +233,9 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
       observers.forEach(callback => callback())
       listeners.get('resize')?.forEach(callback => callback())
     },
+    resizeObserverStats() {
+      return { resizeObserverCreations, resizeObserverDisconnects, geometryReads }
+    },
     dispose() {
       state.forEach(entry => entry?.cleanup?.())
     },
@@ -237,6 +256,27 @@ const snapshot = value =>
       value.columns
     ),
   })
+
+test('changing pages does not recreate layout observers or rerun page-geometry measurements', async t => {
+  const h = harness()
+  t.after(() => h.dispose())
+  await h.settle()
+  const measurements = []
+  const restoreSink = setLayoutPerformanceSink(sample => {
+    if (sample.phase === 'measure' && sample.metadata?.scope === 'paged') measurements.push(sample)
+  })
+  t.after(restoreSink)
+
+  const beforeObserverStats = h.resizeObserverStats()
+  const measurementCount = measurements.length
+  h.value.setCurrentPage(1)
+  await h.settle()
+  h.value.setCurrentPage(0)
+  await h.settle()
+
+  assert.deepEqual(h.resizeObserverStats(), beforeObserverStats)
+  assert.equal(measurements.length, measurementCount)
+})
 
 test('4K → 1080p → 4K preserves paged positions and causes no layout/history writes', async t => {
   const h = harness()

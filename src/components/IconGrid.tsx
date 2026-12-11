@@ -3,15 +3,7 @@ import { useWheelPageStep } from './icon-grid/hooks/useWheelPageStep'
 import { useMousePageSwipe } from './icon-grid/hooks/useMousePageSwipe'
 import { LayoutGroup } from 'framer-motion'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import {
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type WheelEvent as ReactWheelEvent,
-} from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { DesktopIcon } from '../types'
 import { getIconGridRowHeight, ICON_SIZE_CONFIG } from '../types'
 import { useIconStore } from '../stores/iconStore'
@@ -476,7 +468,11 @@ export function IconGrid({
   const pageCount = getPageCountBySlots(renderOrder, pageSize, layoutReady)
   usePageBounds(currentPage, pageCount, hoverPage, setCurrentPage, setHoverPage, currentPageRef)
 
-  const stepPageByWheelDelta = useWheelPageStep({
+  const wheelPageStep = useWheelPageStep({
+    enabled: layoutReady && !interactionLocked,
+    folderOpen: Boolean(openFolder),
+    dragContext: dragState?.context,
+    layoutResetToken,
     pageCount,
     currentPageRef,
     setCurrentPage,
@@ -493,21 +489,6 @@ export function IconGrid({
     dragRef,
     clearEdgeSwitchTimer,
   })
-
-  const handleWheelPageSwitch = (event: ReactWheelEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null
-    if (target?.closest('[data-dock]')) return
-
-    const isOuterDrag = dragState?.context === 'outer'
-    if (openFolder && !isOuterDrag) return
-    if (dragState && dragState.context !== 'outer') return
-
-    const primaryDelta =
-      Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-    if (Math.abs(primaryDelta) < 0.1) return
-    event.preventDefault()
-    stepPageByWheelDelta(primaryDelta, isOuterDrag)
-  }
 
   const handleDissolveFolder = (folderId: string) => {
     const result = dissolveFolderInTopLevelLayout(
@@ -634,14 +615,16 @@ export function IconGrid({
         aria-busy={!layoutReady}
         data-single-item-dragging={isSingleDragActive ? 'true' : 'false'}
         className="relative h-full w-full"
-        style={{
-          '--paged-grid-gutter': `${gridInsets.horizontal}px`,
-          paddingInline: 'var(--paged-grid-gutter)',
-          paddingTop: `var(--paged-grid-top, ${gridInsets.top}px)`,
-          paddingBottom: `var(--paged-grid-bottom, ${gridInsets.bottom}px)`,
-        } as CSSProperties}
+        style={
+          {
+            '--paged-grid-gutter': `${gridInsets.horizontal}px`,
+            paddingInline: 'var(--paged-grid-gutter)',
+            paddingTop: `var(--paged-grid-top, ${gridInsets.top}px)`,
+            paddingBottom: `var(--paged-grid-bottom, ${gridInsets.bottom}px)`,
+          } as CSSProperties
+        }
         {...mousePageSwipe.handlers}
-        onWheel={handleWheelPageSwitch}
+        onWheel={wheelPageStep.onWheel}
       >
         <DragAnnouncementLiveRegion
           dragState={dragState}
@@ -699,6 +682,7 @@ export function IconGrid({
             onToggleSelectIcon={toggleSelectIcon}
             onTilePointerDown={handleTilePointerDown}
             onTileClickCapture={handleTileClickCapture}
+            wheelPageMotion={wheelPageStep.motion}
             onOpenFolder={openFolderWithAnimation}
             onLaunchIcon={path => {
               void launchApp(path)
@@ -845,8 +829,6 @@ export function IconGrid({
         ) : null}
 
         {/* 布局预览的遮罩：挡住图标、Dock、文件夹弹层的所有指针事件。
-            必须留在根节点内部——滚轮翻页的 onWheel 挂在根上，遮罩放到外层
-            会把 wheel 拦在网格子树外面，剩按钮能翻、滚轮失效。
             顶部留 64px 给窗口控制按钮（最小化/关闭不是布局功能，得能按）；
             翻页按钮与指示器 z-[55] 在遮罩之上，点击照常可用。 */}
         {interactionLocked ? (

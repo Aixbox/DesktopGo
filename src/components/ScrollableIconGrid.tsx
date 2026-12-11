@@ -1,13 +1,6 @@
 import { useWheelPageStep } from './icon-grid/hooks/useWheelPageStep'
 import { LayoutGroup } from 'framer-motion'
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type WheelEvent as ReactWheelEvent,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DesktopIcon } from '../types'
 import { getIconGridLayoutRowHeight, getIconGridRowHeight, ICON_SIZE_CONFIG } from '../types'
 import { useIconStore } from '../stores/iconStore'
@@ -590,30 +583,17 @@ export function ScrollableIconGrid({
     launchpadGridViewMode === 'scroll' ? Math.max(1, scrollGroupCount) : layoutPageCount
   usePageBounds(currentPage, pageCount, hoverPage, setCurrentPage, setHoverPage, currentPageRef)
 
-  const stepPageByWheelDelta = useWheelPageStep({
+  const wheelPageStep = useWheelPageStep({
+    enabled: launchpadGridViewMode === 'paged',
+    folderOpen: Boolean(openFolder),
+    dragContext: dragState?.context,
+    layoutResetToken,
     pageCount,
     currentPageRef,
     setCurrentPage,
     clearEdgeSwitchTimer,
     clearOuterDragInteractionForPageSwitch,
   })
-
-  const handleWheelPageSwitch = (event: ReactWheelEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null
-    if (target?.closest('[data-dock]')) return
-
-    const isOuterDrag = dragState?.context === 'outer'
-    if (openFolder && !isOuterDrag) return
-    if (dragState && dragState.context !== 'outer') return
-    if (pageCount <= 1) return
-
-    const primaryDelta =
-      Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
-    if (Math.abs(primaryDelta) < 0.1) return
-    event.preventDefault()
-
-    stepPageByWheelDelta(primaryDelta, isOuterDrag)
-  }
 
   const {
     handleAddScrollGroup,
@@ -710,7 +690,7 @@ export function ScrollableIconGrid({
             ? 'scroll-grid-shell relative h-full w-full'
             : `relative h-full w-full overflow-x-clip px-16 pt-24 ${dockEnabled ? 'pb-40' : 'pb-12'}`
         }
-        onWheel={launchpadGridViewMode === 'paged' ? handleWheelPageSwitch : undefined}
+        onWheel={launchpadGridViewMode === 'paged' ? wheelPageStep.onWheel : undefined}
       >
         <DragAnnouncementLiveRegion
           dragState={dragState}
@@ -821,6 +801,7 @@ export function ScrollableIconGrid({
                 folderCreateTransitionTargetId={folderCreateTransitionTargetId}
                 hiddenOuterItemIds={mergedHiddenOuterItemIds}
                 highlightedOuterItemIds={importHighlightIds}
+                wheelPageMotion={wheelPageStep.motion}
                 previewFootprint={previewFootprint}
                 iconConfig={iconConfig}
                 selectionMode={selectionMode}
