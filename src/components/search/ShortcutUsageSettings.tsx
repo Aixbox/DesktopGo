@@ -65,6 +65,7 @@ export function ShortcutUsageSettings() {
   return (
     <SettingGroup title={translate('快捷入口排序')}>
       <ToggleRow
+        settingId="shortcut-ranking"
         title={translate('使用启动记录优化排序')}
         description={translate(
           '记录从搜索结果打开快捷入口的次数和最近启动时间；数据仅保存在本机。'

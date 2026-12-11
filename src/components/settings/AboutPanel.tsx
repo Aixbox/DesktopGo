@@ -200,7 +200,10 @@ export function AboutPanel() {
 
   return (
     <div className="space-y-8">
-      <section className="relative overflow-hidden rounded-card-lg border border-border/90 bg-gradient-to-br from-card via-muted to-background px-6 py-6 shadow-sm">
+      <section
+        data-setting-id="app-information"
+        className="relative overflow-hidden rounded-card-lg border border-border/90 bg-gradient-to-br from-card via-muted to-background px-6 py-6 shadow-sm"
+      >
         <div className="pointer-events-none absolute inset-0 opacity-70">
           <div className="absolute -right-12 top-0 h-36 w-36 rounded-full bg-blue-500/10 blur-3xl" />
           <div className="absolute bottom-0 left-0 h-28 w-28 rounded-full bg-emerald-500/10 blur-3xl" />

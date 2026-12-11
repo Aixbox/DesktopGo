@@ -141,6 +141,7 @@ export function AiSettingsPanel() {
       </div>
 
       <SettingCard
+        settingId="ai-model-connection"
         label={translate('模型接入配置')}
         desc={translate(
           'OpenAI 的 Base URL 可填写官方服务或兼容网关，协议按网关能力选择 Responses API 或 Chat Completions；Anthropic Claude 使用 Messages 流式接口。'
@@ -149,17 +150,19 @@ export function AiSettingsPanel() {
         <div className="space-y-3">
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">{translate('服务商')}</label>
-            <Select
-              value={config.provider}
-              onValueChange={value => updateProvider(value as AiConfig['provider'])}
-              options={AI_PROVIDERS.map(value => ({
-                value,
-                label: translate(value === 'openai' ? 'OpenAI' : 'Anthropic Claude'),
-              }))}
-            />
+            <div data-setting-id="ai-provider-control">
+              <Select
+                value={config.provider}
+                onValueChange={value => updateProvider(value as AiConfig['provider'])}
+                options={AI_PROVIDERS.map(value => ({
+                  value,
+                  label: translate(value === 'openai' ? 'OpenAI' : 'Anthropic Claude'),
+                }))}
+              />
+            </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div data-setting-id="ai-endpoint" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
               {translate('接口地址（Base URL）')}
             </label>
@@ -177,7 +180,7 @@ export function AiSettingsPanel() {
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div data-setting-id="ai-api-key" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">{translate('API Key')}</label>
             <Input
               type="password"
@@ -191,7 +194,7 @@ export function AiSettingsPanel() {
           </div>
 
           {config.provider === 'openai' ? (
-            <div className="space-y-1.5">
+            <div data-setting-id="ai-protocol" className="space-y-1.5">
               <label className="text-xs font-medium text-foreground/80">
                 {translate('OpenAI 请求协议')}
               </label>
@@ -211,7 +214,7 @@ export function AiSettingsPanel() {
             </div>
           ) : null}
 
-          <div className="space-y-1.5">
+          <div data-setting-id="ai-reasoning-effort" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
               {translate('思考程度')}
             </label>
@@ -238,7 +241,7 @@ export function AiSettingsPanel() {
             </p>
           </div>
 
-          <div className="space-y-1.5">
+          <div data-setting-id="ai-model" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
               {translate('模型名称')}
             </label>
@@ -252,7 +255,7 @@ export function AiSettingsPanel() {
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div data-setting-id="ai-custom-prompt" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
               {translate('自定义分类提示词（可选）')}
             </label>
@@ -281,6 +284,7 @@ export function AiSettingsPanel() {
       </SettingCard>
 
       <SettingCard
+        settingId="ai-category-knowledge"
         label={translate('图标分类知识库')}
         desc={translate(
           '整理图标时 AI 会参考这些「应用 → 分类」对应关系。内置条目可直接修改分类或删除（可恢复），与内置表同名的自定义条目优先生效；与提示词相互独立、即改即存。'

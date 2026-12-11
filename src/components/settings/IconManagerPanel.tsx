@@ -786,33 +786,40 @@ export function IconManagerPanel() {
         </div>
 
         <SettingGroup title={translate('删除图标时的源文件处理')}>
-          <ToggleRow
-            title={translate('删除图标时同时删除源文件')}
-            description={translate(
-              '对所有图标生效：删除图标（包括“新建”创建的和拖入导入的）都会将其指向的源文件移入回收站。'
-            )}
-            checked={deleteSourceFile}
-            onChange={handleDeleteSourceFileChange}
-            disabled={mutating}
-          />
-          <ToggleRow
-            title={translate('仅“新建”创建的图标：删除时同时删除源文件')}
-            description={
-              deleteSourceFile
-                ? translate('已由上方选项包含：所有图标的源文件都会被移入回收站。')
-                : deleteNewFileSource
-                  ? translate(
-                      '已开启：删除“新建”创建的图标时，其源文件会被移入回收站；拖入导入的图标不受影响。'
-                    )
-                  : translate('已关闭：删除“新建”创建的图标时仅从图标库移除，源文件保留在原位置。')
-            }
-            checked={deleteSourceFile || deleteNewFileSource}
-            onChange={handleDeleteNewFileSourceChange}
-            disabled={mutating || deleteSourceFile}
-          />
+          <div data-setting-id="delete-source-files-control">
+            <ToggleRow
+              title={translate('删除图标时同时删除源文件')}
+              description={translate(
+                '对所有图标生效：删除图标（包括“新建”创建的和拖入导入的）都会将其指向的源文件移入回收站。'
+              )}
+              checked={deleteSourceFile}
+              onChange={handleDeleteSourceFileChange}
+              disabled={mutating}
+            />
+          </div>
+          <div data-setting-id="delete-new-file-source-control">
+            <ToggleRow
+              title={translate('仅“新建”创建的图标：删除时同时删除源文件')}
+              description={
+                deleteSourceFile
+                  ? translate('已由上方选项包含：所有图标的源文件都会被移入回收站。')
+                  : deleteNewFileSource
+                    ? translate(
+                        '已开启：删除“新建”创建的图标时，其源文件会被移入回收站；拖入导入的图标不受影响。'
+                      )
+                    : translate(
+                        '已关闭：删除“新建”创建的图标时仅从图标库移除，源文件保留在原位置。'
+                      )
+              }
+              checked={deleteSourceFile || deleteNewFileSource}
+              onChange={handleDeleteNewFileSourceChange}
+              disabled={mutating || deleteSourceFile}
+            />
+          </div>
         </SettingGroup>
 
         <SettingCard
+          settingId="new-file-save-path"
           label={translate('新建文件保存路径')}
           desc={translate('右键“新建”创建的文件将保存到该目录；未设置时保存到桌面。')}
         >

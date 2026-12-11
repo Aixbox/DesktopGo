@@ -15,6 +15,12 @@ import { translate, useI18n } from '@/lib/i18n'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { UpdatePanel } from '@/components/settings/UpdatePanel'
 import { Logo } from '@/components/Logo'
+import { SettingsSearch } from '@/components/settings/SettingsSearch'
+import { locateSetting } from '@/components/settings/settingsSearchLocation'
+import type {
+  SettingsNavKey,
+  SettingsSearchResult,
+} from '@/components/settings/settingsSearchCatalog'
 import { SearchSettingsPanel } from '@/components/search/SearchSettingsPanel'
 import {
   Settings as SettingsIcon,
@@ -39,16 +45,7 @@ import {
   waitForWindowPersistentSync,
 } from '@/components/settings/windowPersistentSync'
 
-type NavItem =
-  | 'settings'
-  | 'search'
-  | 'iconManager'
-  | 'layoutLibrary'
-  | 'ai'
-  | 'update'
-  | 'about'
-
-const NAV_ITEMS: { key: NavItem; label: string; icon: ReactNode }[] = [
+const NAV_ITEMS: { key: SettingsNavKey; label: string; icon: ReactNode }[] = [
   { key: 'settings', label: '设置', icon: <SettingsIcon className="w-4 h-4" /> },
   { key: 'search', label: '搜索', icon: <Search className="w-4 h-4" /> },
   { key: 'iconManager', label: '图标库', icon: <Images className="w-4 h-4" /> },
@@ -58,7 +55,7 @@ const NAV_ITEMS: { key: NavItem; label: string; icon: ReactNode }[] = [
   { key: 'about', label: '关于', icon: <Info className="w-4 h-4" /> },
 ]
 
-const NAV_CONTENT_WIDTH: Record<NavItem, string> = {
+const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   settings: 'max-w-[1120px]',
   search: 'max-w-[1180px]',
   iconManager: 'max-w-[1240px]',
@@ -104,13 +101,16 @@ export function Settings() {
   const initialTab = useMemo(() => {
     const params = new URLSearchParams(window.location.search)
     const tab = params.get('tab')
-    return (tab &&
-      ['settings', 'search', 'iconManager', 'layoutLibrary', 'ai', 'update', 'about'].includes(tab)
-      ? tab
-      : 'settings') as NavItem
+    return NAV_ITEMS.find(item => item.key === tab)?.key ?? 'settings'
   }, [])
-  const [activeNav, setActiveNav] = useState<NavItem>(initialTab)
-  const openIconManager = useCallback(() => setActiveNav('iconManager'), [])
+  const [activeNav, setActiveNav] = useState(initialTab)
+  const [selectedSetting, setSelectedSetting] = useState<SettingsSearchResult | null>(null)
+  const settingsMainRef = useRef<HTMLElement>(null)
+  const navigate = useCallback((key: SettingsNavKey) => {
+    setSelectedSetting(null)
+    setActiveNav(key)
+  }, [])
+  const openIconManager = useCallback(() => navigate('iconManager'), [navigate])
   const [isMaximized, setIsMaximized] = useState(false)
   const isClosingRef = useRef(false)
   const shouldReturnToMainOnClose = useMemo(() => {
@@ -127,6 +127,13 @@ export function Settings() {
   )
 
   const activeNavItem = navItems.find(item => item.key === activeNav) ?? navItems[0]
+
+  useEffect(() => {
+    const main = settingsMainRef.current
+    if (main && selectedSetting?.navKey === activeNav) {
+      return locateSetting(main, selectedSetting.setting.id, selectedSetting.setting.fallbackId)
+    }
+  }, [activeNav, selectedSetting])
 
   const syncWindowState = useCallback(async () => {
     try {
@@ -251,11 +258,19 @@ export function Settings() {
         </div>
 
         <nav className="flex min-h-0 flex-1 flex-col px-3 py-3">
+          <SettingsSearch
+            onSelect={result => {
+              setSelectedSetting(result)
+              setActiveNav(result.navKey)
+            }}
+          />
           <ul className="flex flex-col gap-1">
             {navItems.map(item => (
               <li key={item.key}>
                 <button
-                  onClick={() => setActiveNav(item.key)}
+                  type="button"
+                  aria-current={activeNav === item.key ? 'page' : undefined}
+                  onClick={() => navigate(item.key)}
                   className={`settings-nav-item flex w-full items-center gap-2.5 rounded-menu-item border px-3 py-2 text-sm transition-colors cursor-pointer ${
                     activeNav === item.key
                       ? 'settings-nav-item-active border-transparent text-foreground font-medium'
@@ -302,7 +317,10 @@ export function Settings() {
         </header>
 
         <NativeScrollArea asChild>
-          <main className="settings-content-surface settings-main-scroll min-h-0 flex-1 overflow-y-auto rounded-tl-4xl border-l border-t border-border/80 bg-background px-6 py-6 xl:px-8">
+          <main
+            ref={settingsMainRef}
+            className="settings-content-surface settings-main-scroll min-h-0 flex-1 overflow-y-auto rounded-tl-4xl border-l border-t border-border/80 bg-background px-6 py-6 xl:px-8"
+          >
             <div className={cn('mx-auto w-full', NAV_CONTENT_WIDTH[activeNav])}>
               {activeNav === 'settings' && <GeneralSettingsPanel />}
               {activeNav === 'search' && (

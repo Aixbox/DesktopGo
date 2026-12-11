@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import ts from 'typescript'
+import { runInNewContext } from 'node:vm'
+
+const moduleSources = new Map([
+  [
+    'settingsSearchCatalog.ts',
+    await readFile(new URL('./settingsSearchCatalog.ts', import.meta.url), 'utf8'),
+  ],
+  [
+    'settingsSearchInteraction.ts',
+    await readFile(new URL('./settingsSearchInteraction.ts', import.meta.url), 'utf8'),
+  ],
+])
+const moduleCache = new Map()
+function loadModule(fileName) {
+  if (moduleCache.has(fileName)) return moduleCache.get(fileName)
+  const source = moduleSources.get(fileName)
+  assert.ok(source, `Missing in-memory module: ${fileName}`)
+  const exports = {}
+  const localRequire = specifier => {
+    assert.equal(specifier, './settingsSearchCatalog')
+    return loadModule('settingsSearchCatalog.ts')
+  }
+  runInNewContext(
+    ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS },
+    }).outputText,
+    { exports, require: localRequire }
+  )
+  moduleCache.set(fileName, exports)
+  return exports
+}
+
+const { findSettingsSearchResults, SETTINGS_SEARCH_CATALOG } = loadModule(
+  'settingsSearchCatalog.ts'
+)
+const { getSettingsSearchKeyAction } = loadModule('settingsSearchInteraction.ts')
+const readSource = relativePath =>
+  readFile(new URL(relativePath, import.meta.url), { encoding: 'utf-8' })
+
+test('settings search returns localized labels, owning pages, and stable targets', async () => {
+  const chineseMatch = findSettingsSearchResults('圆角', 'zh')
+  assert.equal(chineseMatch[0]?.setting.id, 'icon-corner-radius')
+  assert.equal(chineseMatch[0]?.navKey, 'settings')
+  assert.equal(findSettingsSearchResults('opacity', 'en')[0]?.setting.id, 'icon-opacity')
+
+  const catalogIds = SETTINGS_SEARCH_CATALOG.flatMap(section =>
+    section.settings.map(setting => setting.id)
+  )
+  assert.equal(new Set(catalogIds).size, catalogIds.length, 'setting target IDs must be unique')
+
+  const sourcePaths = [
+    '../../components/Settings.tsx',
+    '../ui/setting-components.tsx',
+    './GeneralSettingsPanel.tsx',
+    './AppearanceSettingsCards.tsx',
+    './ImportedFilesSettings.tsx',
+    '../../components/search/SearchSettingsPanel.tsx',
+    '../../components/search/BestMatchFolderSettings.tsx',
+    '../../components/search/ShortcutUsageSettings.tsx',
+    './IconManagerPanel.tsx',
+    './AiSettingsPanel.tsx',
+    './LayoutLibraryPanel.tsx',
+    './UpdatePanel.tsx',
+    './AboutPanel.tsx',
+  ]
+  const sources = await Promise.all(sourcePaths.map(readSource))
+  const combinedSource = sources.join('\n')
+  for (const setting of SETTINGS_SEARCH_CATALOG.flatMap(section => section.settings)) {
+    const matches = new RegExp(
+      `data-setting-id=["']${setting.id}["']|settingId=["']${setting.id}["']`
+    ).test(combinedSource)
+    const usesFallback =
+      setting.fallbackId &&
+      new RegExp(
+        `data-setting-id=["']${setting.fallbackId}["']|settingId=["']${setting.fallbackId}["']`
+      ).test(combinedSource)
+    assert.ok(matches || usesFallback, setting.id)
+  }
+})
+
+test('settings search supports English page and keyword matches and has an empty state', () => {
+  const englishMatch = findSettingsSearchResults('api key', 'en')
+  assert.equal(englishMatch[0]?.setting.id, 'ai-api-key')
+  assert.equal(englishMatch[0]?.navKey, 'ai')
+  assert.equal(findSettingsSearchResults('no matching setting', 'en').length, 0)
+  assert.equal(findSettingsSearchResults('   ', 'zh').length, 0)
+})
+
+test('settings search keyboard selection wraps, chooses, and dismisses', () => {
+  assert.deepEqual(
+    { ...getSettingsSearchKeyAction({ key: 'ArrowUp', activeIndex: 0, resultCount: 3 }) },
+    { action: 'move', activeIndex: 2 }
+  )
+  assert.deepEqual(
+    { ...getSettingsSearchKeyAction({ key: 'ArrowDown', activeIndex: 2, resultCount: 3 }) },
+    { action: 'move', activeIndex: 0 }
+  )
+  assert.equal(
+    getSettingsSearchKeyAction({ key: 'Enter', activeIndex: 0, resultCount: 0 }).action,
+    null
+  )
+  assert.equal(
+    getSettingsSearchKeyAction({ key: 'Enter', activeIndex: 0, resultCount: 1 }).action,
+    'choose'
+  )
+  assert.equal(
+    getSettingsSearchKeyAction({ key: 'Escape', activeIndex: 2, resultCount: 3 }).action,
+    'dismiss'
+  )
+})

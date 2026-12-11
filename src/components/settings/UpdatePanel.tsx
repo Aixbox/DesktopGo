@@ -302,7 +302,10 @@ export function UpdatePanel() {
     <div className="space-y-6">
       <div className="grid gap-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] xl:items-start">
         <div className="space-y-4">
-          <div className="rounded-card border border-border/80 bg-card p-4">
+          <div
+            data-setting-id="app-update"
+            className="rounded-card border border-border/80 bg-card p-4"
+          >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">{translate('应用更新')}</p>

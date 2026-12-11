@@ -148,24 +148,28 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
         <div className="space-y-6">
           <SettingGroup title={translate('基础交互')}>
             <ToggleRow
+              settingId="live-search"
               title={translate('实时搜索')}
               description={translate('输入时立即搜索。关闭后仅在按下 Enter 时触发搜索。')}
               checked={settings.liveOnType}
               onChange={next => void updateSetting('liveOnType', next)}
             />
             <ToggleRow
+              settingId="auto-select-first"
               title={translate('自动选中首个结果')}
               description={translate('返回新结果页时，自动聚焦到第一个结果。')}
               checked={settings.autoSelectFirst}
               onChange={next => void updateSetting('autoSelectFirst', next)}
             />
             <ToggleRow
+              settingId="open-on-enter"
               title={translate('回车打开结果')}
               description={translate('允许按 Enter 打开当前选中的结果。')}
               checked={settings.openOnEnter}
               onChange={next => void updateSetting('openOnEnter', next)}
             />
             <ToggleRow
+              settingId="open-on-double-click"
               title={translate('双击打开结果')}
               description={translate('允许通过鼠标双击打开结果项。')}
               checked={settings.openOnDoubleClick}
@@ -173,6 +177,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
             />
 
             <SettingCard
+              settingId="debounce"
               label={translate('防抖时间')}
               desc={translate('允许范围：50 - 500 毫秒。')}
             >
@@ -188,7 +193,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
           </SettingGroup>
 
           <SettingGroup title={translate('搜索策略')}>
-            <SettingCard label={translate('默认筛选器')}>
+            <SettingCard settingId="default-filter" label={translate('默认筛选器')}>
               <Select
                 value={settings.defaultFilter}
                 onValueChange={nextValue =>
@@ -199,7 +204,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
               />
             </SettingCard>
 
-            <SettingCard label={translate('默认排序')}>
+            <SettingCard settingId="default-sort" label={translate('默认排序')}>
               <Select
                 value={settings.sortBy}
                 onValueChange={nextValue => void updateSetting('sortBy', nextValue as SearchSort)}
@@ -209,6 +214,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
             </SettingCard>
 
             <SettingCard
+              settingId="max-results"
               label={translate('每页最大结果数')}
               desc={translate('允许范围：10 - 200。')}
             >
@@ -223,6 +229,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
             </SettingCard>
 
             <ToggleRow
+              settingId="remember-filter"
               title={translate('记住上次筛选器')}
               description={translate('保存最近一次使用的筛选器，并在下次启动时恢复。')}
               checked={settings.rememberLastFilter}
@@ -242,24 +249,28 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
 
           <SettingGroup title={translate('匹配与筛选')}>
             <ToggleRow
+              settingId="match-path"
               title={translate('匹配路径')}
               description={translate('让关键字匹配包含完整路径片段。')}
               checked={settings.matchPath}
               onChange={next => void updateSetting('matchPath', next)}
             />
             <ToggleRow
+              settingId="match-case"
               title={translate('区分大小写')}
               description={translate('使用区分大小写的匹配方式。')}
               checked={settings.matchCase}
               onChange={next => void updateSetting('matchCase', next)}
             />
             <ToggleRow
+              settingId="regex"
               title={translate('正则表达式')}
               description={translate('将关键字按正则表达式语法处理。')}
               checked={settings.regex}
               onChange={next => void updateSetting('regex', next)}
             />
             <ToggleRow
+              settingId="whole-word"
               title={translate('全字匹配')}
               description={translate('只匹配完整单词。')}
               checked={settings.matchWholeWord}
@@ -269,6 +280,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
 
           <SettingGroup title={translate('运行时')}>
             <ToggleRow
+              settingId="auto-start-runtime"
               title={translate('自动连接运行时')}
               description={translate('自动检测并连接已安装的 Everything 运行时。')}
               checked={settings.autoStartRuntime}

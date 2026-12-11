@@ -199,6 +199,7 @@ export function BestMatchFolderSettings({
   return (
     <SettingGroup title={translate('最佳匹配目录')}>
       <SettingCard
+        settingId="best-match-folders"
         label={translate('目录清单')}
         desc={translate(
           '「最佳匹配」会整体读取这些目录，因此 vscode 这类词首缩写也能命中 Visual Studio Code；它们里的内容在下方结果列表里也会靠前。开始菜单、桌面、快速启动只是预设，可以改路径、改层数、停用或删除。'
@@ -284,6 +285,7 @@ export function BestMatchFolderSettings({
       </SettingCard>
 
       <SettingCard
+        settingId="registered-apps"
         label={translate('注册应用')}
         desc={translate(
           '收录注册表 App Paths 里的应用与商店应用（UWP/MSIX）。它们不生成快捷方式，目录清单扫不到；关掉后最佳匹配只看上方清单和图标库。'
@@ -296,6 +298,7 @@ export function BestMatchFolderSettings({
       </SettingCard>
 
       <SettingCard
+        settingId="catalog-file-types"
         label={translate('收录的文件类型')}
         desc={translate(
           '只有勾上的类型才会进最佳匹配。默认是「点了会打开东西」的那些；勾上「全部」就会收录所有文件类型。'

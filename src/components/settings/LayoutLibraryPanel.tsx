@@ -115,7 +115,7 @@ export function LayoutLibraryPanel() {
 
   return (
     <div className="space-y-8">
-      <section aria-labelledby="settings-layout-library-heading">
+      <section data-setting-id="saved-layouts" aria-labelledby="settings-layout-library-heading">
         <div className="mb-4 border-b border-border/70 pb-3">
           <h2 id="settings-layout-library-heading" className="text-base font-semibold">
             {translate('布局库')}
@@ -199,7 +199,7 @@ export function LayoutLibraryPanel() {
         </div>
       </section>
 
-      <section aria-labelledby="settings-layout-history-heading">
+      <section data-setting-id="layout-history" aria-labelledby="settings-layout-history-heading">
         <div className="mb-3 flex items-center gap-2 border-b border-border/70 pb-3">
           <History className="h-4 w-4 text-muted-foreground" />
           <h2 id="settings-layout-history-heading" className="text-base font-semibold">

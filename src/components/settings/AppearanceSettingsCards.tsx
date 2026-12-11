@@ -494,6 +494,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   return (
     <>
       <SettingCard
+        settingId="accent-color"
         label={translate('主题色')}
         desc={translate('选择用于主要按钮、选中状态和聚焦框的强调色。')}
       >
@@ -546,7 +547,10 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
           </Button>
         </div>
 
-        <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-3">
+        <div
+          data-setting-id="selected-foreground-tone"
+          className="flex items-center justify-between gap-4 border-t border-border/70 pt-3"
+        >
           <div className="min-w-0 space-y-0.5">
             <p className="text-sm font-medium text-foreground">{translate('选中态前景色')}</p>
             <p className="text-xs leading-5 text-muted-foreground">
@@ -568,6 +572,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
       </SettingCard>
 
       <SettingCard
+        settingId="folder-material"
         label={translate('启动台材质')}
         desc={translate(
           '统一设置文件夹、Dock 栏和顶部搜索框的材质。柔雾实时模糊背景，并叠加半透明底色。'
@@ -587,6 +592,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
       </SettingCard>
 
       <SettingCard
+        settingId="custom-background"
         label={translate('自定义背景')}
         desc={translate('选择 JPG、PNG 或 WebP 图片，应用会压缩后保存在本机。')}
       >
@@ -680,7 +686,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
         </div>
 
         <div className="space-y-3 border-t border-border/70 pt-3">
-          <div className="space-y-1.5">
+          <div data-setting-id="background-overlay" className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-3">
               <p className="text-sm font-medium text-foreground">{translate('蒙版浓度')}</p>
               <Button
@@ -712,7 +718,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
             />
           </div>
 
-          <div className="space-y-1.5">
+          <div data-setting-id="background-blur" className="space-y-1.5">
             <p className="text-sm font-medium text-foreground">{translate('背景模糊')}</p>
             <p className="text-xs leading-5 text-muted-foreground">
               {translate('只模糊背景图，不影响图标和面板。')}
@@ -728,7 +734,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4">
+          <div data-setting-id="label-tone" className="flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">{translate('图标标题颜色')}</p>
               <p className="text-xs leading-5 text-muted-foreground">
@@ -749,7 +755,10 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 border-t border-border/70 pt-3">
+        <div
+          data-setting-id="auto-extract-accent"
+          className="flex items-center justify-between gap-4 border-t border-border/70 pt-3"
+        >
           <div className="min-w-0 space-y-0.5">
             <p className="text-sm font-medium text-foreground">{translate('自动提取主题色')}</p>
             <p className="text-xs leading-5 text-muted-foreground">

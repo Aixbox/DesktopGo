@@ -552,6 +552,12 @@
   box-shadow: inset 0 0 0 1px var(--settings-nav-active-border);
 }
 
+.settings-search-highlight {
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 70%, transparent);
+  transition: box-shadow 180ms ease-out;
+}
+
 .settings-nav-item:not(.settings-nav-item-active):hover {
   background-color: var(--settings-nav-hover);
 }

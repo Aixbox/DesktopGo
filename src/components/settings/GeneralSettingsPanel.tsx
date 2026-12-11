@@ -534,7 +534,7 @@ export function GeneralSettingsPanel() {
           </p>
         </div>
         <SettingGroup>
-          <SettingCard label={translate('界面语言')}>
+          <SettingCard settingId="language" label={translate('界面语言')}>
             <SegmentedControl
               ariaLabel={translate('界面语言')}
               options={LANGUAGE_OPTIONS.map(option => ({
@@ -546,7 +546,7 @@ export function GeneralSettingsPanel() {
             />
           </SettingCard>
 
-          <SettingCard label={translate('主题模式')}>
+          <SettingCard settingId="theme-mode" label={translate('主题模式')}>
             <SegmentedControl
               ariaLabel={translate('主题模式')}
               options={THEME_OPTIONS.map(option => ({
@@ -573,7 +573,7 @@ export function GeneralSettingsPanel() {
           </p>
         </div>
         <SettingGroup>
-          <SettingCard label={translate('图标大小')}>
+          <SettingCard settingId="icon-size" label={translate('图标大小')}>
             <SegmentedControl
               ariaLabel={translate('图标大小')}
               options={ICON_SIZE_OPTIONS.map(option => ({
@@ -586,6 +586,7 @@ export function GeneralSettingsPanel() {
           </SettingCard>
 
           <SettingCard
+            settingId="icon-corner-radius"
             label={translate('图标圆角')}
             desc={translate('调整图标画面的圆角比例，文件夹缩略图会同比例变化。')}
           >
@@ -600,6 +601,7 @@ export function GeneralSettingsPanel() {
           </SettingCard>
 
           <SettingCard
+            settingId="icon-opacity"
             label={translate('图标不透明度')}
             desc={translate('只调整图标画面的透明度，不影响名称和点击区域。')}
           >
@@ -613,7 +615,7 @@ export function GeneralSettingsPanel() {
             />
           </SettingCard>
 
-          <SettingCard label={translate('窗口大小')}>
+          <SettingCard settingId="window-mode" label={translate('窗口大小')}>
             <SegmentedControl
               ariaLabel={translate('窗口大小')}
               options={WINDOW_MODE_OPTIONS.map(option => ({
@@ -625,7 +627,7 @@ export function GeneralSettingsPanel() {
             />
           </SettingCard>
 
-          <SettingCard label={translate('标题行数')}>
+          <SettingCard settingId="title-lines" label={translate('标题行数')}>
             <SegmentedControl
               ariaLabel={translate('标题行数')}
               options={TITLE_LINE_OPTIONS.map(option => ({
@@ -638,6 +640,7 @@ export function GeneralSettingsPanel() {
           </SettingCard>
 
           <ToggleRow
+            settingId="dock-enabled"
             title={translate('显示 Dock 栏')}
             description={
               dockEnabled
@@ -661,6 +664,7 @@ export function GeneralSettingsPanel() {
         </div>
         <SettingGroup>
           <ToggleRow
+            settingId="window-persistent"
             title={translate('窗口常驻')}
             description={
               windowPersistentEnabled
@@ -675,6 +679,7 @@ export function GeneralSettingsPanel() {
             onChange={handleWindowPersistent}
           />
           <ToggleRow
+            settingId="desktop-tile"
             title={translate('桌面磁贴')}
             description={
               desktopTileEnabled
@@ -710,6 +715,7 @@ export function GeneralSettingsPanel() {
         </div>
         <SettingGroup>
           <ToggleRow
+            settingId="launch-on-startup"
             title={translate('开机自启')}
             description={
               launchOnStartupEnabled
@@ -722,6 +728,7 @@ export function GeneralSettingsPanel() {
           />
 
           <SettingCard
+            settingId="launchpad-shortcut"
             label={translate('打开启动台快捷键')}
             desc={translate(
               '修改唤起启动台的全局快捷键。录制支持 Ctrl、Alt、Shift；像 Ctrl+Space 这种可能被系统或输入法拦截的组合，可以直接手动输入。'
@@ -800,6 +807,7 @@ export function GeneralSettingsPanel() {
           </SettingCard>
 
           <SettingCard
+            settingId="launchpad-open-focus"
             label={translate('打开启动台时默认焦点')}
             desc={translate('选择唤起启动台后，默认把输入焦点放到搜索栏，还是仅显示主界面。')}
           >
