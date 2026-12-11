@@ -2,12 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getSetting } from '@/lib/settingsStore'
 import { translate } from '@/lib/i18n'
 import { deriveIconEntryName } from '@/lib/iconManager'
 import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
-import type { AddIconDialogDraft } from '../icons/AddIconDialog'
+import type { AddIconDialogDraft } from '../icons/addIconDialogState'
+import {
+  buildDroppedCreateInput,
+  chooseDroppedFileMove,
+  getDroppedMoveDestination,
+  needsDroppedMoveChoice,
+  reviewDroppedFile,
+  type DropMovePlan,
+} from './droppedFileMove'
 
 const NATIVE_FILE_DRAG_EVENT = 'desktopgo://native-file-drag'
 
@@ -33,6 +42,8 @@ export type DroppedIconDraft = AddIconDialogDraft & {
   selected: boolean
   preview: string
   previewLoading: boolean
+  movePlan?: DropMovePlan
+  importError?: string
 }
 
 export interface LaunchpadImportPlacementRequest {
@@ -62,6 +73,7 @@ export function useLaunchpadIconImportController({
   const [isExternalDragActive, setIsExternalDragActive] = useState(false)
   const [isImportingDrop, setIsImportingDrop] = useState(false)
   const [pendingDropDrafts, setPendingDropDrafts] = useState<DroppedIconDraft[]>([])
+  const [singleDrop, setSingleDrop] = useState<DroppedIconDraft | null>(null)
   const [editingDropIndex, setEditingDropIndex] = useState<number | null>(null)
   const [editingIcon, setEditingIcon] = useState<DesktopIcon | null>(null)
   const [addIconInitialDraft, setAddIconInitialDraft] = useState<AddIconDialogDraft | null>(null)
@@ -89,6 +101,7 @@ export function useLaunchpadIconImportController({
       pendingAddIconKeySetRef.current = new Set(icons.map(buildIconSelectionKey))
       pendingAddTargetGroupIdRef.current = targetGroupId
       setAddIconInitialDraft(null)
+      setSingleDrop(null)
       setEditingDropIndex(null)
       setEditingIcon(null)
       setAddIconDialogOpen(true)
@@ -125,6 +138,7 @@ export function useLaunchpadIconImportController({
           iconText: editRequestedIcon.icon_text ?? '',
           iconTextColor: editRequestedIcon.icon_text_color || undefined,
         })
+        setSingleDrop(null)
         setEditingDropIndex(null)
         setEditingIcon(editRequestedIcon)
         setAddIconDialogOpen(true)
@@ -187,7 +201,7 @@ export function useLaunchpadIconImportController({
   )
 
   const prepareDroppedPaths = useCallback(
-    (items: NativeFileDragItem[]) => {
+    async (items: NativeFileDragItem[]) => {
       const uniqueItems = Array.from(
         new Map(
           items
@@ -218,16 +232,27 @@ export function useLaunchpadIconImportController({
         preview: '',
         previewLoading: true,
       }))
-      if (drafts.length === 1) {
+      const moveEnabled = await getSetting('moveDroppedFiles').catch(() => false)
+      const reviewedDrafts = moveEnabled
+        ? await Promise.all(
+            drafts.map(async draft => ({ ...draft, movePlan: await reviewDroppedFile(draft.key) }))
+          )
+        : drafts
+      if (dropPreviewRequestRef.current !== requestId) return
+      const draft = reviewedDrafts[0]
+      if (reviewedDrafts.length === 1 && !needsDroppedMoveChoice(draft)) {
         pendingAddIconKeySetRef.current = new Set(icons.map(buildIconSelectionKey))
-        setAddIconInitialDraft(drafts[0])
+        pendingAddTargetGroupIdRef.current = undefined
+        setSingleDrop(draft)
+        setAddIconInitialDraft(draft)
+        setEditingIcon(null)
         setEditingDropIndex(null)
         setAddIconDialogOpen(true)
         return
       }
-      setPendingDropDrafts(drafts)
+      setPendingDropDrafts(reviewedDrafts)
       void Promise.all(
-        drafts.map(async draft => {
+        reviewedDrafts.map(async draft => {
           try {
             const preview = await invoke<string>('get_drag_preview_icon', {
               path: draft.targetPath,
@@ -252,6 +277,51 @@ export function useLaunchpadIconImportController({
     },
     [icons]
   )
+
+  const handleCreateDroppedEntry = useCallback(
+    async (draft: AddIconDialogDraft) => {
+      if (!singleDrop) throw new Error('Missing dropped item')
+      const input = buildDroppedCreateInput(draft, singleDrop.key, singleDrop.movePlan)
+      try {
+        return await invoke<ImportDroppedPathsResult>('create_icon_entry', { input })
+      } catch (error) {
+        if ('moveSourceFile' in input) {
+          setSingleDrop(null)
+          setAddIconDialogOpen(false)
+          setPendingDropDrafts([
+            { ...singleDrop, ...draft, previewLoading: false, importError: String(error) },
+          ])
+        }
+        throw error
+      }
+    },
+    [singleDrop]
+  )
+
+  const refreshDroppedMove = useCallback(async (key: string) => {
+    const movePlan = await reviewDroppedFile(key)
+    setPendingDropDrafts(current =>
+      current.map(draft => (draft.key === key ? { ...draft, movePlan } : draft))
+    )
+  }, [])
+
+  const chooseDropMove = useCallback((key: string, choice: 'move' | 'keep') => {
+    setPendingDropDrafts(current =>
+      current.map(draft =>
+        draft.key === key && draft.movePlan
+          ? { ...draft, movePlan: chooseDroppedFileMove(draft.movePlan, choice) }
+          : draft
+      )
+    )
+  }, [])
+
+  const chooseSingleDropMove = useCallback((choice: 'move' | 'keep') => {
+    setPendingDropDrafts(current =>
+      current.length === 1 && current[0].movePlan
+        ? [{ ...current[0], movePlan: chooseDroppedFileMove(current[0].movePlan, choice) }]
+        : current
+    )
+  }, [])
 
   const handleEditDroppedDraft = useCallback(
     (index: number) => {
@@ -319,44 +389,57 @@ export function useLaunchpadIconImportController({
     if (nextOpen) return
     pendingAddTargetGroupIdRef.current = undefined
     setAddIconInitialDraft(null)
+    setSingleDrop(null)
     setEditingDropIndex(null)
     setEditingIcon(null)
   }, [])
 
   const handleConfirmDroppedImport = useCallback(async () => {
     const selectedDrafts = pendingDropDrafts.filter(draft => draft.selected)
-    if (selectedDrafts.length === 0 || isImportingDrop) return
+    if (
+      selectedDrafts.length === 0 ||
+      selectedDrafts.some(needsDroppedMoveChoice) ||
+      isImportingDrop
+    )
+      return
+    if (pendingDropDrafts.length === 1 && !selectedDrafts[0].importError) {
+      const draft = selectedDrafts[0]
+      pendingAddIconKeySetRef.current = new Set(icons.map(buildIconSelectionKey))
+      pendingAddTargetGroupIdRef.current = undefined
+      setPendingDropDrafts([])
+      setSingleDrop(draft)
+      setAddIconInitialDraft(draft)
+      setEditingIcon(null)
+      setEditingDropIndex(null)
+      setAddIconDialogOpen(true)
+      return
+    }
     setIsImportingDrop(true)
     try {
       const previousIconKeySet = new Set(icons.map(buildIconSelectionKey))
       const result = { imported_count: 0, duplicate_count: 0, invalid_count: 0 }
-      const failedKeys = new Set<string>()
+      const failed = new Map<string, string>()
       for (const draft of selectedDrafts) {
         try {
           const itemResult = await invoke<ImportDroppedPathsResult>('create_icon_entry', {
-            input: {
-              displayName: draft.displayName,
-              targetPath: draft.targetPath,
-              launchArguments: draft.launchArguments,
-              workingDirectory: draft.workingDirectory,
-              customIconPath: draft.customIconPath,
-              websiteIconBase64: draft.websiteIconBase64,
-              generatedIconBase64: draft.generatedIconBase64,
-              iconSource: draft.iconSource ?? 'target',
-              iconColor: draft.iconColor ?? 'none',
-              iconText: draft.iconText ?? '',
-              iconTextColor: draft.iconTextColor ?? '',
-            },
+            input: buildDroppedCreateInput(draft, draft.key, draft.movePlan),
           })
           result.imported_count += itemResult.imported_count
           result.duplicate_count += itemResult.duplicate_count
           result.invalid_count += itemResult.invalid_count
+          if (itemResult.invalid_count > 0) failed.set(draft.key, translate('目标路径无效'))
         } catch (error) {
-          console.error('Failed to import dropped item:', error)
-          failedKeys.add(draft.key)
+          failed.set(draft.key, String(error))
           result.invalid_count += 1
         }
       }
+      setPendingDropDrafts(current =>
+        current.flatMap(draft => {
+          const importError = failed.get(draft.key)
+          if (importError) return [{ ...draft, importError }]
+          return draft.selected ? [] : [draft]
+        })
+      )
       await fetchIcons()
       if (result.imported_count > 0) {
         const nextIcons = useIconStore.getState().icons
@@ -380,15 +463,12 @@ export function useLaunchpadIconImportController({
       }
       if (result.imported_count > 0) toast.success(message, options)
       else toast.info(message, options)
-      if (failedKeys.size > 0) {
-        setPendingDropDrafts(current => current.filter(draft => failedKeys.has(draft.key)))
+      if (failed.size > 0) {
         toast.error(translate('部分项目未能导入，未完成的项目已保留，请检查后重试。'), {
           key: 'launchpad-import-drop-error',
           title: translate('启动台'),
           duration: 8000,
         })
-      } else {
-        setPendingDropDrafts([])
       }
     } catch (error) {
       console.error('Failed to import dropped paths:', error)
@@ -419,7 +499,9 @@ export function useLaunchpadIconImportController({
         return
       }
       setIsExternalDragActive(false)
-      prepareDroppedPaths(items)
+      if (!isImportingDrop && !addIconDialogOpen && pendingDropDrafts.length === 0) {
+        void prepareDroppedPaths(items)
+      }
     }
     void getCurrentWindow()
       .onDragDropEvent(event => {
@@ -447,11 +529,18 @@ export function useLaunchpadIconImportController({
       unlisten?.()
       unlistenNative?.()
     }
-  }, [isImportingDrop, prepareDroppedPaths])
+  }, [addIconDialogOpen, isImportingDrop, pendingDropDrafts.length, prepareDroppedPaths])
 
+  const dialogDrop =
+    singleDrop ?? (editingDropIndex === null ? null : pendingDropDrafts[editingDropIndex])
   return {
     addIconDialogOpen,
     addIconInitialDraft,
+    plannedTargetPath: dialogDrop ? getDroppedMoveDestination(dialogDrop) : undefined,
+    chooseDropMove,
+    chooseSingleDropMove,
+    createDroppedEntry: singleDrop ? handleCreateDroppedEntry : undefined,
+    refreshDroppedMove,
     dismissPendingDrop: () => setPendingDropDrafts([]),
     editingDropIndex,
     editingIcon,

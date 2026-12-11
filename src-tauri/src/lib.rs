@@ -10,6 +10,7 @@ mod everything;
 #[cfg(windows)]
 mod foreground_app;
 mod icons;
+mod imported_files;
 mod launcher_catalog;
 mod launchpad_shortcut;
 mod layout_db;
@@ -48,18 +49,20 @@ use commands::{
     close_settings_window, create_icon_entry, create_new_file, create_settings_window,
     delete_icons, delete_layout_version, extract_website_icon, fetch_wallpaper_feed,
     fetch_wallpaper_image, get_complete_search_snapshot, get_custom_icon_source,
-    get_default_launcher_folders, get_desktop_tile_enabled, get_drag_preview_icon,
-    get_icon_edit_source, get_icon_manager_items, get_icons, get_launch_on_startup_enabled,
-    get_launcher_catalog, get_layout_payload, get_layout_payloads, get_layout_version,
+    get_default_imported_files_directory, get_default_launcher_folders, get_desktop_tile_enabled,
+    get_drag_preview_icon, get_icon_edit_source, get_icon_manager_items, get_icons,
+    get_imported_files_directory, get_launch_on_startup_enabled, get_launcher_catalog,
+    get_layout_payload, get_layout_payloads, get_layout_version,
     get_main_window_always_on_top_enabled, get_running_app_states, get_search_preview,
     get_search_result_icons, get_search_runtime_status, get_updater_configuration_status,
     hide_icons, import_app_entries, import_dropped_paths, install_app_update, launch_app,
     list_layout_versions, load_background_original, notify_main_window_ready,
     open_wallpaper_viewer, optimize_icon_image, record_search_result_run, rename_icon_entry,
-    rename_layout_version, save_background_original, save_layout_version, scan_installed_apps,
-    scan_invalid_icons, search_files, set_desktop_tile_enabled, set_layout_payload,
-    set_layout_payloads, set_main_window_always_on_top_enabled, set_main_window_position,
-    set_window_mode, show_shell_context_menu, start_main_window_drag, start_search_runtime,
+    rename_layout_version, review_dropped_file_move, save_background_original, save_layout_version,
+    scan_installed_apps, scan_invalid_icons, search_files, set_desktop_tile_enabled,
+    set_imported_files_directory, set_layout_payload, set_layout_payloads,
+    set_main_window_always_on_top_enabled, set_main_window_position, set_window_mode,
+    show_shell_context_menu, start_main_window_drag, start_search_runtime,
     sync_window_persistent_state, toggle_window, unhide_icons, update_icon_entry,
     update_launch_on_startup_enabled, update_launchpad_shortcut,
 };
@@ -187,6 +190,7 @@ fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
 }
 
 /// 注册供前端调用的 Tauri 命令。
+#[expect(clippy::too_many_lines, reason = "Tauri IPC 命令集中在同一个声明式注册表")]
 fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         toggle_window,
@@ -206,6 +210,10 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         import_app_entries,
         scan_installed_apps,
         create_new_file,
+        get_imported_files_directory,
+        get_default_imported_files_directory,
+        set_imported_files_directory,
+        review_dropped_file_move,
         update_icon_entry,
         rename_icon_entry,
         extract_website_icon,
@@ -263,7 +271,6 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         ai_organize_record_apply,
         fetch_wallpaper_feed,
         fetch_wallpaper_image,
-        // 宏会为每个命令生成独立分支，保持列表清晰并由函数拆分控制行数。
         save_background_original,
         load_background_original,
         clear_background_original,

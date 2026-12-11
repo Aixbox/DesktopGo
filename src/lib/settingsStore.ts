@@ -78,6 +78,8 @@ type SettingKey =
   | 'deleteIconSourceFile'
   | 'createFileTargetDir'
   | 'deleteNewFileSource'
+  | 'moveDroppedFiles'
+  | 'importedFilesDirectory'
 type ExtendedSettingKey = SettingKey
 
 type SettingValueMap = {
@@ -113,9 +115,11 @@ type SettingValueMap = {
   deleteIconSourceFile: boolean
   createFileTargetDir: string
   deleteNewFileSource: boolean
+  moveDroppedFiles: boolean
+  importedFilesDirectory: string
 }
 
-const SETTINGS_STORE_VERSION = 17
+const SETTINGS_STORE_VERSION = 18
 const SETTINGS_VERSION_KEY = 'settingsVersion'
 const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'iconSize',
@@ -147,6 +151,8 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'deleteIconSourceFile',
   'createFileTargetDir',
   'deleteNewFileSource',
+  'moveDroppedFiles',
+  'importedFilesDirectory',
 ]
 
 const DEFAULT_SETTINGS: SettingValueMap = {
@@ -179,6 +185,8 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   deleteIconSourceFile: false,
   createFileTargetDir: '',
   deleteNewFileSource: true,
+  moveDroppedFiles: false,
+  importedFilesDirectory: '',
 }
 
 const SETTINGS_STORE_PATH = import.meta.env.DEV ? 'dev/settings.json' : 'settings.json'
@@ -268,6 +276,8 @@ const validators: {
   deleteIconSourceFile: (value): value is boolean => typeof value === 'boolean',
   createFileTargetDir: (value): value is string => typeof value === 'string',
   deleteNewFileSource: (value): value is boolean => typeof value === 'boolean',
+  moveDroppedFiles: (value): value is boolean => typeof value === 'boolean',
+  importedFilesDirectory: (value): value is string => typeof value === 'string',
 }
 
 async function migrateStore(): Promise<void> {

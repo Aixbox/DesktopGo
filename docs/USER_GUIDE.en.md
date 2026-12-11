@@ -188,7 +188,9 @@ Available actions:
 - Hide, show, or remove library items
 - Run AI organization or reset the layout
 
-The icon library only requires importing and managing items; there are no storage directories or sync tasks to maintain.
+By default, dragging a local item into the Icon Library creates or copies a DesktopGo-managed Windows `.lnk` under `icon-library-entries` in the local app data directory. The source stays in its original location. The library lets you change the display icon, title, launch arguments, and working directory independently. With the default settings, removing an item from the library also keeps the source file.
+
+To move dropped local items, enable **Move source files on drop** under **Settings → General**. The setting shows the destination, which defaults to `Imported Files` inside the installation directory. Shortcuts (`.lnk`, `.url`) and common documents such as Word, Excel, PowerPoint, and PDF files move when you submit the import. A shortcut's target stays in its original location. Programs, installers, scripts, folders, and other files that may depend on nearby resources require extra confirmation. You can also choose to keep the source in place and import it. After a successful move and import, DesktopGo tells Windows to refresh the source and destination folders.
 
 ### 📐 Layout Library
 

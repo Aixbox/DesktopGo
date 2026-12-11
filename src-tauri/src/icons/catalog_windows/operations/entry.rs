@@ -307,6 +307,9 @@ mod tests {
             icon_text: String::new(),
             icon_text_color: String::new(),
             origin: String::new(),
+            move_source_file: false,
+            source_move_confirmed: false,
+            source_move_destination: String::new(),
         }
     }
 

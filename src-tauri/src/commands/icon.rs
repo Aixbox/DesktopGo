@@ -70,6 +70,33 @@ pub fn create_icon_entry(
     icons::create_icon_entry(app_handle, input)
 }
 
+#[tauri::command]
+pub fn get_imported_files_directory(app_handle: tauri::AppHandle) -> Result<String, String> {
+    let path = crate::imported_files::configured_directory(&app_handle)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn get_default_imported_files_directory() -> Result<String, String> {
+    crate::imported_files::default_directory_string()
+}
+
+#[tauri::command]
+pub fn set_imported_files_directory(
+    app_handle: tauri::AppHandle,
+    path: String,
+) -> Result<String, String> {
+    crate::imported_files::set_directory(&app_handle, &path)
+}
+
+#[tauri::command]
+pub fn review_dropped_file_move(
+    app_handle: tauri::AppHandle,
+    path: String,
+) -> Result<crate::imported_files::MoveReview, String> {
+    crate::imported_files::review_source(&app_handle, &path)
+}
+
 /// 「快捷导入」：扫描已安装应用并标注重复状态。COM 解析与目录枚举都可能有
 /// 秒级开销，放到阻塞线程池避免卡住主线程。
 #[tauri::command]

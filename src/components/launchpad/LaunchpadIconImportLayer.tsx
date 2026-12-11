@@ -3,6 +3,8 @@ import { Check, Download, FileIcon, Pencil, RefreshCw, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
+import { DropMoveReviewFields } from './DropMoveReviewFields'
+import { needsDroppedMoveChoice } from './droppedFileMove'
 import type { LaunchpadIconImportController } from './useLaunchpadIconImportController'
 
 const AddIconDialog = lazy(() =>
@@ -17,6 +19,10 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
   const {
     addIconDialogOpen,
     addIconInitialDraft,
+    chooseDropMove,
+    chooseSingleDropMove,
+    createDroppedEntry,
+    refreshDroppedMove,
     dismissPendingDrop,
     editingDropIndex,
     editingIcon,
@@ -29,11 +35,15 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
     isExternalDragActive,
     isImportingDrop,
     pendingDropDrafts,
+    plannedTargetPath,
     toggleDroppedDraft,
   } = controller
   const showDropLayer =
     isExternalDragActive || (pendingDropDrafts.length > 0 && editingDropIndex === null)
   const selectedCount = pendingDropDrafts.filter(draft => draft.selected).length
+  const needsMoveChoice = pendingDropDrafts.some(
+    draft => draft.selected && needsDroppedMoveChoice(draft)
+  )
 
   return (
     <>
@@ -149,6 +159,21 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
                         </div>
                       ))}
                     </div>
+                    <div className="mt-2 space-y-3">
+                      {pendingDropDrafts.map(draft => (
+                        <DropMoveReviewFields
+                          key={draft.key}
+                          draft={draft}
+                          disabled={isImportingDrop}
+                          onChoose={choice =>
+                            pendingDropDrafts.length === 1
+                              ? chooseSingleDropMove(choice)
+                              : chooseDropMove(draft.key, choice)
+                          }
+                          onRefresh={() => refreshDroppedMove(draft.key)}
+                        />
+                      ))}
+                    </div>
                   </div>
                 </NativeScrollArea>
 
@@ -164,7 +189,7 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
                   </Button>
                   <Button
                     type="submit"
-                    disabled={isImportingDrop || selectedCount === 0}
+                    disabled={isImportingDrop || selectedCount === 0 || needsMoveChoice}
                     className="min-w-0 flex-1 sm:flex-none"
                   >
                     {isImportingDrop ? (
@@ -190,6 +215,8 @@ export function LaunchpadIconImportLayer({ controller }: LaunchpadIconImportLaye
             onOpenChange={handleAddIconDialogOpenChange}
             onCreated={handleIconCreated}
             initialDraft={addIconInitialDraft}
+            plannedTargetPath={plannedTargetPath}
+            createEntry={createDroppedEntry}
             onSubmitDraft={
               editingIcon
                 ? handleSaveIconEdit

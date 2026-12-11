@@ -1,4 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use crate::imported_files;
 
 use crate::icons::models::{
     CreateIconEntryInput, IconSnapshot, ImportDroppedPathsResult, SnapshotIconItem,
@@ -6,7 +9,8 @@ use crate::icons::models::{
 
 use super::super::image::{build_custom_icon_path, build_data_icon_path};
 use super::super::item::{
-    build_scanned_item_from_path, build_snapshot_item, set_automatic_target_icon_cache,
+    build_scanned_item_from_path, build_snapshot_item, has_extension,
+    set_automatic_target_icon_cache,
 };
 use super::super::source::IconSource;
 use super::super::storage::{
@@ -16,13 +20,22 @@ use super::super::storage::{
 use super::entry::{create_managed_shortcut, has_duplicate_entry, NormalizedIconEntry};
 use super::import::icon_entry_dir_windows;
 
+static CREATE_ENTRY_LOCK: Mutex<()> = Mutex::new(());
+
 pub(in crate::icons) fn create_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: CreateIconEntryInput,
 ) -> Result<ImportDroppedPathsResult, String> {
-    let entry = NormalizedIconEntry::from_create(&input)?;
+    let _guard = CREATE_ENTRY_LOCK
+        .lock()
+        .map_err(|error| error.to_string())?;
+    let mut entry = NormalizedIconEntry::from_create(&input)?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
-    if has_duplicate_entry(&snapshot, None, &entry) {
+    let moving =
+        input.move_source_file && !entry.writes_direct_snapshot() && entry.origin == "import";
+    if has_duplicate_entry(&snapshot, None, &entry)
+        || (moving && snapshot_references_source(&snapshot, &entry.source_path))
+    {
         return Ok(ImportDroppedPathsResult {
             imported_count: 0,
             duplicate_count: 1,
@@ -30,19 +43,54 @@ pub(in crate::icons) fn create_icon_entry_windows(
         });
     }
 
-    let destination_path = create_destination(app_handle, &entry)?;
+    let moved = if moving {
+        // Resolve metadata paths while the original paths are still available.
+        let original =
+            std::fs::canonicalize(&entry.source_path).map_err(|error| error.to_string())?;
+        let working_directory = relative_metadata_path(&entry.working_directory, &original);
+        let custom_icon = relative_metadata_path(&entry.custom_icon_path, &original);
+        let destination = imported_files::move_source(
+            app_handle,
+            &entry.source_path,
+            Path::new(&input.source_move_destination),
+            input.source_move_confirmed,
+        )?;
+        if let Some(path) = working_directory {
+            entry.working_directory = imported_files::display_path(&destination.join(path));
+        }
+        if let Some(path) = custom_icon {
+            entry.custom_icon_path = imported_files::display_path(&destination.join(path));
+        }
+        entry.source_path = destination.clone();
+        Some((original, destination))
+    } else {
+        None
+    };
+
+    let mut destination_path = None;
     let mut created_icon = None;
-    if let Err(error) = write_created_entry(
-        app_handle,
-        entry,
-        destination_path.as_deref(),
-        &mut created_icon,
-    ) {
+    let result = (|| {
+        if moving {
+            entry.scanned_item = build_scanned_item_from_path(&entry.source_path)
+                .ok_or_else(|| "Could not read moved source".to_string())?;
+        }
+        destination_path = create_destination(app_handle, &entry, moving)?;
+        write_created_entry(
+            app_handle,
+            entry,
+            destination_path.as_deref(),
+            &mut created_icon,
+        )
+    })();
+    if let Err(error) = result {
         remove_destination(destination_path.as_deref());
         if let Some(icon) = created_icon {
             let _ = remove_cached_icon_file(app_handle, &icon);
         }
-        return Err(error);
+        return Err(rollback_moved_source(error, moved));
+    }
+    if let Some((original, destination)) = moved {
+        imported_files::notify_source_moved(&original, &destination);
     }
     Ok(ImportDroppedPathsResult {
         imported_count: 1,
@@ -140,6 +188,9 @@ pub(in crate::icons) fn create_icon_entries_windows(
         return Ok(result);
     }
 
+    let _guard = CREATE_ENTRY_LOCK
+        .lock()
+        .map_err(|error| error.to_string())?;
     let entry_dir = icon_entry_dir_windows(app_handle)?;
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
     let mut next_display_order = max_snapshot_display_order(&snapshot);
@@ -181,15 +232,58 @@ pub(in crate::icons) fn create_icon_entries_windows(
     Ok(result)
 }
 
+fn snapshot_references_source(snapshot: &IconSnapshot, source: &Path) -> bool {
+    let Ok(source) = std::fs::canonicalize(source) else {
+        return false;
+    };
+    snapshot.icons.iter().any(|item| {
+        [&item.path, &item.target_path]
+            .into_iter()
+            .any(|candidate| {
+                Path::new(candidate).is_absolute()
+                    && relative_metadata_path(candidate, &source)
+                        .is_some_and(|relative| relative.as_os_str().is_empty())
+            })
+    })
+}
+
+fn relative_metadata_path(value: &str, source: &Path) -> Option<PathBuf> {
+    if value.is_empty() {
+        return None;
+    }
+    let path = std::fs::canonicalize(value).ok()?;
+    imported_files::relative_to(&path, source)
+}
+
 fn create_destination(
     app_handle: &tauri::AppHandle,
     entry: &NormalizedIconEntry,
+    moving: bool,
 ) -> Result<Option<PathBuf>, String> {
-    if entry.writes_direct_snapshot() {
+    // Use the moved shortcut directly if its original launch options can be kept.
+    // The existing managed shortcut path applies any overrides to a copy.
+    let use_moved_shortcut = moving
+        && (has_extension(&entry.source_path, "lnk") || has_extension(&entry.source_path, "url"))
+        && entry.launch_arguments.is_empty()
+        && entry.working_directory.is_empty();
+    if entry.writes_direct_snapshot() || use_moved_shortcut {
         Ok(None)
     } else {
         let entry_dir = icon_entry_dir_windows(app_handle)?;
         create_managed_shortcut(&entry_dir, entry).map(Some)
+    }
+}
+
+fn rollback_moved_source(error: String, moved: Option<(PathBuf, PathBuf)>) -> String {
+    let Some((original, destination)) = moved else {
+        return error;
+    };
+    match imported_files::move_without_replacing(&destination, &original) {
+        Ok(()) => format!(
+            "{error}. The source was restored to {}.",
+            imported_files::display_path(&original)
+        ),
+        Err(recovery) => format!("{error}. The source could not be restored: {recovery}"),
     }
 }
 

@@ -174,6 +174,12 @@ pub struct CreateIconEntryInput {
     pub icon_text: String,
     #[serde(default)]
     pub icon_text_color: String,
+    #[serde(default)]
+    pub move_source_file: bool,
+    #[serde(default)]
+    pub source_move_confirmed: bool,
+    #[serde(default)]
+    pub source_move_destination: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -51,6 +51,7 @@ import {
 } from './shortcut'
 import { setSkipReturnToMainOnClose, trackWindowPersistentSync } from './windowPersistentSync'
 import { AppearanceSettingsCards } from './AppearanceSettingsCards'
+import { ImportedFilesSettings } from './ImportedFilesSettings'
 
 const ICON_SIZE_OPTIONS: { label: string; value: IconSize }[] = [
   { label: '大图标', value: 'large' },
@@ -684,6 +685,17 @@ export function GeneralSettingsPanel() {
             disabled={desktopTileBusy}
             onChange={handleDesktopTile}
           />
+        </SettingGroup>
+      </section>
+
+      <section aria-labelledby="settings-import-heading">
+        <div className="mb-4 border-b border-border/70 pb-3">
+          <h2 id="settings-import-heading" className="text-base font-semibold">
+            {translate('拖入导入')}
+          </h2>
+        </div>
+        <SettingGroup>
+          <ImportedFilesSettings />
         </SettingGroup>
       </section>
 

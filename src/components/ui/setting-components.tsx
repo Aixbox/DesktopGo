@@ -37,14 +37,16 @@ export function SettingGroup({ title, children }: SettingGroupProps) {
 interface SettingCardProps {
   label: string
   desc?: string
+  settingId?: string
   children: ReactNode
 }
 
-export function SettingCard({ label, desc, children }: SettingCardProps) {
+export function SettingCard({ label, desc, settingId, children }: SettingCardProps) {
   const grouped = useContext(SettingGroupContext)
 
   return (
     <div
+      data-setting-id={settingId}
       className={
         grouped
           ? 'space-y-3 px-4 py-3.5'
@@ -96,6 +98,7 @@ export function SwitchButton({ checked, onChange, disabled = false }: SwitchButt
 interface ToggleRowProps {
   title: string
   description: string
+  settingId?: string
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean
@@ -104,6 +107,7 @@ interface ToggleRowProps {
 export function ToggleRow({
   title,
   description,
+  settingId,
   checked,
   onChange,
   disabled = false,
@@ -112,6 +116,7 @@ export function ToggleRow({
 
   return (
     <div
+      data-setting-id={settingId}
       className={`flex min-h-20 items-center justify-between gap-4 px-4 py-3.5 ${
         grouped ? '' : 'rounded-card border border-border/80 bg-card'
       }`}

@@ -70,7 +70,9 @@ interface AddIconDialogProps {
   onOpenChange: (open: boolean) => void
   onCreated?: (entry: AddIconDialogCreatedEntry) => void | Promise<void>
   initialDraft?: AddIconDialogDraft | null
+  plannedTargetPath?: string
   onSubmitDraft?: (draft: AddIconDialogDraft) => void | Promise<void>
+  createEntry?: (draft: AddIconDialogDraft) => Promise<ImportIconsResult>
 }
 
 export function AddIconDialog(props: AddIconDialogProps) {
@@ -82,7 +84,9 @@ function AddIconDialogSession({
   onOpenChange,
   onCreated,
   initialDraft = null,
+  plannedTargetPath,
   onSubmitDraft,
+  createEntry,
 }: AddIconDialogProps) {
   useI18n()
   const initialState = createAddIconDialogInitialState(initialDraft)
@@ -530,13 +534,7 @@ function AddIconDialogSession({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const normalizedTargetPath =
-      entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
-    const displayName =
-      name.trim() ||
-      (entryKind === 'website'
-        ? deriveWebsiteName(normalizedTargetPath)
-        : deriveIconEntryName(normalizedTargetPath))
+    const displayName = effectiveName
     if (
       !displayName ||
       !normalizedTargetPath ||
@@ -598,11 +596,9 @@ function AddIconDialogSession({
         return
       }
 
-      const result = await invoke<ImportIconsResult>('create_icon_entry', {
-        input: {
-          ...draft,
-        },
-      })
+      const result = createEntry
+        ? await createEntry(draft)
+        : await invoke<ImportIconsResult>('create_icon_entry', { input: draft })
 
       if (result.duplicate_count > 0) {
         toast.info(translate('图标库中已经存在相同目标。'), {
@@ -612,7 +608,10 @@ function AddIconDialogSession({
         return
       }
 
-      await onCreated?.({ displayName, targetPath: normalizedTargetPath })
+      await onCreated?.({
+        displayName,
+        targetPath: displayedMoveDestination ?? normalizedTargetPath,
+      })
       toast.success(translate('“{name}”已添加到图标库。', { name: displayName }), {
         key: 'add-icon-dialog-submit',
         title: translate('添加图标'),
@@ -635,6 +634,10 @@ function AddIconDialogSession({
 
   const normalizedTargetPath =
     entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
+  const displayedMoveDestination =
+    entryKind === 'app' && normalizedTargetPath === initialDraft?.targetPath.trim()
+      ? plannedTargetPath
+      : undefined
   const effectiveName =
     name.trim() ||
     (entryKind === 'website'
@@ -680,9 +683,11 @@ function AddIconDialogSession({
               {translate(onSubmitDraft ? '编辑图标信息' : '添加图标')}
             </h2>
             <p id={descriptionId} className="text-xs leading-5 text-muted-foreground">
-              {entryKind === 'website'
-                ? translate('输入网页地址并提取站点图标。')
-                : translate('选择目标后会自动生成名称和图标；需要时可继续配置高级启动选项。')}
+              {displayedMoveDestination
+                ? translate('确认导入时会移动到所示位置。可点击「选择目标」改选其他文件。')
+                : entryKind === 'website'
+                  ? translate('输入网页地址并提取站点图标。')
+                  : translate('选择目标后会自动生成名称和图标；需要时可继续配置高级启动选项。')}
             </p>
           </div>
           <Button
@@ -749,7 +754,8 @@ function AddIconDialogSession({
                         <Input
                           id={targetInputId}
                           ref={targetInputRef}
-                          value={targetPath}
+                          value={displayedMoveDestination ?? targetPath}
+                          readOnly={Boolean(displayedMoveDestination)}
                           onChange={event => updateTargetPath(event.target.value)}
                           placeholder={translate('输入程序、快捷方式、文件或文件夹路径')}
                           disabled={submitting}
