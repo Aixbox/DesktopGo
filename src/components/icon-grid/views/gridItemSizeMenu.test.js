@@ -111,6 +111,7 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
       '@/stores/iconStore': {
         useIconStore: () => ({
           iconContextMenuMode: 'custom',
+          invalidIcons: {},
           showShellContextMenu: value => systemCalls.push(value),
         }),
       },

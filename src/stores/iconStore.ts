@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import type {
   DesktopIcon,
   IconContextMenuMode,
+  InvalidIconEntry,
   IconMutationTarget,
   IconSize,
   LaunchpadGridViewMode,
@@ -27,12 +28,15 @@ import { waitForWindowGeometrySync } from '../lib/windowGeometry'
 export { buildIconSelectionKey }
 
 let windowModeRequest = 0
+let iconSnapshotRevision = 0
+let invalidScanRequest = 0
 
 const resolveSelectableIconKeySet = (icons: DesktopIcon[]) =>
   new Set(icons.map(icon => buildIconSelectionKey(icon)))
 
 interface IconStore {
   icons: DesktopIcon[]
+  invalidIcons: Record<string, InvalidIconEntry>
   loading: boolean
   error: string | null
   iconSize: IconSize
@@ -50,6 +54,7 @@ interface IconStore {
   renameTriggerPath: string | null
   editRequestedIcon: DesktopIcon | null
   fetchIcons: () => Promise<void>
+  scanInvalidIcons: () => Promise<void>
   launchApp: (path: string) => Promise<void>
   setIconSize: (size: IconSize) => void
   setIconCornerRadius: (radius: number) => void
@@ -81,6 +86,7 @@ interface IconStore {
 
 export const useIconStore = create<IconStore>((set, get) => ({
   icons: [],
+  invalidIcons: {},
   loading: false,
   error: null,
   iconSize: 'medium',
@@ -99,6 +105,8 @@ export const useIconStore = create<IconStore>((set, get) => ({
   editRequestedIcon: null,
 
   fetchIcons: async () => {
+    const revision = ++iconSnapshotRevision
+    invalidScanRequest += 1
     if (get().icons.length === 0) {
       set({ loading: true, error: null })
     }
@@ -108,6 +116,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
       const icons = await invoke<DesktopIcon[]>('get_icons', {
         iconSize: iconSizeValue,
       })
+      if (revision !== iconSnapshotRevision) return
       const iconKeySet = new Set(icons.map(icon => buildIconSelectionKey(icon)))
       const { selectedIconKeys, selectionMode } = get()
       const nextSelectedKeys = selectedIconKeys.filter(key => iconKeySet.has(key))
@@ -118,12 +127,31 @@ export const useIconStore = create<IconStore>((set, get) => ({
         selectedIconKeys: nextSelectedKeys,
         selectionMode,
       })
+      void get().scanInvalidIcons()
     } catch (e) {
+      if (revision !== iconSnapshotRevision) return
       set({ error: String(e), loading: false })
     }
   },
 
+  scanInvalidIcons: async () => {
+    const revision = iconSnapshotRevision
+    const request = ++invalidScanRequest
+    try {
+      const invalidIcons = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
+      if (revision !== iconSnapshotRevision || request !== invalidScanRequest) return
+      set({ invalidIcons: Object.fromEntries(invalidIcons.map(icon => [icon.id, icon])) })
+    } catch (error) {
+      console.error('Failed to scan invalid icons:', error)
+    }
+  },
+
   launchApp: async (path: string) => {
+    const normalizedPath = path.trim().toLocaleLowerCase()
+    const invalidIcon = Object.values(get().invalidIcons).some(
+      icon => icon.path.trim().toLocaleLowerCase() === normalizedPath
+    )
+    if (invalidIcon) throw new Error('Cannot open an invalid icon')
     // 先收起启动台再启动：唤起已在运行的程序要等它的窗口出来，让启动台一直盖在前面会显得很慢。
     await invoke('toggle_window')
     try {
@@ -328,6 +356,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
     try {
       const selectedVerb = await invoke<string | null>('show_shell_context_menu', {
         path: icon.shell_path || icon.path,
+        iconId: icon.id,
       })
       if (selectedVerb === null) {
         return

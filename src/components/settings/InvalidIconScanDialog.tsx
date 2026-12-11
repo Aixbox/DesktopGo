@@ -1,37 +1,59 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { AlertTriangle, CheckCircle2, RefreshCw, SearchX, Trash2, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  SearchX,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { useToast } from '@/components/ui/toast'
-import type { IconMutationTarget, InvalidIconEntry } from '@/types'
+import { IconArtwork } from '@/components/icon-grid/views/IconArtwork'
+import { resolveInvalidIconArtwork } from '@/components/settings/invalidIconScanArtwork'
+import type { IconManagerItem, IconMutationTarget, InvalidIconEntry } from '@/types'
 
 interface InvalidIconScanDialogProps {
   /** 主列表处于其它操作流程时禁用扫描与删除。 */
   disabled: boolean
   hasIcons: boolean
-  /** 删除完成后回调：面板负责刷新图标库并通知主窗口。 */
+  /** 设置页已加载的图标及其缓存图像。 */
+  icons: IconManagerItem[]
+  /** 图标库发生变更后刷新列表并通知主窗口。 */
   onRemoved: () => Promise<void>
 }
 
 /** 「扫描失效图标」触发按钮 + 结果弹窗：多选勾选后批量移出图标库。 */
-export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: InvalidIconScanDialogProps) {
+export function InvalidIconScanDialog({
+  disabled,
+  hasIcons,
+  icons,
+  onRemoved,
+}: InvalidIconScanDialogProps) {
   const toast = useToast()
   const [scanning, setScanning] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [changingVisibility, setChangingVisibility] = useState(false)
   const [open, setOpen] = useState(false)
   const [results, setResults] = useState<InvalidIconEntry[]>([])
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const iconsById = useMemo(() => new Map(icons.map(icon => [icon.id, icon])), [icons])
 
   const invalidIconKey = (icon: InvalidIconEntry) => icon.id
   const selectedKeySet = new Set(selectedKeys)
   const selectedCount = results.filter(icon => selectedKeySet.has(invalidIconKey(icon))).length
   const allSelected = results.length > 0 && selectedCount === results.length
+  const selectedIcons = results.filter(icon => selectedKeySet.has(invalidIconKey(icon)))
+  const allHidden = selectedIcons.length > 0 && selectedIcons.every(icon => icon.hidden)
 
   const handleScan = async () => {
-    if (scanning || deleting) return
+    if (scanning || deleting || changingVisibility) return
     setScanning(true)
     try {
       const scanResults = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
@@ -54,11 +76,11 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
     )
   }
 
-  const handleDeleteSelected = async () => {
+  const handleRemoveSelected = async () => {
     const targets: IconMutationTarget[] = results
       .filter(icon => selectedKeySet.has(invalidIconKey(icon)))
       .map(icon => ({ id: icon.id }))
-    if (targets.length === 0 || deleting) return
+    if (targets.length === 0 || deleting || changingVisibility) return
 
     const confirmed = window.confirm(
       translate('确定将选中的 {count} 个失效图标移出图标库吗？不会删除原始文件。', {
@@ -69,7 +91,10 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
 
     setDeleting(true)
     try {
-      const affected = await invoke<number>('delete_icons', { targets })
+      const affected = await invoke<number>('delete_icons', {
+        targets,
+        preserveSourceFiles: true,
+      })
       toast.success(translate('已移出 {count} 个失效图标。', { count: affected }), {
         key: 'icon-library-invalid-delete',
         title: translate('图标库'),
@@ -88,13 +113,42 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
     }
   }
 
+  const handleToggleVisibility = async () => {
+    const targets: IconMutationTarget[] = selectedIcons
+      .filter(icon => icon.hidden === allHidden)
+      .map(icon => ({ id: icon.id }))
+    if (targets.length === 0 || deleting || changingVisibility) return
+    setChangingVisibility(true)
+    try {
+      const command = allHidden ? 'unhide_icons' : 'hide_icons'
+      const affected = await invoke<number>(command, { targets })
+      toast.success(
+        translate(allHidden ? '已显示 {count} 个失效图标。' : '已隐藏 {count} 个失效图标。', {
+          count: affected,
+        }),
+        { key: 'icon-library-invalid-visibility', title: translate('图标库') }
+      )
+      const remaining = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
+      setResults(remaining)
+      setSelectedKeys(selectedKeys.filter(key => remaining.some(icon => icon.id === key)))
+      await onRemoved()
+    } catch (error) {
+      toast.error(translate('更新失效图标可见状态失败：{error}', { error: String(error) }), {
+        key: 'icon-library-invalid-visibility',
+        title: translate('图标库'),
+      })
+    } finally {
+      setChangingVisibility(false)
+    }
+  }
+
   return (
     <>
       <Button
         variant="outline"
         size="sm"
         onClick={() => void handleScan()}
-        disabled={disabled || deleting || !hasIcons}
+        disabled={disabled || deleting || changingVisibility || !hasIcons}
       >
         {scanning ? (
           <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -127,7 +181,7 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
                 size="icon"
                 aria-label={translate('关闭')}
                 onClick={() => setOpen(false)}
-                disabled={deleting}
+                disabled={deleting || changingVisibility}
                 className="shrink-0"
               >
                 <X className="h-4 w-4" />
@@ -153,15 +207,16 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
                     <Checkbox
                       checked={allSelected}
                       indeterminate={selectedCount > 0 && !allSelected}
-                      onToggle={() => setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))}
+                      onToggle={() =>
+                        setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
+                      }
                       disabled={deleting}
                       ariaLabel={translate('全选')}
                     />
                     <span
                       className="cursor-pointer select-none text-sm"
                       onClick={() =>
-                        !deleting &&
-                        setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
+                        !deleting && setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
                       }
                     >
                       {translate('全选')}
@@ -177,46 +232,16 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
 
                 <NativeScrollArea asChild>
                   <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3 sm:px-5">
-                    {results.map(icon => {
-                      const key = invalidIconKey(icon)
-                      const reasonLabel =
-                        icon.reason === 'entry_missing'
-                          ? translate('入口文件不存在')
-                          : icon.reason === 'target_unresolved'
-                            ? translate('无法解析快捷方式目标')
-                            : translate('目标文件不存在')
-                      return (
-                        <label
-                          key={key}
-                          className="flex cursor-pointer items-start gap-3 rounded-card border border-border/80 bg-background p-3 transition-colors hover:bg-muted/20"
-                        >
-                          <Checkbox
-                            checked={selectedKeySet.has(key)}
-                            onToggle={() => handleToggle(key)}
-                            disabled={deleting}
-                            ariaLabel={icon.name || translate('未命名')}
-                            className="mt-0.5"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="truncate text-sm font-medium" title={icon.name}>
-                                {icon.name || translate('未命名')}
-                              </p>
-                              <span className="rounded border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">
-                                {reasonLabel}
-                              </span>
-                            </div>
-                            <p
-                              className="mt-1 truncate text-xs text-muted-foreground"
-                              title={icon.target_path || icon.path}
-                            >
-                              {icon.target_path || icon.path}
-                            </p>
-                          </div>
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                        </label>
-                      )
-                    })}
+                    {results.map(icon => (
+                      <InvalidIconScanRow
+                        key={invalidIconKey(icon)}
+                        entry={icon}
+                        artwork={iconsById.get(icon.id)}
+                        checked={selectedKeySet.has(invalidIconKey(icon))}
+                        disabled={deleting || changingVisibility}
+                        onToggle={() => handleToggle(invalidIconKey(icon))}
+                      />
+                    ))}
                   </div>
                 </NativeScrollArea>
               </>
@@ -227,33 +252,117 @@ export function InvalidIconScanDialog({ disabled, hasIcons, onRemoved }: Invalid
                 type="button"
                 variant="outline"
                 onClick={() => setOpen(false)}
-                disabled={deleting}
+                disabled={deleting || changingVisibility}
                 className="min-w-0 flex-1 sm:flex-none"
               >
                 {translate('关闭')}
               </Button>
               {results.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  onClick={() => void handleDeleteSelected()}
-                  disabled={deleting || selectedCount === 0}
-                  className="min-w-0 flex-1 sm:flex-none"
-                >
-                  {deleting ? (
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Trash2 className="h-4 w-4" />
-                  )}
-                  {deleting
-                    ? translate('正在删除...')
-                    : translate('删除所选（{count}）', { count: selectedCount })}
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void handleToggleVisibility()}
+                    disabled={deleting || changingVisibility || selectedCount === 0}
+                    className="min-w-0 flex-1 sm:flex-none"
+                  >
+                    {changingVisibility ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : allHidden ? (
+                      <Eye className="h-4 w-4" />
+                    ) : (
+                      <EyeOff className="h-4 w-4" />
+                    )}
+                    {translate(allHidden ? '显示所选（{count}）' : '隐藏所选（{count}）', {
+                      count: selectedCount,
+                    })}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => void handleRemoveSelected()}
+                    disabled={deleting || changingVisibility || selectedCount === 0}
+                    className="min-w-0 flex-1 sm:flex-none"
+                  >
+                    {deleting ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                    {deleting
+                      ? translate('正在移出...')
+                      : translate('移出所选（{count}）', { count: selectedCount })}
+                  </Button>
+                </>
               ) : null}
             </div>
           </div>
         </div>
       ) : null}
     </>
+  )
+}
+
+function InvalidIconScanRow({
+  entry,
+  artwork,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  entry: InvalidIconEntry
+  artwork?: IconManagerItem
+  checked: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const [failedArtworkSource, setFailedArtworkSource] = useState('')
+  const displayIcon = resolveInvalidIconArtwork(entry, artwork, failedArtworkSource)
+  const reasonLabel =
+    entry.reason === 'entry_missing'
+      ? translate('入口文件不存在')
+      : entry.reason === 'target_unresolved'
+        ? translate('无法解析快捷方式目标')
+        : translate('目标文件不存在')
+
+  return (
+    <label
+      className={`flex cursor-pointer items-start gap-3 rounded-card border border-border/80 bg-background p-3 transition-colors hover:bg-muted/20 ${entry.hidden ? 'opacity-55' : ''}`}
+    >
+      <Checkbox
+        checked={checked}
+        onToggle={onToggle}
+        disabled={disabled}
+        ariaLabel={entry.name || translate('未命名')}
+        className="mt-0.5"
+      />
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted/30">
+        <IconArtwork
+          icon={displayIcon}
+          name=""
+          enlarged={false}
+          imageSize={40}
+          fallbackSize={28}
+          onArtworkError={() => setFailedArtworkSource(artwork?.icon_base64 ?? '')}
+        />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="truncate text-sm font-medium" title={entry.name}>
+            {entry.name || translate('未命名')}
+          </p>
+          <span className="rounded border border-destructive/25 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive">
+            {reasonLabel}
+          </span>
+        </div>
+        <p
+          className="mt-1 truncate text-xs text-muted-foreground"
+          title={entry.target_path || entry.path}
+        >
+          {entry.target_path || entry.path}
+        </p>
+      </div>
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+    </label>
   )
 }

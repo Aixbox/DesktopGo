@@ -98,8 +98,21 @@ pub fn unhide_icons(
 pub fn delete_icons(
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
+    preserve_source_files: bool,
 ) -> Result<usize, String> {
-    platform_result!(app_handle, targets, delete_icons_windows)
+    #[cfg(windows)]
+    {
+        catalog_windows::operations::delete_icons_windows(
+            &app_handle,
+            &targets,
+            preserve_source_files,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app_handle, targets, preserve_source_files);
+        Err("Not supported on this platform".to_string())
+    }
 }
 
 pub fn scan_invalid_icons(app_handle: tauri::AppHandle) -> Result<Vec<InvalidIconEntry>, String> {
@@ -114,14 +127,24 @@ pub fn scan_invalid_icons(app_handle: tauri::AppHandle) -> Result<Vec<InvalidIco
     }
 }
 
-pub fn launch_app(path: String) -> Result<(), String> {
+#[cfg(windows)]
+pub(crate) fn validate_icon_path(
+    app_handle: &tauri::AppHandle,
+    path: &str,
+    icon_id: Option<&str>,
+) -> Result<(), String> {
+    catalog_windows::operations::validate_icon_path_for_launch_windows(app_handle, path, icon_id)
+}
+
+pub fn launch_app(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
+        validate_icon_path(&app_handle, &path, None)?;
         launch_app_windows(&path)
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = (app_handle, path);
         Err("Not supported on this platform".to_string())
     }
 }

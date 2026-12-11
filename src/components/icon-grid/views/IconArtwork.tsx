@@ -16,6 +16,7 @@ export function IconArtwork({
   artworkLayoutId,
   artworkTransition,
   artworkCrossfade = false,
+  onArtworkError,
 }: {
   icon: DesktopIcon
   enlarged: boolean
@@ -26,6 +27,7 @@ export function IconArtwork({
   artworkLayoutId?: string
   artworkTransition?: Transition
   artworkCrossfade?: boolean
+  onArtworkError?: () => void
 }) {
   const color = useIconDominantColor(enlarged ? icon.icon_base64 : undefined)
   const roundedImage = useRoundedIcon(enlarged ? icon.icon_base64 : undefined)
@@ -68,6 +70,7 @@ export function IconArtwork({
           src={roundedImage ?? icon.icon_base64}
           alt={name}
           draggable={false}
+          onError={onArtworkError}
           className="launchpad-icon-artwork relative h-full w-full object-contain"
           style={enlarged || imageSize !== undefined ? foregroundStyle : undefined}
         />
@@ -78,6 +81,7 @@ export function IconArtwork({
           layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
           transition={artworkTransition}
           className="launchpad-icon-artwork relative shrink-0 text-foreground/60"
+          aria-hidden="true"
           style={{ width: displaySize ?? fallbackSize, height: displaySize ?? fallbackSize }}
         >
           <AppWindow className="h-full w-full" />

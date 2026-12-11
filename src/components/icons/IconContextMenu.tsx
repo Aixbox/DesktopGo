@@ -27,12 +27,14 @@ export function IconContextMenu({
 }: IconContextMenuProps) {
   const {
     iconContextMenuMode,
+    invalidIcons,
     deleteIcon,
     hideIcon,
     launchApp,
     requestIconEdit,
     showShellContextMenu,
   } = useIconStore()
+  const isInvalid = !!invalidIcons?.[icon.id]
 
   // 菜单打开时读取删除源文件的两个开关，用于刷新删除项文案。
   const [deleteSourceAll, setDeleteSourceAll] = useState(false)
@@ -52,6 +54,7 @@ export function IconContextMenu({
   }, [])
 
   const openSystemMenu = () => {
+    if (isInvalid) return
     void showShellContextMenu(icon)
   }
 
@@ -75,6 +78,8 @@ export function IconContextMenu({
       return
     }
 
+    if (isInvalid) return
+
     const shouldOpenCustomMenu = shouldOpenCustomIconContextMenu(
       iconContextMenuMode,
       event.shiftKey
@@ -88,6 +93,7 @@ export function IconContextMenu({
   }
 
   const handleOpen = () => {
+    if (isInvalid) return
     if (onOpen) {
       onOpen()
       return
@@ -103,9 +109,9 @@ export function IconContextMenu({
       onOpen={refreshDeleteSourceSettings}
       onContextMenuCapture={handleContextMenuCapture}
     >
-      <MenuItem className="gap-2 px-2.5 py-2" onSelect={handleOpen}>
+      <MenuItem className="gap-2 px-2.5 py-2" onSelect={handleOpen} disabled={isInvalid}>
         <Play className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <span>{translate('打开')}</span>
+        <span>{translate(isInvalid ? '目标不可用' : '打开')}</span>
       </MenuItem>
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={() => requestIconEdit(icon)}>
         <Pencil className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -134,6 +140,7 @@ export function IconContextMenu({
         onSelect={() => {
           window.setTimeout(openSystemMenu, 0)
         }}
+        disabled={isInvalid}
       >
         <FolderCog className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate" title={translate('系统菜单')}>

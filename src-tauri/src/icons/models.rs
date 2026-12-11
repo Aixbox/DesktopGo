@@ -72,6 +72,7 @@ pub struct InvalidIconEntry {
     pub path: String,
     pub target_path: String,
     pub reason: String,
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

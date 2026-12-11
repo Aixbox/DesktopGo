@@ -496,6 +496,7 @@ export function IconManagerPanel() {
               <InvalidIconScanDialog
                 disabled={controlsDisabled}
                 hasIcons={allIcons.length > 0}
+                icons={allIcons}
                 onRemoved={handleIconCreated}
               />
               <Button

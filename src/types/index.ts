@@ -31,6 +31,7 @@ export interface InvalidIconEntry {
   path: string
   target_path: string
   reason: 'entry_missing' | 'target_unresolved' | 'target_missing'
+  hidden: boolean
 }
 
 export interface IconMutationTarget {

@@ -9,7 +9,7 @@ use super::super::storage::{
     load_icon_library_snapshot, max_snapshot_display_order, read_icon_snapshot,
     remove_cached_icon_file, write_icon_snapshot,
 };
-use super::super::view::invalid_icon_reason;
+use super::super::view::{invalid_icon_reason, invalid_icon_reason_for_entry};
 use super::import::icon_entry_dir_windows;
 use crate::icons::search_icon_plan::{is_special_shell_path, is_uwp_shell_path};
 
@@ -31,6 +31,7 @@ pub(in crate::icons) fn scan_invalid_icons_windows(
             path: item.path,
             target_path: item.target_path,
             reason: reason.to_string(),
+            hidden: item.hidden,
         });
     }
 
@@ -41,6 +42,23 @@ pub(in crate::icons) fn scan_invalid_icons_windows(
             .then_with(|| left.path.to_lowercase().cmp(&right.path.to_lowercase()))
     });
     Ok(invalid_icons)
+}
+
+pub(in crate::icons) fn validate_icon_path_for_launch_windows(
+    app_handle: &tauri::AppHandle,
+    path: &str,
+    icon_id: Option<&str>,
+) -> Result<(), String> {
+    let snapshot = load_icon_library_snapshot(app_handle)?;
+    if let Some(reason) = invalid_icon_reason_for_entry(&snapshot, path, icon_id) {
+        let description = match reason {
+            "entry_missing" => "entry does not exist",
+            "target_unresolved" => "shortcut target cannot be resolved",
+            _ => "target does not exist",
+        };
+        return Err(format!("Cannot open invalid icon: {description}"));
+    }
+    Ok(())
 }
 
 fn set_icons_hidden_state_in_snapshot_windows(
@@ -86,6 +104,7 @@ fn delete_icons_in_snapshot_windows(
     app_handle: &tauri::AppHandle,
     source: IconSource,
     id_set: &HashSet<String>,
+    preserve_source_files: bool,
 ) -> Result<usize, String> {
     if id_set.is_empty() {
         return Ok(0);
@@ -128,7 +147,7 @@ fn delete_icons_in_snapshot_windows(
     // 的图标生效。失败仅记录，不影响条目移除。
     let delete_source_all = read_delete_source_setting(app_handle);
     let delete_source_new = read_delete_new_file_source_setting(app_handle);
-    {
+    if !preserve_source_files {
         let source_paths: Vec<PathBuf> = removed_items
             .iter()
             .filter(|item| delete_source_all || (delete_source_new && item.origin == "new"))
@@ -254,6 +273,7 @@ pub(in crate::icons) fn unhide_icons_windows(
 pub(in crate::icons) fn delete_icons_windows(
     app_handle: &tauri::AppHandle,
     targets: &[IconMutationTarget],
+    preserve_source_files: bool,
 ) -> Result<usize, String> {
     if targets.is_empty() {
         return Ok(0);
@@ -263,5 +283,10 @@ pub(in crate::icons) fn delete_icons_windows(
         .iter()
         .map(|target| target.id.clone())
         .collect::<HashSet<_>>();
-    delete_icons_in_snapshot_windows(app_handle, IconSource::Library, &id_set)
+    delete_icons_in_snapshot_windows(
+        app_handle,
+        IconSource::Library,
+        &id_set,
+        preserve_source_files,
+    )
 }

@@ -11,6 +11,7 @@ pub(in crate::icons) use create::{create_icon_entries_windows, create_icon_entry
 pub(in crate::icons) use import::import_dropped_paths_windows;
 pub(in crate::icons) use mutation::{
     delete_icons_windows, hide_icons_windows, scan_invalid_icons_windows, unhide_icons_windows,
+    validate_icon_path_for_launch_windows,
 };
 pub(in crate::icons) use query::{
     get_all_icon_manager_items_windows, get_all_icons_windows, get_custom_icon_source,

@@ -28,6 +28,8 @@ pub(crate) use platform_windows::resolve_lnk;
 pub(crate) use search_icon_plan::normalize_special_shell_path;
 #[cfg(windows)]
 pub(crate) use search_icon_plan::uwp_aumid_from_path;
+#[cfg(windows)]
+pub(crate) use service::validate_icon_path;
 pub use service::{
     create_icon_entry, delete_icons, get_custom_icon_source, get_icon_edit_source,
     get_icon_manager_items, get_icons, get_path_icon_base64, get_search_result_icons, hide_icons,

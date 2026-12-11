@@ -59,6 +59,7 @@ export const Icon = memo(function Icon({
   motionProfile = 'default',
 }: IconProps) {
   const launchApp = useIconStore(state => state.launchApp)
+  const invalidIcon = useIconStore(state => state.invalidIcons?.[icon.id])
   const iconSize = useIconStore(state => state.iconSize)
   const titleLineCount = useIconStore(state => state.titleLineCount)
   const customName = useIconStore(state => state.customNames[icon.path])
@@ -106,6 +107,7 @@ export const Icon = memo(function Icon({
       onToggleSelect(selectionKey)
       return
     }
+    if (invalidIcon) return
 
     if (onActivate) {
       onActivate(icon)
@@ -148,11 +150,12 @@ export const Icon = memo(function Icon({
           data-icon
           data-selection-key={selectionKey}
           data-selection-mode={selectionMode ? 'on' : 'off'}
+          data-icon-invalid={invalidIcon ? 'true' : undefined}
           className={`icon-item relative flex flex-col items-center justify-start rounded-icon-tile border-none px-3 shadow-none cursor-pointer group ${
             usesScrollMotion ? 'scroll-grid-icon-tile' : 'transition-all duration-200'
           } ${buttonStateClass} ${layerClass} ${
             highlighted ? 'launchpad-import-highlight-edge' : ''
-          }`}
+          } ${invalidIcon ? 'icon-item-invalid' : ''}`}
           style={{
             width,
             height,
@@ -162,12 +165,30 @@ export const Icon = memo(function Icon({
             ...(metrics ? { transition: resizeTransition } : {}),
           }}
           onClick={handleClick}
-          title={displayName}
+          title={
+            invalidIcon
+              ? `${displayName} - ${translate(
+                  invalidIcon.reason === 'entry_missing'
+                    ? '入口文件不存在'
+                    : invalidIcon.reason === 'target_unresolved'
+                      ? '无法解析快捷方式目标'
+                      : '目标文件不存在'
+                )}`
+              : displayName
+          }
           aria-label={displayName}
           aria-description={
-            runningState
-              ? translate(runningState === 'foreground' ? '前台运行' : '运行中')
-              : undefined
+            invalidIcon
+              ? translate(
+                  invalidIcon.reason === 'entry_missing'
+                    ? '入口文件不存在'
+                    : invalidIcon.reason === 'target_unresolved'
+                      ? '无法解析快捷方式目标'
+                      : '目标文件不存在'
+                )
+              : runningState
+                ? translate(runningState === 'foreground' ? '前台运行' : '运行中')
+                : undefined
           }
           aria-pressed={selectionMode ? selected : undefined}
         >

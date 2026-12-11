@@ -1,11 +1,13 @@
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
 
 use crate::icons::models::{DesktopIcon, IconManagerItem, IconSnapshot, SnapshotIconItem};
-use crate::icons::search_icon_plan::is_special_shell_path;
+use crate::icons::search_icon_plan::{is_special_shell_path, is_uwp_shell_path};
+use crate::icons::url_shortcut::{is_url_shortcut, read_url_shortcut};
 
 use super::image::read_icon_file_as_data_uri;
 use super::item::{
-    is_web_url, normalize_icon_text_color, resolved_icon_color, resolved_icon_source,
+    has_extension, is_web_url, normalize_icon_text_color, resolved_icon_color, resolved_icon_source,
 };
 use super::shell_entry::shell_entry_path;
 use super::storage::snapshot_base_dir;
@@ -116,29 +118,235 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
 }
 
 pub(super) fn invalid_icon_reason(item: &SnapshotIconItem) -> Option<&'static str> {
-    if item.item_type == "special"
-        || item.item_type == "website"
-        || is_special_shell_path(&item.path)
-        || is_web_url(&item.path)
-    {
+    let entry_path = item.path.trim();
+    if is_non_filesystem_path(entry_path) {
         return None;
     }
-
-    let entry_path = item.path.trim();
-    if entry_path.is_empty() || !PathBuf::from(entry_path).exists() {
+    if entry_path.is_empty() {
+        return Some("entry_missing");
+    }
+    let entry = Path::new(entry_path);
+    let entry_status = probe_path(entry, filesystem_access);
+    if entry_status == PathStatus::Missing {
         return Some("entry_missing");
     }
 
     let target_path = item.target_path.trim();
-    if item.item_type == "shortcut" && target_path.is_empty() {
-        return Some("target_unresolved");
+    if target_path.is_empty() {
+        if entry_status != PathStatus::Present || item.item_type != "shortcut" {
+            return None;
+        }
+        if has_extension(entry, "lnk") {
+            return super::super::platform_windows::resolve_lnk(entry)
+                .map(|target| invalid_target(&target))
+                .unwrap_or(Some("target_unresolved"));
+        }
+        if is_url_shortcut(entry) {
+            // Parsing is only needed for legacy records with no cached URL.
+            // A read failure leaves the status unknown.
+            return read_url_shortcut(entry)
+                .filter(|info| info.target.trim().is_empty())
+                .map(|_| "target_unresolved");
+        }
+        return None;
     }
-    if !target_path.is_empty()
-        && !is_special_shell_path(target_path)
-        && !PathBuf::from(target_path).exists()
-    {
-        return Some("target_missing");
+    (target_path != entry_path)
+        .then(|| invalid_target(target_path))
+        .flatten()
+}
+
+fn is_non_filesystem_path(path: &str) -> bool {
+    is_web_url(path)
+        || is_special_shell_path(path)
+        || is_uwp_shell_path(path)
+        || path
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.len() > 1)
+}
+
+fn invalid_target(target: &str) -> Option<&'static str> {
+    (!is_non_filesystem_path(target)
+        && probe_path(Path::new(target), filesystem_access) == PathStatus::Missing)
+        .then_some("target_missing")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PathStatus {
+    Present,
+    Missing,
+    Unknown,
+}
+
+fn filesystem_access(path: &Path) -> Result<(), ErrorKind> {
+    path.metadata().map(|_| ()).map_err(|error| error.kind())
+}
+
+fn probe_path(path: &Path, access: impl Fn(&Path) -> Result<(), ErrorKind>) -> PathStatus {
+    match access(path) {
+        Ok(()) => PathStatus::Present,
+        Err(ErrorKind::NotFound) => match filesystem_root(path) {
+            Some(root) if root != path && access(&root).is_ok() => PathStatus::Missing,
+            Some(_) => PathStatus::Unknown,
+            None if !path.has_root()
+                && path
+                    .components()
+                    .next()
+                    .is_some_and(|component| !matches!(component, Component::Prefix(_))) =>
+            {
+                PathStatus::Missing
+            }
+            None => PathStatus::Unknown,
+        },
+        Err(_) => PathStatus::Unknown,
+    }
+}
+
+fn filesystem_root(path: &Path) -> Option<PathBuf> {
+    let mut components = path.components();
+    let Component::Prefix(prefix) = components.next()? else {
+        return None;
+    };
+    if !path.has_root() {
+        return None;
+    }
+    let mut root = prefix.as_os_str().to_os_string();
+    root.push("\\");
+    Some(PathBuf::from(root))
+}
+
+pub(super) fn invalid_icon_reason_for_entry(
+    snapshot: &crate::icons::models::IconSnapshot,
+    path: &str,
+    icon_id: Option<&str>,
+) -> Option<&'static str> {
+    snapshot
+        .icons
+        .iter()
+        .find(|item| match icon_id {
+            Some(id) => item.id == id,
+            None => item.path.eq_ignore_ascii_case(path),
+        })
+        .and_then(invalid_icon_reason)
+}
+
+#[cfg(test)]
+mod invalid_icon_tests {
+    use super::*;
+
+    fn item(path: String, target_path: String, item_type: &str) -> SnapshotIconItem {
+        SnapshotIconItem {
+            id: "test".to_string(),
+            key: "test".to_string(),
+            display_order: 0,
+            name: "test".to_string(),
+            path,
+            target_path,
+            launch_arguments: String::new(),
+            working_directory: String::new(),
+            custom_icon_path: String::new(),
+            icon_source: String::new(),
+            icon_color: String::new(),
+            icon_text: String::new(),
+            icon_text_color: String::new(),
+            item_type: item_type.to_string(),
+            origin: "import".to_string(),
+            hidden: false,
+            icon: String::new(),
+            automatic_target_icon_cache: false,
+            automatic_target_icon_cache_version: 0,
+            legacy_icons: None,
+        }
     }
 
-    None
+    #[test]
+    fn directories_and_urls_are_valid_targets() {
+        let directory = std::env::temp_dir();
+        assert_eq!(
+            invalid_icon_reason(&item(
+                directory.to_string_lossy().into_owned(),
+                directory.to_string_lossy().into_owned(),
+                "folder",
+            )),
+            None
+        );
+
+        assert_eq!(
+            invalid_icon_reason(&item(
+                "https://example.com".to_string(),
+                "https://example.com".to_string(),
+                "website",
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn definite_missing_entry_and_target_are_reported() {
+        let missing =
+            std::env::temp_dir().join(format!("desktopgo-missing-{}.exe", uuid::Uuid::new_v4()));
+        let missing_path = missing.to_string_lossy().into_owned();
+        assert_eq!(
+            invalid_icon_reason(&item(missing_path.clone(), missing_path, "executable")),
+            Some("entry_missing")
+        );
+
+        let entry =
+            std::env::temp_dir().join(format!("desktopgo-entry-{}.lnk", uuid::Uuid::new_v4()));
+        std::fs::write(&entry, b"shortcut").unwrap();
+        let missing_target =
+            std::env::temp_dir().join(format!("desktopgo-target-{}.exe", uuid::Uuid::new_v4()));
+        assert_eq!(
+            invalid_icon_reason(&item(
+                entry.to_string_lossy().into_owned(),
+                missing_target.to_string_lossy().into_owned(),
+                "shortcut"
+            )),
+            Some("target_missing")
+        );
+        std::fs::remove_file(entry).unwrap();
+    }
+
+    #[test]
+    fn missing_shortcut_blocks_its_menu_but_does_not_block_a_live_target() {
+        let entry = std::env::temp_dir().join(format!(
+            "desktopgo-invalid-entry-{}.lnk",
+            uuid::Uuid::new_v4()
+        ));
+        let entry_path = entry.to_string_lossy().into_owned();
+        let target_path = std::env::temp_dir().to_string_lossy().into_owned();
+        let snapshot = crate::icons::models::IconSnapshot {
+            version: 1,
+            icons: vec![item(entry_path.clone(), target_path.clone(), "shortcut")],
+        };
+
+        assert_eq!(
+            invalid_icon_reason_for_entry(&snapshot, &entry_path, None),
+            Some("entry_missing")
+        );
+        assert_eq!(
+            invalid_icon_reason_for_entry(&snapshot, &target_path, Some("test")),
+            Some("entry_missing")
+        );
+        assert_eq!(
+            invalid_icon_reason_for_entry(&snapshot, &target_path, None),
+            None
+        );
+    }
+
+    #[test]
+    fn shell_and_unavailable_roots_are_not_marked_missing() {
+        let shell = item(
+            "shell:AppsFolder\\Example".to_string(),
+            "shell:AppsFolder\\Example".to_string(),
+            "special",
+        );
+        assert_eq!(invalid_icon_reason(&shell), None);
+        assert_eq!(
+            probe_path(
+                Path::new(r"\\desktopgo-unreachable-host\unavailable\app.exe"),
+                |_| Err(ErrorKind::NotFound),
+            ),
+            PathStatus::Unknown
+        );
+    }
 }

@@ -166,6 +166,10 @@
   opacity: var(--launchpad-icon-opacity, 1);
 }
 
+.icon-item[data-icon-invalid='true'] .icon-image {
+  filter: grayscale(1) brightness(0.76) !important;
+}
+
 .launchpad-drag-ghost {
   filter: drop-shadow(0 12px 16px color-mix(in oklch, var(--foreground) 24%, transparent));
   transition: filter 180ms ease-out;

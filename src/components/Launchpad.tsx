@@ -9,7 +9,6 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import { translate, useI18n } from '@/lib/i18n'
 import { recordSearchResultRun } from '@/lib/search/api'
 import { getSearchFilterLabel, getSearchFilterOptions } from '@/lib/search/filters'
@@ -66,6 +65,7 @@ export function Launchpad() {
   const toast = useToast()
   const {
     icons,
+    invalidIcons,
     loading,
     error: iconLoadError,
     fetchIcons,
@@ -90,6 +90,8 @@ export function Launchpad() {
     editRequestedIcon,
     clearIconEditRequest,
   } = useIconStore()
+
+  const invalidIconIds = useMemo(() => new Set(Object.keys(invalidIcons)), [invalidIcons])
 
   useEffect(() => {
     const root = document.documentElement
@@ -320,6 +322,7 @@ export function Launchpad() {
   const { results: iconSearchResults, recordLaunch: recordShortcutLaunch } =
     useShortcutSearchResults(
       icons,
+      invalidIconIds,
       keyword,
       searchSource,
       searchBestMatchCandidates,
@@ -462,17 +465,10 @@ export function Launchpad() {
   const launchSearchItem = useCallback(
     async (path: string) => {
       try {
+        await launchApp(path)
         await recordCurrentSearch().catch(() => {
           // Ignore history persistence failure on launch.
         })
-        // 先收起启动台再启动（同 iconStore.launchApp），失败时再拉回来显示提示。
-        await invoke('toggle_window')
-        try {
-          await invoke('launch_app', { path })
-        } catch (e) {
-          await invoke('activate_main_window').catch(() => {})
-          throw e
-        }
         void recordSearchResultRun(path).catch(() => {
           // Ignore Everything run history update failure.
         })
@@ -485,7 +481,7 @@ export function Launchpad() {
         })
       }
     },
-    [clearSearch, recordCurrentSearch, toast]
+    [clearSearch, launchApp, recordCurrentSearch, toast]
   )
 
   /**

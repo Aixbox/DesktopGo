@@ -244,3 +244,21 @@ test('mirrors preserve subpixel positioning and independent viewport scale', () 
   assert.equal(result.top, '20.75px')
   assert.equal(result.transform, 'scale(0.97, 0.95)')
 })
+
+test('foreground artwork mirrors retain the invalid-icon grayscale and dimming filter', t => {
+  installDom(t)
+  const target = new Element('button')
+  const artwork = new Element('div', { class: 'icon-image' })
+  artwork.paint.filter = 'grayscale(1) brightness(0.76)'
+  target.appendChild(artwork)
+  const container = new Element('div')
+
+  const cleanup = mountFocusedItemForeground(target, container)
+
+  assert.equal(
+    container.childNodes[0].childNodes[0].style.getPropertyValue('filter'),
+    'grayscale(1) brightness(0.76)'
+  )
+  cleanup()
+  assert.equal(container.childNodes.length, 0)
+})

@@ -191,6 +191,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
       iconSize: 'medium',
       titleLineCount: 'two',
       customNames: {},
+      invalidIcons: {},
       launchApp: () => calls.push('launch'),
     }
   const useIconStore = selector => selector(store)

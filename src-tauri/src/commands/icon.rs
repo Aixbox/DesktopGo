@@ -41,8 +41,9 @@ pub fn unhide_icons(
 pub fn delete_icons(
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
+    preserve_source_files: Option<bool>,
 ) -> Result<usize, String> {
-    icons::delete_icons(app_handle, targets)
+    icons::delete_icons(app_handle, targets, preserve_source_files.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -171,11 +172,11 @@ pub async fn get_running_app_states(
 }
 
 #[tauri::command]
-pub async fn launch_app(path: String) -> Result<(), String> {
+pub async fn launch_app(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
     // 必须离开主线程：唤起已在运行的程序时要等目标窗口自己完成还原（见 running_app.rs），
     // 在启动台的 UI 线程上做这件事会让它的失焦/隐藏逻辑嵌套进跨进程的窗口操作里。
     let started = std::time::Instant::now();
-    let result = tauri::async_runtime::spawn_blocking(move || icons::launch_app(path))
+    let result = tauri::async_runtime::spawn_blocking(move || icons::launch_app(app_handle, path))
         .await
         .map_err(|error| format!("Failed to launch app: {error}"))?;
     eprintln!(
@@ -189,7 +190,20 @@ pub async fn launch_app(path: String) -> Result<(), String> {
 pub async fn show_shell_context_menu(
     app_handle: tauri::AppHandle,
     path: String,
+    icon_id: Option<String>,
 ) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        let handle = app_handle.clone();
+        let path = path.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            icons::validate_icon_path(&handle, &path, icon_id.as_deref())
+        })
+        .await
+        .map_err(|error| format!("Failed to validate the Shell menu entry: {error}"))??;
+    }
+    #[cfg(not(windows))]
+    let _ = icon_id;
     crate::shell_context_menu::show_shell_context_menu(&app_handle, path).await
 }
 

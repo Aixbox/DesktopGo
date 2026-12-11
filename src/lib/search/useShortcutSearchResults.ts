@@ -34,6 +34,7 @@ const toShortcutItem = (icon: DesktopIcon): BestMatchItem => ({
  */
 export function useShortcutSearchResults(
   icons: DesktopIcon[],
+  invalidIconIds: ReadonlySet<string>,
   keyword: string,
   source: SearchSource,
   fileHits: SearchHit[] = [],
@@ -44,6 +45,10 @@ export function useShortcutSearchResults(
   const isUnified = source === 'all'
   const { hits: catalogHits, shortcutTargets } = useLauncherCatalog(panelOpen && isUnified, folders)
   const priorityRules = useMemo(() => buildSearchPriorityRules(folders), [folders])
+  const availableIcons = useMemo(
+    () => icons.filter(icon => !invalidIconIds.has(icon.id)),
+    [icons, invalidIconIds]
+  )
 
   /**
    * 目录表的资格判定只跟「条目 + 配置」有关，所以在这里筛一次就够了。
@@ -62,7 +67,7 @@ export function useShortcutSearchResults(
     if (!searchSourceIncludesIcons(source)) return []
     if (isUnified) {
       return collectBestMatches({
-        icons,
+        icons: availableIcons,
         // Everything 的命中排在目录表之前，完全同分时优先保留带运行次数的那条。
         fileHits,
         catalogHits: eligibleCatalogHits,
@@ -73,11 +78,11 @@ export function useShortcutSearchResults(
         shortcutTargets,
       })
     }
-    return searchDesktopIcons(icons, keyword, ICON_SEARCH_LIMIT, usage).map(toShortcutItem)
+    return searchDesktopIcons(availableIcons, keyword, ICON_SEARCH_LIMIT, usage).map(toShortcutItem)
   }, [
     eligibleCatalogHits,
+    availableIcons,
     fileHits,
-    icons,
     isUnified,
     keyword,
     priorityRules,
