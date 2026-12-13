@@ -276,4 +276,3 @@ pub(super) fn move_risk(is_directory: bool, extension: &str) -> (bool, &'static 
     }
     (true, "relatedFiles")
 }
-
