@@ -707,6 +707,7 @@ export function IconManagerPanel() {
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/35">
                         {icon.icon_base64 ? (
                           <img
+                            decoding="async"
                             src={icon.icon_base64}
                             alt={icon.name}
                             className="h-full w-full object-contain"

@@ -2,6 +2,7 @@ import { AppWindow } from 'lucide-react'
 import { motion, type MotionValue, type Transition } from 'framer-motion'
 import type { DesktopIcon } from '../../../types'
 import { getIconBackgroundStyle } from '../../../lib/iconBackground'
+import { iconPreviewSize } from '../../../lib/iconPreview'
 import { useIconDominantColor } from '../hooks/useIconDominantColor'
 import { useRoundedIcon } from '../hooks/useRoundedIcon'
 
@@ -29,8 +30,10 @@ export function IconArtwork({
   artworkCrossfade?: boolean
   onArtworkError?: () => void
 }) {
-  const color = useIconDominantColor(enlarged ? icon.icon_base64 : undefined)
-  const roundedImage = useRoundedIcon(enlarged ? icon.icon_base64 : undefined)
+  const source =
+    enlarged && icon.icon_base64 ? iconPreviewSize(icon.icon_base64, 256) : icon.icon_base64
+  const color = useIconDominantColor(enlarged ? source : undefined)
+  const roundedImage = useRoundedIcon(enlarged ? source : undefined)
   const foregroundStyle = {
     ...(imageSize === undefined
       ? {}
@@ -67,7 +70,7 @@ export function IconArtwork({
           layoutId={artworkLayoutId}
           layoutCrossfade={artworkLayoutId ? artworkCrossfade : undefined}
           transition={artworkTransition}
-          src={roundedImage ?? icon.icon_base64}
+          src={roundedImage ?? source}
           alt={name}
           draggable={false}
           onError={onArtworkError}

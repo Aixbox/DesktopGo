@@ -10,12 +10,8 @@ use super::super::storage::{
     is_legacy_bucket_icon_path, load_icon_library_snapshot, lock_icon_library,
     remove_cached_icon_file, snapshot_base_dir, write_icon_snapshot,
 };
-use super::super::view::{
-    snapshot_to_ordered_desktop_icons, snapshot_to_ordered_icon_manager_items,
-};
-use crate::icons::models::{
-    DesktopIcon, IconManagerItem, IconSnapshot, ScannedDesktopItem, SnapshotIconItem,
-};
+use super::super::view::snapshot_to_ordered_icon_manager_items;
+use crate::icons::models::{IconManagerItem, IconSnapshot, ScannedDesktopItem, SnapshotIconItem};
 
 fn requires_target_icon_cache_refresh(item: &SnapshotIconItem) -> bool {
     item.automatic_target_icon_cache
@@ -80,8 +76,9 @@ fn refresh_outdated_target_icon_cache(
     refreshed_caches
 }
 
-fn load_icon_library_query_snapshot(app_handle: &tauri::AppHandle) -> Result<IconSnapshot, String> {
-    let _library = lock_icon_library()?;
+pub(super) fn load_icon_library_query_snapshot(
+    app_handle: &tauri::AppHandle,
+) -> Result<IconSnapshot, String> {
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
     let refreshed_caches = refresh_outdated_target_icon_cache(app_handle, &mut snapshot);
     if refreshed_caches.is_empty() {
@@ -106,28 +103,24 @@ fn load_icon_library_query_snapshot(app_handle: &tauri::AppHandle) -> Result<Ico
     Ok(snapshot)
 }
 
-pub(in crate::icons) fn get_all_icons_windows(
+pub(in crate::icons) fn visible_icon_entries(
     app_handle: &tauri::AppHandle,
-    icon_size: i32,
-) -> Result<Vec<DesktopIcon>, String> {
-    Ok(snapshot_to_ordered_desktop_icons(
-        app_handle,
-        &load_icon_library_query_snapshot(app_handle)?,
-        icon_size,
-    )
-    .into_iter()
-    .map(|(_, icon)| icon)
-    .collect())
+) -> Result<Vec<SnapshotIconItem>, String> {
+    let _library = lock_icon_library()?;
+    let mut icons = load_icon_library_snapshot(app_handle)?.icons;
+    icons.retain(|item| !item.hidden);
+    Ok(icons)
 }
 
 pub(in crate::icons) fn get_all_icon_manager_items_windows(
     app_handle: &tauri::AppHandle,
-    icon_size: i32,
+    side: u32,
 ) -> Result<Vec<IconManagerItem>, String> {
+    let _library = lock_icon_library()?;
     Ok(snapshot_to_ordered_icon_manager_items(
-        app_handle,
+        &snapshot_base_dir(app_handle)?,
         &load_icon_library_query_snapshot(app_handle)?,
-        icon_size,
+        side,
     )
     .into_iter()
     .map(|(_, icon)| icon)
@@ -138,6 +131,7 @@ pub(in crate::icons) fn get_icon_edit_source(
     app_handle: &tauri::AppHandle,
     id: &str,
 ) -> Result<String, String> {
+    let _library = lock_icon_library()?;
     let snapshot = load_icon_library_query_snapshot(app_handle)?;
     let item = snapshot
         .icons

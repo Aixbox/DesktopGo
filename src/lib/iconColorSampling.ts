@@ -1,17 +1,11 @@
+import { createArtworkCache, createArtworkImage } from './iconPreview'
 import { extractIconDominantColor } from './iconDominantColor'
 
 const SAMPLE_SIZE = 32
-const CACHE_LIMIT = 128
-type ColorEntry = { color: string | null; pending: Promise<string | null> }
-const colorCache = new Map<string, ColorEntry>()
-
-export function readCachedIconColor(source: string | undefined): string | null {
-  return source ? (colorCache.get(source)?.color ?? null) : null
-}
 
 function sampleIconColor(source: string): Promise<string | null> {
   return new Promise(resolve => {
-    const image = new Image()
+    const image = createArtworkImage(source)
     const finish = (color: string | null) => {
       clearTimeout(timeout)
       image.onload = null
@@ -40,18 +34,8 @@ function sampleIconColor(source: string): Promise<string | null> {
   })
 }
 
-/** 图标编辑、大图标及拖拽预览共用采样结果，避免重复解码。 */
-export function loadIconColor(source: string): Promise<string | null> {
-  if (!source.startsWith('data:image/')) return Promise.resolve(null)
-  const cached = colorCache.get(source)
-  if (cached) return cached.pending
-  const pending = sampleIconColor(source).catch(() => null)
-  const entry: ColorEntry = { color: null, pending }
-  colorCache.set(source, entry)
-  if (colorCache.size > CACHE_LIMIT) colorCache.delete(colorCache.keys().next().value!)
-  void pending.then(color => {
-    entry.color = color
-    if (!color && colorCache.get(source) === entry) colorCache.delete(source)
-  })
-  return pending
-}
+export const {
+  read: readCachedIconColor,
+  load: loadIconColor,
+  clear: clearIconColors,
+} = createArtworkCache(sampleIconColor, 2 * 1024 * 1024)

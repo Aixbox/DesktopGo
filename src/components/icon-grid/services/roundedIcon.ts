@@ -1,13 +1,7 @@
+import { createArtworkCache, createArtworkImage } from '../../../lib/iconPreview'
 import { getIconVisibleBounds } from '../domain/iconVisibleBounds'
 
-const CACHE_LIMIT = 128
 const MAX_SIDE = 512
-type Entry = { image: string | null; pending: Promise<string | null> }
-const cache = new Map<string, Entry>()
-
-export function readCachedRoundedIcon(source: string | undefined): string | null {
-  return source ? (cache.get(source)?.image ?? null) : null
-}
 
 function renderRoundedIcon(image: HTMLImageElement): string | null {
   if (!image.naturalWidth || !image.naturalHeight) return null
@@ -38,7 +32,7 @@ function renderRoundedIcon(image: HTMLImageElement): string | null {
 
 function decodeRoundedIcon(source: string): Promise<string | null> {
   return new Promise(resolve => {
-    const image = new Image()
+    const image = createArtworkImage(source)
     const finish = (result: string | null) => {
       clearTimeout(timeout)
       image.onload = null
@@ -58,18 +52,8 @@ function decodeRoundedIcon(source: string): Promise<string | null> {
   })
 }
 
-/** Share processed pixels across workspace, drag and landing; never change the persisted source. */
-export function loadRoundedIcon(source: string): Promise<string | null> {
-  if (!source.startsWith('data:image/')) return Promise.resolve(null)
-  const existing = cache.get(source)
-  if (existing) return existing.pending
-  const pending = decodeRoundedIcon(source).catch(() => null)
-  const entry: Entry = { image: null, pending }
-  cache.set(source, entry)
-  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!)
-  void pending.then(result => {
-    entry.image = result
-    if (!result && cache.get(source) === entry) cache.delete(source)
-  })
-  return pending
-}
+export const {
+  read: readCachedRoundedIcon,
+  load: loadRoundedIcon,
+  clear: clearRoundedIcons,
+} = createArtworkCache(decodeRoundedIcon, 8 * 1024 * 1024)

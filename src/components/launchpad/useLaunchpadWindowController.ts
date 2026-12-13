@@ -37,6 +37,8 @@ import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import { findNewlyAddedIconKeys } from './iconRefreshPolicy'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
+import { clearIconColors } from '@/lib/iconColorSampling'
+import { clearRoundedIcons } from '../icon-grid/services/roundedIcon'
 
 const launchUrl = new URL(window.location.href)
 const replacementMode = launchUrl.searchParams.get('replacementMode')
@@ -96,6 +98,34 @@ export function useLaunchpadWindowController({
   const notifiedReady = useRef(false)
   const markGridReady = useCallback(() => setGridReady(true), [])
   const hasIcons = useIconStore(state => state.icons.length > 0)
+
+  useEffect(() => {
+    let disposed = false
+    const stops: Array<() => void> = []
+    const current = getCurrentWindow()
+    const refresh = () => {
+      if (!disposed && notifiedReady.current) void useIconStore.getState().fetchIcons('ifChanged')
+    }
+    for (const registration of [
+      current.listen('desktopgo://trim-icon-cache', () => {
+        clearIconColors()
+        clearRoundedIcons()
+      }),
+      current.onScaleChanged(refresh),
+      current.listen('desktopgo://launchpad-restored', refresh),
+    ]) {
+      void registration
+        .then(stop => {
+          if (disposed) stop()
+          else stops.push(stop)
+        })
+        .catch(() => undefined)
+    }
+    return () => {
+      disposed = true
+      stops.forEach(stop => stop())
+    }
+  }, [])
 
   useEffect(() => {
     const window = getCurrentWindow()
@@ -169,14 +199,6 @@ export function useLaunchpadWindowController({
       })
   }, [aiOrganizeSidebarOpen, toast])
 
-  const syncWindowPersistentState = useCallback(async () => {
-    try {
-      setWindowPersistentEnabled(await getSetting('windowPersistent'))
-    } catch (error) {
-      console.error('Failed to sync window persistent state:', error)
-    }
-  }, [])
-
   const syncMainWindowAlwaysOnTopState = useCallback(async () => {
     try {
       setMainWindowAlwaysOnTopEnabled(
@@ -187,7 +209,11 @@ export function useLaunchpadWindowController({
     }
   }, [])
 
-  const syncWindowAppearance = useCallback(async () => {
+  const appearanceSyncedAt = useRef(0)
+  const syncWindowAppearance = useCallback(async (onFocus = false) => {
+    // Settings emits an explicit appearance event. Avoid repeatedly transferring
+    // the wallpaper on focus, but keep a fallback for missed notifications.
+    if (onFocus && Date.now() - appearanceSyncedAt.current < 60_000) return
     try {
       const [savedWindowStyle, persistentEnabled, savedTheme] = await Promise.all([
         getSavedWindowStyle(),
@@ -198,7 +224,9 @@ export function useLaunchpadWindowController({
       setWindowPersistentEnabled(persistentEnabled)
       applyTheme(savedTheme)
       applyWindowStyle(savedWindowStyle, persistentEnabled)
+      appearanceSyncedAt.current = Date.now()
     } catch (error) {
+      appearanceSyncedAt.current = 0
       console.error('Failed to sync launchpad appearance:', error)
     }
   }, [])
@@ -208,20 +236,16 @@ export function useLaunchpadWindowController({
       const state = useIconStore.getState()
       state.clearSelection()
       await state.hydrateSettings()
-      await state.fetchIcons()
-      await syncWindowPersistentState()
-      await syncMainWindowAlwaysOnTopState()
-      await reloadSearchSettings()
-      await syncWindowAppearance()
+      await state.fetchIcons('ifChanged')
+      await Promise.all([
+        syncMainWindowAlwaysOnTopState(),
+        reloadSearchSettings(),
+        syncWindowAppearance(true),
+      ])
     } catch (error) {
       console.error('Failed to sync launchpad state:', error)
     }
-  }, [
-    reloadSearchSettings,
-    syncMainWindowAlwaysOnTopState,
-    syncWindowAppearance,
-    syncWindowPersistentState,
-  ])
+  }, [reloadSearchSettings, syncMainWindowAlwaysOnTopState, syncWindowAppearance])
 
   useEffect(() => {
     let disposed = false
@@ -250,7 +274,6 @@ export function useLaunchpadWindowController({
         ])
         if (disposed) return
         await fetchIcons()
-        await syncWindowPersistentState()
         await syncMainWindowAlwaysOnTopState()
         await syncWindowAppearance()
       } catch (error) {
@@ -268,7 +291,6 @@ export function useLaunchpadWindowController({
     preloadGridView,
     syncMainWindowAlwaysOnTopState,
     syncWindowAppearance,
-    syncWindowPersistentState,
     toast,
   ])
 
@@ -330,7 +352,10 @@ export function useLaunchpadWindowController({
         if (typeof event.payload?.iconOpacity === 'number') {
           nextAppearance.iconOpacity = event.payload.iconOpacity
         }
-        if (Object.keys(nextAppearance).length > 0) useIconStore.setState(nextAppearance)
+        if (Object.keys(nextAppearance).length > 0) {
+          useIconStore.setState(nextAppearance)
+          return
+        }
         void syncWindowAppearance()
       })
       .then(fn => {

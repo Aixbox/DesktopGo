@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { AppWindow } from 'lucide-react'
 import type { ComponentProps, ReactNode } from 'react'
 import { translate } from '@/lib/i18n'
+import { iconPreviewSize } from '../../../lib/iconPreview'
 import type { RunningAppState } from '@/components/launchpad/runningAppStatusService'
 import { RunningAppIndicator } from '@/components/launchpad/RunningAppIndicator'
 import { useRunningAppState } from '@/components/launchpad/useRunningAppStates'
@@ -93,7 +94,7 @@ function PreviewArtwork({
           data-folder-return-artwork={layoutId}
           layoutCrossfade={sharedLayoutSource || undefined}
           transition={transition}
-          src={image}
+          src={slot.stacked ? iconPreviewSize(image, 64) : image}
           alt=""
           className="launchpad-icon-artwork h-full w-full object-contain"
           draggable={false}

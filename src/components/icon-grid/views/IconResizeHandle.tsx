@@ -3,6 +3,7 @@ import type { MotionValue } from 'framer-motion'
 import { useItemMenuFocused } from '../../icons/focusedItemMenuContext'
 import type { DesktopFolderTileMetrics } from './folderVisualPolicy'
 import { loadIconColor } from '../../../lib/iconColorSampling'
+import { iconPreviewSize } from '../../../lib/iconPreview'
 import { loadRoundedIcon } from '../services/roundedIcon'
 import { useDocumentDirection } from '../hooks/useDocumentDirection'
 import { FolderResizeHandle } from './FolderResizeHandle'
@@ -22,8 +23,9 @@ export function IconResizeHandle({
   // Prepare only the focused icon, before the resize crosses its first size threshold.
   useEffect(() => {
     if (!focused || !source) return
-    void loadIconColor(source)
-    void loadRoundedIcon(source)
+    const enlarged = iconPreviewSize(source, 256)
+    void loadIconColor(enlarged)
+    void loadRoundedIcon(enlarged)
   }, [focused, source])
   const rtl = useDocumentDirection() === 'rtl'
   if (!tile.onCommit || !tile.onPreview || !tile.onCancel) return null

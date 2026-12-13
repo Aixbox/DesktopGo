@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::icons::models::{IconSnapshot, LegacySnapshotIconPaths};
@@ -9,6 +10,12 @@ use crate::icons::models::{IconSnapshot, LegacySnapshotIconPaths};
 use super::source::{IconSource, ICON_SNAPSHOT_VERSION};
 
 static ICON_LIBRARY_LOCK: Mutex<()> = Mutex::new(());
+static LIBRARY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+// Equal-length edits can share a file timestamp on coarse-grained volumes.
+pub(super) fn library_generation() -> u64 {
+    LIBRARY_GENERATION.load(Ordering::Relaxed)
+}
 
 pub(super) fn lock_icon_library() -> Result<MutexGuard<'static, ()>, String> {
     ICON_LIBRARY_LOCK.lock().map_err(|error| error.to_string())
@@ -26,7 +33,7 @@ pub(super) fn snapshot_base_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf
     crate::storage_profile::app_local_data_dir(app_handle)
 }
 
-fn snapshot_file_path(
+pub(super) fn snapshot_file_path(
     app_handle: &tauri::AppHandle,
     source: IconSource,
 ) -> Result<PathBuf, String> {
@@ -172,7 +179,11 @@ pub(super) fn write_icon_snapshot(
 
     let json = serde_json::to_string_pretty(snapshot)
         .map_err(|e| format!("Failed to serialize icon snapshot: {}", e))?;
-    write_snapshot_file_atomically(&path, &json)
+    write_snapshot_file_atomically(&path, &json)?;
+    if source == IconSource::Library {
+        LIBRARY_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 fn write_snapshot_file_atomically(path: &Path, json: &str) -> Result<(), String> {
@@ -237,6 +248,7 @@ pub(super) fn remove_cached_icon_file(
 
     std::fs::remove_file(&abs_path)
         .map_err(|e| format!("Failed to remove icon cache file {:?}: {}", abs_path, e))?;
+    super::preview::remove_derivatives(&abs_path);
     Ok(())
 }
 

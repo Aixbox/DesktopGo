@@ -4,6 +4,7 @@ import type { DesktopIcon, LaunchpadGridViewMode } from '@/types'
 import { normalizeWebsiteUrl } from '@/lib/websiteIcon'
 import { applyAiGroupsToLayout, type AiGroup } from '@/lib/aiOrganize'
 import { buildIconSelectionKey } from '@/stores/iconStore'
+import { loadVisibleIcons } from '@/lib/iconLibrary'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
 import { placeAiWebsiteIcon } from './aiWebsitePlacement'
@@ -72,7 +73,7 @@ export const useAiOrganizeLayoutPreview = ({
   const ensurePreviewWebsiteIcons = useCallback(
     async (additions: AiWebsiteAddition[]) => {
       try {
-        let latestIcons = await invoke<DesktopIcon[]>('get_icons', { iconSize: 48 })
+        let latestIcons = await loadVisibleIcons(48)
         for (const addition of additions) {
           const normalizedUrl = normalizeWebsiteUrl(addition.url)
           if (!normalizedUrl || previewWebsiteIconsRef.current.has(normalizedUrl)) continue
@@ -82,7 +83,7 @@ export const useAiOrganizeLayoutPreview = ({
             continue
           }
           const result = await createAiWebsiteIcon(addition)
-          latestIcons = await invoke<DesktopIcon[]>('get_icons', { iconSize: 48 })
+          latestIcons = await loadVisibleIcons(48)
           const created = findWebsiteIcon(latestIcons, result.url)
           if (created) {
             previewWebsiteIconsRef.current.set(normalizedUrl, created)
@@ -230,7 +231,7 @@ export const useAiOrganizeLayoutPreview = ({
       }
 
       if (requestedAdditions.length > 0) {
-        latestIcons = await invoke<DesktopIcon[]>('get_icons', { iconSize: 48 })
+        latestIcons = await loadVisibleIcons(48)
       }
 
       const usableIcons = filterPreviewIcons(latestIcons, websiteAdditions)

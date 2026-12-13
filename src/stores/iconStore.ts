@@ -23,6 +23,7 @@ import { shouldRefreshAfterShellMenuVerb } from '../lib/shellContextMenu'
 import { getSetting, setSetting } from '../lib/settingsStore'
 import { loadCustomNames, saveCustomNames } from '../lib/customNamesStore'
 import { buildIconSelectionKey } from '../lib/iconKey'
+import { applyIconDelta, type IconLibraryDelta } from '../lib/iconLibrary'
 import { waitForWindowGeometrySync } from '../lib/windowGeometry'
 
 export { buildIconSelectionKey }
@@ -30,6 +31,9 @@ export { buildIconSelectionKey }
 let windowModeRequest = 0
 let iconSnapshotRevision = 0
 let invalidScanRequest = 0
+let libraryRevision: string | undefined
+let lastValidatedAt = 0
+const REVALIDATE_MS = 60_000
 
 const resolveSelectableIconKeySet = (icons: DesktopIcon[]) =>
   new Set(icons.map(icon => buildIconSelectionKey(icon)))
@@ -53,7 +57,7 @@ interface IconStore {
   customNames: Record<string, string>
   renameTriggerPath: string | null
   editRequestedIcon: DesktopIcon | null
-  fetchIcons: () => Promise<void>
+  fetchIcons: (mode?: 'ifChanged') => Promise<void>
   scanInvalidIcons: () => Promise<void>
   launchApp: (path: string) => Promise<void>
   setIconSize: (size: IconSize) => void
@@ -104,19 +108,31 @@ export const useIconStore = create<IconStore>((set, get) => ({
   renameTriggerPath: null,
   editRequestedIcon: null,
 
-  fetchIcons: async () => {
+  fetchIcons: async mode => {
     const revision = ++iconSnapshotRevision
-    invalidScanRequest += 1
-    if (get().icons.length === 0) {
+    const onlyIfChanged = mode === 'ifChanged' && Date.now() - lastValidatedAt < REVALIDATE_MS
+    if (get().icons.length === 0 && !libraryRevision) {
       set({ loading: true, error: null })
     }
     try {
       const { iconSize } = get()
       const iconSizeValue = ICON_SIZE_CONFIG[iconSize].logicalSize
-      const icons = await invoke<DesktopIcon[]>('get_icons', {
+      const delta = await invoke<IconLibraryDelta | null>('get_icons', {
         iconSize: iconSizeValue,
+        revision: libraryRevision,
+        onlyIfChanged,
       })
       if (revision !== iconSnapshotRevision) return
+      if (!delta) {
+        if (get().error || get().loading) set({ error: null, loading: false })
+        return
+      }
+      const icons = applyIconDelta(get().icons, delta)
+      libraryRevision = delta.revision
+      if (icons === get().icons && !get().loading && !get().error) {
+        void get().scanInvalidIcons()
+        return
+      }
       const iconKeySet = new Set(icons.map(icon => buildIconSelectionKey(icon)))
       const { selectedIconKeys, selectionMode } = get()
       const nextSelectedKeys = selectedIconKeys.filter(key => iconKeySet.has(key))
@@ -130,16 +146,33 @@ export const useIconStore = create<IconStore>((set, get) => ({
       void get().scanInvalidIcons()
     } catch (e) {
       if (revision !== iconSnapshotRevision) return
+      libraryRevision = undefined
       set({ error: String(e), loading: false })
     }
   },
 
   scanInvalidIcons: async () => {
-    const revision = iconSnapshotRevision
     const request = ++invalidScanRequest
     try {
       const invalidIcons = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
-      if (revision !== iconSnapshotRevision || request !== invalidScanRequest) return
+      if (request !== invalidScanRequest) return
+      lastValidatedAt = Date.now()
+      const previous = get().invalidIcons
+      if (
+        Object.keys(previous).length === invalidIcons.length &&
+        invalidIcons.every(icon => {
+          const old = previous[icon.id]
+          return (
+            old &&
+            old.path === icon.path &&
+            old.name === icon.name &&
+            old.target_path === icon.target_path &&
+            old.reason === icon.reason &&
+            old.hidden === icon.hidden
+          )
+        })
+      )
+        return
       set({ invalidIcons: Object.fromEntries(invalidIcons.map(icon => [icon.id, icon])) })
     } catch (error) {
       console.error('Failed to scan invalid icons:', error)
@@ -285,7 +318,8 @@ export const useIconStore = create<IconStore>((set, get) => ({
   },
 
   clearSelection: () => {
-    set({ selectionMode: false, selectedIconKeys: [] })
+    if (get().selectionMode || get().selectedIconKeys.length)
+      set({ selectionMode: false, selectedIconKeys: [] })
   },
 
   hideSelectedIcons: async () => {
@@ -447,7 +481,12 @@ export const useIconStore = create<IconStore>((set, get) => ({
     if (current.iconContextMenuMode !== iconContextMenuMode) {
       nextState.iconContextMenuMode = iconContextMenuMode
     }
-    nextState.customNames = customNames
+    if (
+      Object.keys(customNames).length !== Object.keys(current.customNames).length ||
+      Object.keys(customNames).some(key => current.customNames[key] !== customNames[key])
+    ) {
+      nextState.customNames = customNames
+    }
 
     if (Object.keys(nextState).length > 0) {
       set(nextState)

@@ -1,3 +1,4 @@
+import * as iconPreview from '../../../lib/iconPreview.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -399,6 +400,7 @@ test('reduced motion snaps all geometry and cancels any in-flight animation', ()
 })
 
 const { FolderTilePreview } = loadModule('./FolderTilePreview.tsx', {
+  '../../../lib/iconPreview': iconPreview,
   '@/lib/i18n': { translate: value => value },
   '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
   '@/components/launchpad/useRunningAppStates': { useRunningAppState: () => undefined },

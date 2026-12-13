@@ -24,7 +24,7 @@ pub(super) fn native_icon_request_size(logical_size: i32, dpi_scale: f64) -> i32
         .max(1)
 }
 
-fn image_mime_type(data: &[u8]) -> Option<&'static str> {
+pub(super) fn image_mime_type(data: &[u8]) -> Option<&'static str> {
     match image::guess_format(data).ok()? {
         image::ImageFormat::Png => Some("image/png"),
         image::ImageFormat::Jpeg => Some("image/jpeg"),

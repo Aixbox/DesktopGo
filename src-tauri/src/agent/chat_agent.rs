@@ -21,7 +21,7 @@ use crate::ai::models::{
 };
 use crate::ai::parse_model_payload;
 use crate::ai::sanitize_groups;
-use crate::icons::get_icons;
+use crate::icons::visible_icon_entries;
 
 pub(crate) const LIST_ICONS_TOOL: &str = "list_icons";
 pub(crate) const ORGANIZE_ICONS_TOOL: &str = "organize_icons";
@@ -510,7 +510,9 @@ fn load_agent_icons(
     app_handle: &tauri::AppHandle,
     categories: &[AiIconCategoryEntry],
 ) -> Vec<AgentIcon> {
-    get_icons(app_handle.clone(), 32)
+    let mut entries = visible_icon_entries(app_handle).unwrap_or_default();
+    entries.sort_by_key(|item| item.display_order);
+    entries
         .into_iter()
         .map(|icon| {
             let category = match_icon_category(&icon.name, categories);

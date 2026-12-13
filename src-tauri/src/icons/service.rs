@@ -1,6 +1,7 @@
 use super::models::{
-    CreateIconEntryInput, DesktopIcon, IconManagerItem, IconMutationTarget, IconRenameResult,
-    ImportDroppedPathsResult, InvalidIconEntry, ScannedInstalledApp, UpdateIconEntryInput,
+    CreateIconEntryInput, IconLibraryDelta, IconManagerItem, IconMutationTarget, IconRenameResult,
+    ImportDroppedPathsResult, InvalidIconEntry, ScannedInstalledApp, SnapshotIconItem,
+    UpdateIconEntryInput,
 };
 use super::search_cache;
 
@@ -24,22 +25,36 @@ macro_rules! platform_result {
     }};
 }
 
-pub fn get_icons(app_handle: tauri::AppHandle, icon_size: i32) -> Vec<DesktopIcon> {
+pub fn get_icons(
+    app_handle: tauri::AppHandle,
+    icon_size: i32,
+    scale: f64,
+    revision: Option<String>,
+    only_if_changed: Option<bool>,
+) -> Result<Option<IconLibraryDelta>, String> {
     #[cfg(windows)]
-    {
-        match catalog_windows::operations::get_all_icons_windows(&app_handle, icon_size) {
-            Ok(icons) => icons,
-            Err(error) => {
-                eprintln!("Failed to load icon snapshots: {error}");
-                Vec::new()
-            }
-        }
-    }
+    return catalog_windows::operations::icon_delta(
+        &app_handle,
+        catalog_windows::preview::display_size(icon_size, scale),
+        revision.as_deref(),
+        only_if_changed,
+    );
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
-        let _ = icon_size;
-        Vec::new()
+        let _ = (app_handle, icon_size, scale, revision, only_if_changed);
+        Err("Unsupported platform".into())
+    }
+}
+
+pub(crate) fn visible_icon_entries(
+    app: &tauri::AppHandle,
+) -> Result<Vec<SnapshotIconItem>, String> {
+    #[cfg(windows)]
+    return catalog_windows::operations::visible_icon_entries(app);
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Ok(Vec::new())
     }
 }
 
@@ -59,25 +74,17 @@ pub fn get_icon_edit_source(app_handle: tauri::AppHandle, id: &str) -> Result<St
 pub fn get_icon_manager_items(
     app_handle: tauri::AppHandle,
     icon_size: i32,
-) -> Vec<IconManagerItem> {
+    scale: f64,
+) -> Result<Vec<IconManagerItem>, String> {
     #[cfg(windows)]
-    {
-        match catalog_windows::operations::get_all_icon_manager_items_windows(
-            &app_handle,
-            icon_size,
-        ) {
-            Ok(icons) => icons,
-            Err(error) => {
-                eprintln!("Failed to load icon manager snapshot data: {error}");
-                Vec::new()
-            }
-        }
-    }
+    return catalog_windows::operations::get_all_icon_manager_items_windows(
+        &app_handle,
+        catalog_windows::preview::display_size(icon_size, scale),
+    );
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
-        let _ = icon_size;
-        Vec::new()
+        let _ = (app_handle, icon_size, scale);
+        Ok(Vec::new())
     }
 }
 

@@ -14,6 +14,7 @@ export interface DesktopIcon {
   launch_arguments?: string
   working_directory?: string
   custom_icon_path?: string
+  /** Display-only image source: revisioned local thumbnail URL or inline data URI. */
   icon_base64: string
   icon_source?: 'target' | 'custom' | 'text'
   icon_color?: IconColorId

@@ -122,6 +122,12 @@ export function useLaunchpadIconImportController({
       .catch(() => '')
       .then(canonicalSource => {
         if (iconEditSourceRequestRef.current !== requestId) return
+        // Display URLs are not editable data. Never persist a thumbnail as the original.
+        const original =
+          canonicalSource ||
+          (editRequestedIcon.icon_base64.startsWith('data:image/')
+            ? editRequestedIcon.icon_base64
+            : '')
         const isWebsiteTarget = editRequestedIcon.item_type === 'website' && iconSource === 'target'
         setAddIconInitialDraft({
           entryKind: editRequestedIcon.item_type === 'website' ? 'website' : 'app',
@@ -130,11 +136,9 @@ export function useLaunchpadIconImportController({
           launchArguments: editRequestedIcon.launch_arguments ?? '',
           workingDirectory: editRequestedIcon.working_directory ?? '',
           customIconPath: editRequestedIcon.custom_icon_path ?? '',
-          websiteIconBase64: isWebsiteTarget
-            ? canonicalSource || editRequestedIcon.icon_base64
-            : '',
+          websiteIconBase64: isWebsiteTarget ? original : '',
           generatedIconBase64: isWebsiteTarget ? '' : canonicalSource,
-          currentIconBase64: canonicalSource || editRequestedIcon.icon_base64,
+          currentIconBase64: original,
           iconSource,
           iconColor: editRequestedIcon.icon_color ?? 'none',
           iconText: editRequestedIcon.icon_text ?? '',

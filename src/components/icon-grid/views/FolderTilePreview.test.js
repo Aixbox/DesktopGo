@@ -1,3 +1,4 @@
+import * as iconPreview from '../../../lib/iconPreview.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -16,6 +17,7 @@ const require = createRequire(import.meta.url)
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': require('lucide-react'),
+  '../../../lib/iconPreview': iconPreview,
   '@/lib/i18n': { translate: value => value },
   '@/components/launchpad/useRunningAppStates': {
     useRunningAppState: id =>

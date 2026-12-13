@@ -1,4 +1,5 @@
 mod create;
+mod delta;
 mod drag_out;
 mod entry;
 mod import;
@@ -9,6 +10,7 @@ mod rename_shortcuts;
 mod update;
 
 pub(in crate::icons) use create::{create_icon_entries_windows, create_icon_entry_windows};
+pub(in crate::icons) use delta::icon_delta;
 pub(crate) use drag_out::drag_out_icon;
 pub(in crate::icons) use import::import_dropped_paths_windows;
 pub(in crate::icons) use mutation::{
@@ -16,8 +18,8 @@ pub(in crate::icons) use mutation::{
     validate_icon_path_for_launch_windows,
 };
 pub(in crate::icons) use query::{
-    get_all_icon_manager_items_windows, get_all_icons_windows, get_custom_icon_source,
-    get_icon_edit_source,
+    get_all_icon_manager_items_windows, get_custom_icon_source, get_icon_edit_source,
+    visible_icon_entries,
 };
 pub(in crate::icons) use rename::rename_icon_entry_windows;
 pub(in crate::icons) use update::update_icon_entry_windows;

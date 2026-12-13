@@ -7,26 +7,18 @@ use crate::icons::models::{
 use crate::icons::search_icon_plan::{is_special_shell_path, is_uwp_shell_path};
 use crate::icons::url_shortcut::{is_url_shortcut, read_url_shortcut};
 
-use super::image::read_icon_file_as_data_uri;
 use super::item::{
     has_extension, is_web_url, normalize_icon_text_color, resolved_icon_color, resolved_icon_source,
 };
+use super::preview;
 use super::shell_entry::{drag_out_path, is_direct_shortcut, shell_entry_path};
-use super::storage::snapshot_base_dir;
 
 pub(super) fn snapshot_to_ordered_desktop_icons(
-    app_handle: &tauri::AppHandle,
+    base_dir: &Path,
     snapshot: &IconSnapshot,
-    _icon_size: i32,
+    side: u32,
 ) -> Vec<(u64, DesktopIcon)> {
-    let base_dir = match snapshot_base_dir(app_handle) {
-        Ok(dir) => dir,
-        Err(error) => {
-            eprintln!("Failed to resolve icon snapshot directory: {}", error);
-            return Vec::new();
-        }
-    };
-
+    let mut urls = preview::register(base_dir, snapshot, side);
     let mut ordered_items = snapshot
         .icons
         .iter()
@@ -38,12 +30,6 @@ pub(super) fn snapshot_to_ordered_desktop_icons(
     ordered_items
         .into_iter()
         .map(|item| {
-            let icon_base64 = if item.icon.is_empty() {
-                String::new()
-            } else {
-                read_icon_file_as_data_uri(&base_dir.join(&item.icon))
-            };
-
             (
                 item.display_order,
                 DesktopIcon {
@@ -66,7 +52,7 @@ pub(super) fn snapshot_to_ordered_desktop_icons(
                     launch_arguments: item.launch_arguments.clone(),
                     working_directory: item.working_directory.clone(),
                     custom_icon_path: item.custom_icon_path.clone(),
-                    icon_base64,
+                    icon_base64: urls.remove(&item.id).unwrap_or_default(),
                     icon_source: resolved_icon_source(item),
                     icon_color: resolved_icon_color(item),
                     icon_text: item.icon_text.clone(),
@@ -80,30 +66,17 @@ pub(super) fn snapshot_to_ordered_desktop_icons(
 }
 
 pub(super) fn snapshot_to_ordered_icon_manager_items(
-    app_handle: &tauri::AppHandle,
+    base_dir: &Path,
     snapshot: &IconSnapshot,
-    _icon_size: i32,
+    side: u32,
 ) -> Vec<(u64, IconManagerItem)> {
-    let base_dir = match snapshot_base_dir(app_handle) {
-        Ok(dir) => dir,
-        Err(error) => {
-            eprintln!("Failed to resolve icon snapshot directory: {}", error);
-            return Vec::new();
-        }
-    };
-
+    let mut urls = preview::register(base_dir, snapshot, side);
     let mut ordered_items = snapshot.icons.iter().collect::<Vec<_>>();
     ordered_items.sort_by_key(|item| item.display_order);
 
     ordered_items
         .into_iter()
         .map(|item| {
-            let icon_base64 = if item.icon.is_empty() {
-                String::new()
-            } else {
-                read_icon_file_as_data_uri(&base_dir.join(&item.icon))
-            };
-
             (
                 item.display_order,
                 IconManagerItem {
@@ -116,7 +89,7 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
                     launch_arguments: item.launch_arguments.clone(),
                     working_directory: item.working_directory.clone(),
                     custom_icon_path: item.custom_icon_path.clone(),
-                    icon_base64,
+                    icon_base64: urls.remove(&item.id).unwrap_or_default(),
                     icon_source: resolved_icon_source(item),
                     icon_color: resolved_icon_color(item),
                     icon_text: item.icon_text.clone(),

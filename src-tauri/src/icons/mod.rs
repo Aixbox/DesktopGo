@@ -17,6 +17,9 @@ mod website;
 pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, ScannedCandidate};
 #[cfg(windows)]
 pub(crate) use catalog_windows::operations::drag_out_icon;
+#[cfg(windows)]
+pub(crate) use catalog_windows::preview::protocol as preview_protocol;
+pub(crate) use service::visible_icon_entries;
 
 #[cfg(all(test, windows))]
 pub(crate) fn create_shortcut_for_drag_out_test(
@@ -29,9 +32,9 @@ pub use models::{
     CreateIconEntryInput, IconMutationTarget, IconRenameResult, UpdateIconEntryInput,
 };
 pub use models::{
-    DesktopIcon, DragOutAnchor, DragOutIconResult, IconManagerItem, ImportDroppedPathsResult,
-    InvalidIconEntry, RunningAppEntry, RunningAppState, RunningAppStates, ScannedInstalledApp,
-    WebsiteIconResult,
+    DragOutAnchor, DragOutIconResult, IconLibraryDelta, IconManagerItem, ImportDroppedPathsResult,
+    InvalidIconEntry, RunningAppEntry, RunningAppState, RunningAppStates,
+    ScannedInstalledApp, WebsiteIconResult,
 };
 /// `.lnk` 目标解析。图标提取之外，`crate::shortcut_target` 也要用它做搜索去重。
 #[cfg(windows)]

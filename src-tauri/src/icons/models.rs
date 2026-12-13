@@ -10,7 +10,7 @@ pub(crate) fn default_icon_origin() -> String {
     "import".to_string()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Hash)]
 pub struct DesktopIcon {
     pub id: String,
     pub name: String,
@@ -82,11 +82,18 @@ pub struct IconMutationTarget {
     pub id: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum DragOutKind {
     File,
     Shortcut,
+}
+
+#[derive(Serialize)]
+pub struct IconLibraryDelta {
+    pub revision: String,
+    pub order: Vec<String>,
+    pub changed: Vec<DesktopIcon>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

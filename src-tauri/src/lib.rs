@@ -205,6 +205,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         create_settings_window,
         activate_settings_window,
         get_icons,
+        commands::get_icon_count,
         commands::drag_out_icon,
         commands::icon_drag_out_threshold,
         commands::register_icon_drag_out_watch,
@@ -294,6 +295,9 @@ fn build_app() -> tauri::App {
     let builder = with_diagnostics_plugin(tauri::Builder::default());
     let builder = with_core_plugins(builder);
     let builder = manage_shared_state(builder);
+    #[cfg(windows)]
+    let builder =
+        builder.register_asynchronous_uri_scheme_protocol("dgoicon", icons::preview_protocol);
 
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());

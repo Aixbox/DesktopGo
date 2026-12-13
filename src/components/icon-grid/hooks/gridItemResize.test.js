@@ -1,3 +1,4 @@
+import * as iconPreview from '../../../lib/iconPreview.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -231,6 +232,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     './icon-grid/views/iconTileMetrics': metrics,
     './icon-grid/views/iconGridCaption': captions,
     './icon-grid/views/IconArtwork': load('../views/IconArtwork.tsx', {
+      '../../../lib/iconPreview': iconPreview,
       '../../../lib/iconBackground': iconBackground,
       'framer-motion': motion,
       '../hooks/useRoundedIcon': { useRoundedIcon: source => (source ? 'rounded-image' : null) },
@@ -445,6 +447,7 @@ test('only a focused resize handle prepares icon assets, and it reuses the surfa
     react: { useEffect: callback => effects.push(callback) },
     '../../icons/focusedItemMenuContext': { useItemMenuFocused: () => focused },
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
+    '../../../lib/iconPreview': iconPreview,
     '../../../lib/iconColorSampling': { loadIconColor: source => prepared.push(['color', source]) },
     '../services/roundedIcon': { loadRoundedIcon: source => prepared.push(['rounded', source]) },
     './FolderResizeHandle': { FolderResizeHandle: 'FolderResizeHandle' },

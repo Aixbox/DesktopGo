@@ -1,11 +1,31 @@
 use crate::icons::{
-    self, CreateIconEntryInput, DesktopIcon, IconManagerItem, IconMutationTarget,
+    self, CreateIconEntryInput, IconLibraryDelta, IconManagerItem, IconMutationTarget,
     ImportDroppedPathsResult, ScannedInstalledApp, WebsiteIconResult,
 };
 
 #[tauri::command]
-pub fn get_icons(app_handle: tauri::AppHandle, icon_size: i32) -> Vec<DesktopIcon> {
-    icons::get_icons(app_handle, icon_size)
+pub async fn get_icons(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    icon_size: i32,
+    revision: Option<String>,
+    only_if_changed: Option<bool>,
+) -> Result<Option<IconLibraryDelta>, String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        icons::get_icons(app_handle, icon_size, scale, revision, only_if_changed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_icon_count(app_handle: tauri::AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        icons::visible_icon_entries(&app_handle).map(|icons| icons.len())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -71,11 +91,17 @@ pub fn cancel_icon_drag_out_watch(token: String) {
 }
 
 #[tauri::command]
-pub fn get_icon_manager_items(
+pub async fn get_icon_manager_items(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     icon_size: i32,
-) -> Vec<IconManagerItem> {
-    icons::get_icon_manager_items(app_handle, icon_size)
+) -> Result<Vec<IconManagerItem>, String> {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    tauri::async_runtime::spawn_blocking(move || {
+        icons::get_icon_manager_items(app_handle, icon_size, scale)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

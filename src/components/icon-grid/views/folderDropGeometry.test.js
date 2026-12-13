@@ -1,3 +1,4 @@
+import * as iconPreview from '../../../lib/iconPreview.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -48,6 +49,7 @@ const sharedModules = {
   './iconGridCaption': captions,
   '../model': gridModel,
   './IconArtwork': loadModule('./IconArtwork.tsx', {
+    '../../../lib/iconPreview': iconPreview,
     '../../../lib/iconBackground': iconBackground,
     '../hooks/useRoundedIcon': { useRoundedIcon: source => (source ? 'rounded-image' : null) },
     '../hooks/useIconDominantColor': {

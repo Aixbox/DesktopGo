@@ -1,3 +1,4 @@
+import * as iconLibrary from '../lib/iconLibrary.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -49,10 +50,16 @@ function createStoreHarness(handlers = {}) {
       invoke: (command, args) => {
         calls.push({ command, args })
         const handler = handlers[command]
-        return handler ? handler(args, calls) : Promise.resolve([])
+        const response = handler ? handler(args, calls) : Promise.resolve([])
+        return response.then(value =>
+          command === 'get_icons' && Array.isArray(value)
+            ? { revision: 'initial', order: value.map(icon => icon.id), changed: value }
+            : value
+        )
       },
     },
     '../types': types,
+    '../lib/iconLibrary': iconLibrary,
     '../lib/iconKey': iconKey,
     '../lib/windowGeometry': { waitForWindowGeometrySync: async () => {} },
     '../lib/shellContextMenu': shellMenu,
@@ -124,6 +131,28 @@ test('a failed invalid scan preserves the last successful snapshot', async () =>
 
   assertStateEqual(store.getState().invalidIcons, { [icon.id]: invalidIcon })
   assert.match(errors[0][1].message, /scan failed/)
+})
+
+test('repeated focus skips duplicate scans and a changed delta preserves unchanged icon objects', async () => {
+  const second = { ...icon, id: 'second' }
+  const added = { ...icon, id: 'third' }
+  const edits = [
+    { revision: 'r1', order: [icon.id, second.id], changed: [icon, second] },
+    null,
+    { revision: 'r2', order: [added.id, icon.id], changed: [added] },
+  ]
+  const { store, calls } = createStoreHarness({ get_icons: async () => edits.shift() })
+  await store.getState().fetchIcons()
+  await new Promise(resolve => setImmediate(resolve))
+  const saved = store.getState().icons
+  await store.getState().fetchIcons('ifChanged')
+  assert.equal(store.getState().icons, saved)
+  assert.equal(calls.at(-1).args.onlyIfChanged, true)
+  assert.equal(calls.at(-1).args.revision, 'r1')
+  assert.equal(calls.filter(call => call.command === 'scan_invalid_icons').length, 1)
+  await store.getState().fetchIcons('ifChanged')
+  assert.equal(store.getState().icons[1], icon)
+  assert.deepEqual(store.getState().icons, [added, icon])
 })
 
 test('a late get_icons response cannot replace a newer icon snapshot or start another scan', async () => {

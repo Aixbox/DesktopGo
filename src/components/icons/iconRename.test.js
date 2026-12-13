@@ -1,3 +1,4 @@
+import * as iconLibrary from '../../lib/iconLibrary.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -53,12 +54,17 @@ function storeHarness(rename = async () => [renamed], refresh = async () => []) 
       invoke: async (command, args) => {
         calls.push({ command, args })
         if (command === 'show_shell_context_menu') return 'rename'
-        if (command === 'get_icons') return refresh()
+        if (command === 'scan_invalid_icons') return []
+        if (command === 'get_icons') {
+          const changed = await refresh()
+          return { revision: 'renamed', order: changed.map(icon => icon.id), changed }
+        }
         assert.equal(command, 'rename_icon_entry')
         return rename(args)
       },
     },
     '../types': types,
+    '../lib/iconLibrary': iconLibrary,
     '../lib/iconKey': iconKey,
     '../lib/windowGeometry': { waitForWindowGeometrySync: async () => {} },
     '../lib/shellContextMenu': shellMenu,
