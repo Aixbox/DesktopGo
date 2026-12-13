@@ -15,7 +15,7 @@ Run the file gate from the repository root:
 
 ```powershell
 node .codex/skills/maintain-modular-code/scripts/check-changed-files.mjs
-node .codex/skills/maintain-modular-code/scripts/check-changed-files.mjs --base origin/main
+node .codex/skills/maintain-modular-code/scripts/check-changed-files.mjs --base origin/master
 ```
 
 Use `--all` only for a debt inventory; the current repository contains legacy oversized files and a full scan is expected to report them.

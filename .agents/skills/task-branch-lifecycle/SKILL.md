@@ -38,13 +38,13 @@ If the conversation is resumed without this state, inspect Git and ask before de
 
 2. Stop and ask the user to commit or stash existing changes if the working tree is dirty, if the current HEAD is detached, or if Git reports an in-progress merge, rebase, cherry-pick, or revert. Do not auto-stash, reset, clean, or discard changes.
 
-3. Record the current branch as `original_branch`. Derive a short, lowercase, hyphenated task slug and create a local-only branch using the project-safe `codex/` prefix:
+3. Record the current branch as `original_branch` (normally `master`). Derive a short, lowercase, hyphenated task slug and use the [repository branch names](../../../CONTRIBUTING.md):
 
    ```powershell
-   git switch -c codex/<kind>-<slug>
+   git switch -c <kind>/<slug>
    ```
 
-   Use `feat` for additions, `fix` for bug fixes, and `change` or `refactor` for modifications. If the branch already exists locally or remotely, choose a different slug; never reset or reuse it silently.
+   Use `feat` for additions, `fix` for bug fixes, `refactor` for structural changes, `perf` for performance, `docs` for documentation and `chore` for maintenance. If the branch already exists locally or remotely, choose a different slug; never reset or reuse it silently.
 
 4. Implement the requested task on the temporary branch. Follow the repository's other applicable skills, especially modularity, testing, and validation guidance. Keep unrelated changes out of the branch.
 
@@ -80,7 +80,7 @@ Only after explicit approval:
 3. Verify the current branch is `original_branch`, verify the intended changes are still present, and only then remove the temporary branch with the non-forcing command:
 
    ```powershell
-   git branch -d codex/<kind>-<slug>
+   git branch -d <kind>/<slug>
    ```
 
    Do not use `-D` unless the user explicitly authorizes discarding commits and the consequences are clearly reported.

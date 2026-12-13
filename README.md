@@ -162,6 +162,8 @@ DesktopGo 是一个使用 Tauri 2 + React 19 + Rust 构建的 Windows 桌面启�
 
 ## 🛠 快速开始
 
+`master` 是唯一长期主干。开发前请参阅[分支与贡献指南](CONTRIBUTING.md)和[版本发布流程](docs/RELEASE_PROCESS.md)。
+
 ### 开发环境
 
 - Node.js 与 `pnpm`

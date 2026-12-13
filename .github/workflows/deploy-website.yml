@@ -3,7 +3,7 @@ name: deploy-website
 on:
   push:
     branches:
-      - desktop
+      - master
     paths:
       - 'website/**'
       - 'public/logo.svg'
@@ -42,7 +42,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Pages uses its own production label. Manual builds of other refs stay previews.
+          PAGES_BRANCH: ${{ github.ref == 'refs/heads/master' && vars.CLOUDFLARE_PAGES_PRODUCTION_BRANCH || github.ref_name }}
         run: >-
           wrangler pages deploy website
           --project-name="${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}"
-          --branch="${{ github.ref_name }}"
+          --branch="$PAGES_BRANCH"

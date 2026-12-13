@@ -1,6 +1,6 @@
 # DesktopGo 发布流程
 
-本文档说明如何发布 DesktopGo 的新版本。
+`master` 是 DesktopGo 唯一长期主干。常规版本从 `master` 发布，正式版本用 `vX.Y.Z` 标签记录。需要并行验收或修补已发布版本时，参见[分支管理](../CONTRIBUTING.md)。
 
 ## 准备工作
 
@@ -35,28 +35,17 @@
 本次发布已同步更新应用版本号（package.json / tauri.conf.json / Cargo.toml）与发布说明文件，满足现有 GitHub Actions 发布流程要求。
 ```
 
-### 3. 提交更改
+### 3. 提交版本变更并确认发布提交
+
+以下以 `1.0.8` 为例。先在任务分支提交版本信息和发布说明，核对 `Cargo.lock` 中的项目版本，再将变更合入 `master`。
 
 ```bash
-# 查看所有更改
-git status
-
-# 添加所有文件
-git add .
-
-# 提交
-git commit -m "chore(release): 升级版本号至 1.0.8
-
-准备发布 v1.0.8 版本，包含以下更新：
-- 功能1描述
-- 功能2描述
-- 修复项描述
-
-Co-Authored-By: Claude Code <noreply@anthropic.com>"
-
-# 推送到 GitHub
-git push origin desktop
+git add -- package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock docs/RELEASE_NOTES/v1.0.8.md
+git diff --cached --stat
+git commit -m "chore(release): 准备发布 v1.0.8"
 ```
+
+如通过 PR 合并，合并后执行 `git switch master` 和 `git pull --ff-only`。如在本地合并，在 `master` 上执行 `git push origin master`。运行发布工作流前核对 GitHub 上的提交 SHA，确保标签和安装包对应同一份代码。
 
 ## 发布步骤
 
@@ -66,7 +55,7 @@ git push origin desktop
 
 2. 点击 **"Run workflow"** 按钮
 
-3. 选择分支：**desktop**
+3. 常规发布选择 **master**；并行验收或旧版热修复选择已推送的对应 `release/*` 或 `hotfix/*` 分支。
 
 4. 点击 **"Run workflow"** 运行
 
@@ -110,7 +99,7 @@ git push origin desktop
 
 2. 点击 **"Run workflow"** 按钮
 
-3. 选择分支：**desktop**
+3. 选择分支：**master**
 
 4. 输入版本号：**1.0.8**（可以带 `v` 前缀：`v1.0.8`）
 

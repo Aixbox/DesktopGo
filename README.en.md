@@ -163,6 +163,8 @@ Install flow:
 
 ## 🛠 Quick Start
 
+`master` is the only long-lived branch. See the [branch and contribution guide](CONTRIBUTING.md) and [release process](docs/RELEASE_PROCESS.md).
+
 ### Development Requirements
 
 - Node.js and `pnpm`
