@@ -27,6 +27,36 @@ export function IconContextMenu({
   onOpen,
   resize,
 }: IconContextMenuProps) {
+  const handleContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
+    const state = useIconStore.getState()
+    if (!disabled) {
+      if (state.invalidIcons[icon.id]) return
+      if (shouldOpenCustomIconContextMenu(state.iconContextMenuMode, event.shiftKey)) return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    if (!disabled) void state.showShellContextMenu(icon)
+  }
+
+  return (
+    <FocusedItemMenu
+      trigger={children}
+      disabled={disabled}
+      label={icon.name}
+      onContextMenuCapture={handleContextMenuCapture}
+    >
+      <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} />
+    </FocusedItemMenu>
+  )
+}
+
+// FocusedItemMenu only mounts its children while open. Keep store subscriptions,
+// setting reads and the menu tree out of the common path for every grid tile.
+function IconMenuActions({
+  icon,
+  onOpen,
+  resize,
+}: Pick<IconContextMenuProps, 'icon' | 'onOpen' | 'resize'>) {
   const {
     iconContextMenuMode,
     invalidIcons,
@@ -40,31 +70,27 @@ export function IconContextMenu({
   const dragOutEnabled = useIconDragOutEnabled()
 
   // 菜单打开时读取文件操作设置，刷新删除文案。
-  const [deleteSourceAll, setDeleteSourceAll] = useState(false)
-  const [deleteSourceNew, setDeleteSourceNew] = useState(false)
-
-  const refreshFileActionSettings = () => {
-    void Promise.all([getSetting('deleteIconSourceFile'), getSetting('deleteNewFileSource')])
-      .then(([all, newOnly]) => {
-        setDeleteSourceAll(all)
-        setDeleteSourceNew(newOnly)
-      })
-      .catch(e => console.error('Failed to load file action settings:', e))
-  }
+  const [deleteSourceApplies, setDeleteSourceApplies] = useState<boolean | null>(null)
 
   useEffect(() => {
-    refreshFileActionSettings()
-  }, [])
+    let disposed = false
+    void Promise.all([getSetting('deleteIconSourceFile'), getSetting('deleteNewFileSource')])
+      .then(([all, newOnly]) => {
+        if (!disposed) setDeleteSourceApplies(all || (newOnly && icon.origin === 'new'))
+      })
+      .catch(e => console.error('Failed to load file action settings:', e))
+    return () => {
+      disposed = true
+    }
+  }, [icon.origin])
 
   const openSystemMenu = () => {
     if (isInvalid) return
     void showShellContextMenu(icon)
   }
 
-  // 该图标删除时是否会连同源文件：全局开关开启，或（仅新建开关开启且图标为新建创建）。
-  const deleteSourceApplies = deleteSourceAll || (deleteSourceNew && icon.origin === 'new')
-
   const handleDelete = () => {
+    if (deleteSourceApplies === null) return
     const confirmed = window.confirm(
       deleteSourceApplies
         ? translate('确定要删除“{name}”吗？其源文件将被移入回收站。', { name: icon.name })
@@ -72,27 +98,6 @@ export function IconContextMenu({
     )
     if (!confirmed) return
     void deleteIcon(icon)
-  }
-
-  const handleContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
-    if (disabled) {
-      event.preventDefault()
-      event.stopPropagation()
-      return
-    }
-
-    if (isInvalid) return
-
-    const shouldOpenCustomMenu = shouldOpenCustomIconContextMenu(
-      iconContextMenuMode,
-      event.shiftKey
-    )
-
-    if (shouldOpenCustomMenu) return
-
-    event.preventDefault()
-    event.stopPropagation()
-    openSystemMenu()
   }
 
   const handleOpen = () => {
@@ -105,13 +110,7 @@ export function IconContextMenu({
   }
 
   return (
-    <FocusedItemMenu
-      trigger={children}
-      disabled={disabled}
-      label={icon.name}
-      onOpen={refreshFileActionSettings}
-      onContextMenuCapture={handleContextMenuCapture}
-    >
+    <>
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={handleOpen} disabled={isInvalid}>
         <Play className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         <span>{translate(isInvalid ? '目标不可用' : '打开')}</span>
@@ -135,6 +134,7 @@ export function IconContextMenu({
       </MenuItem>
       <MenuItem
         className="gap-2 px-2.5 py-2 text-red-700 focus:bg-red-500/12 focus:text-red-800 dark:text-red-200 dark:focus:bg-red-500/25 dark:focus:text-red-100"
+        disabled={deleteSourceApplies === null}
         onSelect={handleDelete}
       >
         <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -156,6 +156,6 @@ export function IconContextMenu({
           {translate(iconContextMenuMode === 'custom' ? 'Shift + 右键' : '右键')}
         </MenuShortcut>
       </MenuItem>
-    </FocusedItemMenu>
+    </>
   )
 }

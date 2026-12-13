@@ -102,13 +102,19 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
     resizeCalls = []
   const icon = { id: 'app', name: 'App', path: '/app' }
   let dragOutEnabled = false
+  const settingsReads = []
   const { IconContextMenu } = load(
     '../../icons/IconContextMenu.tsx',
     {
-      react: { useState: value => [value, () => {}], useEffect: () => {} },
+      react: { useState: value => [value, () => {}], useEffect: effect => effect() },
       '@/lib/i18n': { translate: text => text },
       '@/lib/iconContextMenu': {},
-      '@/lib/settingsStore': {},
+      '@/lib/settingsStore': {
+        getSetting: async key => {
+          settingsReads.push(key)
+          return false
+        },
+      },
       '@/stores/iconStore': {
         useIconStore: () => ({
           iconContextMenuMode: 'custom',
@@ -125,8 +131,17 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
     { window: { setTimeout: callback => callback() } }
   )
   const props = { icon, children: 'tile' }
+  const openActions = trigger => {
+    const actions = trigger.props.children
+    return actions.type(actions.props)
+  }
+  const tiles = Array.from({ length: 156 }, () => IconContextMenu(props))
+  assert.deepEqual(settingsReads, [])
+  const first = openActions(tiles[0])
+  assert.deepEqual(settingsReads, ['deleteIconSourceFile', 'deleteNewFileSource'])
+  assert.equal(first.props.children.at(-3).props.disabled, true)
   const dragMenu = entry =>
-    IconContextMenu({ ...props, icon: entry }).props.children.find(
+    openActions(IconContextMenu({ ...props, icon: entry })).props.children.find(
       child => child?.type === 'IconDragOutMenuItem'
     )
   assert.equal(dragMenu({ ...icon, drag_out_kind: 'file' }), undefined)
@@ -135,13 +150,15 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
   assert.equal(dragMenu({ ...icon, drag_out_kind: 'file' }).props.iconId, icon.id)
   assert.equal(dragMenu({ ...icon, drag_out_kind: 'shortcut' }).props.kind, 'shortcut')
   assert.equal(
-    IconContextMenu(props).props.children.some(child => child?.type === 'GridItemSizeMenu'),
+    first.props.children.some(child => child?.type === 'GridItemSizeMenu'),
     false
   )
-  const tree = IconContextMenu({
-    ...props,
-    resize: { size: '1x2', onResize: value => resizeCalls.push(value) },
-  })
+  const tree = openActions(
+    IconContextMenu({
+      ...props,
+      resize: { size: '1x2', onResize: value => resizeCalls.push(value) },
+    })
+  )
   const sizes = tree.props.children.find(child => child?.type === 'GridItemSizeMenu')
   assert.equal(sizes.props.label, '图标大小')
   assert.equal(sizes.props.size, '1x2')

@@ -152,7 +152,7 @@
 .scroll-grid-icon-surface {
   /* 常驻 will-change / drop-shadow 会把每个图标强制成独立合成层，
      是透明窗口合成压力来源之一，清理之；hover 态瞬时投影保留。 */
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: none;
   transition:
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
     filter 220ms ease;
@@ -196,19 +196,19 @@
 }
 
 .launchpad-dock-motion {
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: none;
   transition:
     transform 180ms var(--launchpad-motion-spring),
     filter 180ms ease-out;
 }
 
 .launchpad-dock-motion:hover {
-  transform: translate3d(0, -2px, 0) scale(1.02);
+  transform: translateY(-2px) scale(1.02);
   filter: drop-shadow(0 6px 8px color-mix(in oklch, var(--foreground) 15%, transparent));
 }
 
 .launchpad-dock-motion:active {
-  transform: translate3d(0, 0, 0) scale(0.975);
+  transform: scale(0.975);
   filter: drop-shadow(0 2px 3px color-mix(in oklch, var(--foreground) 10%, transparent));
   transition-duration: 100ms;
 }
@@ -260,12 +260,12 @@
 }
 
 .scroll-grid-icon-tile:hover .scroll-grid-icon-surface {
-  transform: translate3d(0, -2px, 0) scale(1.015);
+  transform: translateY(-2px) scale(1.015);
   filter: drop-shadow(0 7px 8px color-mix(in oklch, var(--foreground) 18%, transparent));
 }
 
 .scroll-grid-icon-tile:active .scroll-grid-icon-surface {
-  transform: translate3d(0, 0, 0) scale(0.99);
+  transform: scale(0.99);
   filter: drop-shadow(0 2px 3px color-mix(in oklch, var(--foreground) 10%, transparent));
   transition-duration: 120ms;
 }
@@ -298,7 +298,7 @@
   pointer-events: none;
   opacity: 0;
   background-color: color-mix(in oklch, var(--background) 58%, transparent);
-  transform: translate3d(-50%, -50%, 0) scale(0.94);
+  transform: translate(-50%, -50%) scale(0.94);
   /* idle 态不再挂 backdrop-filter: blur(0)——视觉上无差别，却常驻创建
      backdrop root，是透明窗口合成状态损坏的触发源之一。 */
   transition:
@@ -310,7 +310,7 @@
 .folder-drop-receiver-backdrop[data-folder-drop-receiver='active'] {
   opacity: 1;
   background-color: color-mix(in oklch, var(--background) 68%, transparent);
-  transform: translate3d(-50%, -50%, 0) scale(1);
+  transform: translate(-50%, -50%) scale(1);
   -webkit-backdrop-filter: blur(20px);
   backdrop-filter: blur(20px);
 }
@@ -528,7 +528,7 @@
   }
 
   .folder-drop-receiver-backdrop[data-folder-drop-receiver='active'] {
-    transform: translate3d(-50%, -50%, 0) scale(1);
+    transform: translate(-50%, -50%) scale(1);
   }
 
   .folder-tile-body:hover,
