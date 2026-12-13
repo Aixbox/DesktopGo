@@ -118,10 +118,6 @@ impl ActiveRequest {
             Self::Probe { timeout, .. } | Self::Search { timeout, .. } => *timeout,
         }
     }
-
-    pub(super) fn is_probe(&self) -> bool {
-        matches!(self, Self::Probe { .. })
-    }
 }
 
 fn extract_path(api: &EverythingApi, index: u32, buffer: &mut [u16]) -> Option<String> {

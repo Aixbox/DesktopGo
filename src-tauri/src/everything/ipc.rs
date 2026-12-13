@@ -15,6 +15,9 @@ mod reply_window;
 #[path = "ipc/snapshot.rs"]
 mod snapshot;
 #[cfg(windows)]
+#[path = "ipc/wake.rs"]
+mod wake;
+#[cfg(windows)]
 #[path = "ipc/worker.rs"]
 mod worker;
 

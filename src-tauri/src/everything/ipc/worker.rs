@@ -14,6 +14,7 @@ use super::api::EverythingApi;
 use super::query::{self, ActiveRequest, FirstPageCache, SearchResultCaches};
 use super::reply_window;
 use super::snapshot::{SearchResultSnapshot, SNAPSHOT_RESULT_LIMIT};
+use super::wake::Wake;
 use super::{SearchQuery, SearchResponse};
 use crate::everything::debug_log::append as append_debug_log;
 
@@ -34,7 +35,22 @@ enum WorkerCommand {
     },
 }
 
-static WORKER_SENDER: Lazy<Mutex<Option<Sender<WorkerCommand>>>> = Lazy::new(|| Mutex::new(None));
+#[derive(Clone)]
+struct WorkerSender {
+    queue: Sender<WorkerCommand>,
+    wake: Wake,
+}
+
+impl WorkerSender {
+    fn send(&self, command: WorkerCommand) -> Result<(), String> {
+        self.queue
+            .send(command)
+            .map_err(|_| "Everything IPC worker is unavailable".to_string())?;
+        self.wake.notify()
+    }
+}
+
+static WORKER_SENDER: Lazy<Mutex<Option<WorkerSender>>> = Lazy::new(|| Mutex::new(None));
 static WORKER_INIT_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 struct IpcWorker {
@@ -65,13 +81,22 @@ impl IpcWorker {
         }
     }
 
-    fn run(mut self) {
+    fn run(mut self, wake: Wake) {
         loop {
             if !self.pump_messages() || !self.dispatch_commands() {
                 return;
             }
             self.finish_pending_request();
-            thread::sleep(Duration::from_millis(10));
+            let remaining = self.active.as_ref().map(|request| {
+                request
+                    .timeout()
+                    .saturating_sub(request.started_at().elapsed())
+            });
+            if let Err(error) = wake.wait(remaining) {
+                log::warn!("Everything IPC wait failed: {error}");
+                self.teardown();
+                return;
+            }
         }
     }
 
@@ -244,7 +269,13 @@ impl IpcWorker {
     }
 
     fn finish_pending_request(&mut self) {
-        if reply_window::is_completed() {
+        let completed = reply_window::is_completed();
+        let timed_out = !completed
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|request| request.started_at().elapsed() >= request.timeout());
+        if completed || timed_out {
             let mut caches = SearchResultCaches {
                 first_page: &mut self.first_page_cache,
                 snapshot: &mut self.result_snapshot,
@@ -254,25 +285,7 @@ impl IpcWorker {
                 &self.app_handle,
                 &mut self.active,
                 &mut caches,
-                false,
-            );
-            return;
-        }
-
-        let probe_timed_out = self.active.as_ref().is_some_and(|request| {
-            request.is_probe() && request.started_at().elapsed() >= request.timeout()
-        });
-        if probe_timed_out {
-            let mut caches = SearchResultCaches {
-                first_page: &mut self.first_page_cache,
-                snapshot: &mut self.result_snapshot,
-            };
-            query::finish_active_request(
-                &self.api,
-                &self.app_handle,
-                &mut self.active,
-                &mut caches,
-                probe_timed_out,
+                timed_out,
             );
         }
     }
@@ -287,19 +300,7 @@ impl IpcWorker {
     }
 }
 
-fn worker_loop(
-    api: EverythingApi,
-    reply_hwnd: HWND,
-    command_rx: Receiver<WorkerCommand>,
-    app_handle: tauri::AppHandle,
-) {
-    IpcWorker::new(api, reply_hwnd, command_rx, app_handle).run();
-}
-
-fn ensure_worker(
-    dll_path: &Path,
-    app_handle: &tauri::AppHandle,
-) -> Result<Sender<WorkerCommand>, String> {
+fn ensure_worker(dll_path: &Path, app_handle: &tauri::AppHandle) -> Result<WorkerSender, String> {
     if let Some(sender) = WORKER_SENDER
         .lock()
         .map_err(|_| "Failed to lock Everything IPC worker sender".to_string())?
@@ -321,7 +322,12 @@ fn ensure_worker(
 
     let dll_path = dll_path.to_path_buf();
     let app_handle_clone = app_handle.clone();
-    let (command_tx, command_rx) = mpsc::channel();
+    let (queue, command_rx) = mpsc::channel();
+    let wake = Wake::new()?;
+    let command_tx = WorkerSender {
+        queue,
+        wake: wake.clone(),
+    };
     let (init_tx, init_rx) = mpsc::channel();
     thread::spawn(move || {
         let api = match EverythingApi::load(&dll_path) {
@@ -346,8 +352,21 @@ fn ensure_worker(
             &app_handle_clone,
             format!("ipc worker ready hwnd={:?}", reply_hwnd),
         );
-        let _ = init_tx.send(Ok(()));
-        worker_loop(api, reply_hwnd, command_rx, app_handle_clone);
+        let mut worker = IpcWorker::new(api, reply_hwnd, command_rx, app_handle_clone);
+        if init_tx.send(Ok(())).is_err() {
+            worker.teardown();
+            return;
+        }
+        worker.run(wake.clone());
+        // A stopped message pump must not leave a disconnected sender cached.
+        if let Ok(mut slot) = WORKER_SENDER.lock() {
+            if slot
+                .as_ref()
+                .is_some_and(|sender| sender.wake.same_worker(&wake))
+            {
+                *slot = None;
+            }
+        }
     });
 
     match init_rx.recv_timeout(Duration::from_secs(5)) {
@@ -374,11 +393,9 @@ pub(super) fn probe_connection(
 ) -> Result<(), String> {
     let sender = ensure_worker(dll_path, app_handle)?;
     let (response_tx, response_rx) = mpsc::channel();
-    sender
-        .send(WorkerCommand::Probe {
-            response: response_tx,
-        })
-        .map_err(|_| "Everything IPC worker is unavailable".to_string())?;
+    sender.send(WorkerCommand::Probe {
+        response: response_tx,
+    })?;
 
     match response_rx.recv_timeout(Duration::from_secs(4)) {
         Ok(result) => result,
@@ -396,12 +413,10 @@ pub(super) fn search(
 ) -> Result<SearchResponse, String> {
     let sender = ensure_worker(dll_path, app_handle)?;
     let (response_tx, response_rx) = mpsc::channel();
-    sender
-        .send(WorkerCommand::Search {
-            query: query.clone(),
-            response: response_tx,
-        })
-        .map_err(|_| "Everything IPC worker is unavailable".to_string())?;
+    sender.send(WorkerCommand::Search {
+        query: query.clone(),
+        response: response_tx,
+    })?;
 
     match response_rx.recv_timeout(Duration::from_secs(32)) {
         Ok(result) => result,
@@ -419,12 +434,10 @@ pub(super) fn complete_snapshot(
 ) -> Result<SearchResponse, String> {
     let sender = ensure_worker(dll_path, app_handle)?;
     let (response_tx, response_rx) = mpsc::channel();
-    sender
-        .send(WorkerCommand::CompleteSnapshot {
-            query: query.clone(),
-            response: response_tx,
-        })
-        .map_err(|_| "Everything IPC worker is unavailable".to_string())?;
+    sender.send(WorkerCommand::CompleteSnapshot {
+        query: query.clone(),
+        response: response_tx,
+    })?;
 
     match response_rx.recv_timeout(Duration::from_secs(30)) {
         Ok(result) => result,
