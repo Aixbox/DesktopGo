@@ -126,11 +126,14 @@ pub fn import_dropped_paths(
 }
 
 #[tauri::command]
-pub fn create_icon_entry(
+pub async fn create_icon_entry(
     app_handle: tauri::AppHandle,
     input: CreateIconEntryInput,
-) -> Result<ImportDroppedPathsResult, String> {
-    icons::create_icon_entry(app_handle, input)
+) -> Result<ImportDroppedPathsResult, crate::imported_files::ImportError> {
+    // 移动导入可能需要跨盘复制整个文件夹，不能阻塞启动台的窗口线程。
+    tauri::async_runtime::spawn_blocking(move || icons::create_icon_entry(app_handle, input))
+        .await
+        .map_err(|error| format!("导入图标失败：{error}"))?
 }
 
 #[tauri::command]

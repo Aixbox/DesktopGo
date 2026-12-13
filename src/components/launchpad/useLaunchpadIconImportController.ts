@@ -12,6 +12,7 @@ import { getIconEditTarget, type AddIconDialogDraft } from '../icons/addIconDial
 import {
   buildDroppedCreateInput,
   chooseDroppedFileMove,
+  failedDroppedMove,
   getDroppedAutomaticName,
   getDroppedMoveConflict,
   getDroppedMoveDestination,
@@ -444,10 +445,12 @@ export function useLaunchpadIconImportController({
             })
           }
         } catch (error) {
-          failed.set(draft.key, {
-            importError: String(error),
-            movePlan: moving ? await refreshDroppedFile(draft.key, draft.movePlan) : draft.movePlan,
-          })
+          failed.set(
+            draft.key,
+            moving
+              ? await failedDroppedMove(draft.key, draft.movePlan, error)
+              : { importError: String(error), movePlan: draft.movePlan }
+          )
           result.invalid_count += 1
         }
       }

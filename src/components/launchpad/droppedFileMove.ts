@@ -24,6 +24,32 @@ export type ImportDroppedPathsResult = {
   invalid_count: number
 }
 
+export async function failedDroppedMove(
+  key: string,
+  previous: DropMovePlan | undefined,
+  error: unknown
+): Promise<{ importError: string; movePlan?: DropMovePlan }> {
+  // A completed cross-volume copy occupies the destination itself. Treating it
+  // as an ordinary collision would suggest moving the remainder a second time.
+  if (
+    error &&
+    typeof error === 'object' &&
+    'folderRecovery' in error &&
+    typeof error.folderRecovery === 'string'
+  ) {
+    return {
+      importError: error.folderRecovery,
+      movePlan: {
+        kind: 'blocked',
+        choice: 'pending',
+        fileName: previous?.kind === 'review' ? getPathLeaf(previous.review.targetPath) : undefined,
+        error: '请核对原文件夹和目标文件夹，再重新检查位置。',
+      },
+    }
+  }
+  return { importError: String(error), movePlan: await refreshDroppedFile(key, previous) }
+}
+
 export async function submitSingleDroppedEntry(
   draft: AddIconDialogDraft,
   dropped: { key: string; movePlan?: DropMovePlan }
@@ -35,7 +61,7 @@ export async function submitSingleDroppedEntry(
     result = await invoke<ImportDroppedPathsResult>('create_icon_entry', { input })
   } catch (error) {
     if (!('moveSourceFile' in input)) throw error
-    const refreshed = await refreshDroppedFile(key, previous)
+    const { importError, movePlan: refreshed } = await failedDroppedMove(key, previous, error)
     if (previous?.kind === 'review' && refreshed?.kind === 'review') {
       const before = previous.review
       const after = refreshed.review
@@ -43,7 +69,7 @@ export async function submitSingleDroppedEntry(
         return { kind: 'rename', movePlan: { ...refreshed, choice: 'move' } } as const
       }
     }
-    return { kind: 'failed', movePlan: refreshed, error } as const
+    return { kind: 'failed', movePlan: refreshed, error: importError } as const
   }
   if ('moveSourceFile' in input && result.duplicate_count > 0) {
     return {

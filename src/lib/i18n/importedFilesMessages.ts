@@ -20,6 +20,8 @@ export const importedFilesMessages = {
   恢复默认路径: 'Restore default path',
   更改导入目录: 'Change import directory',
   重新检查位置: 'Check locations again',
+  '请核对原文件夹和目标文件夹，再重新检查位置。':
+    'Inspect both the original and destination folders before checking the locations again.',
   保留源文件并导入: 'Keep source in place and import',
   移动源文件: 'Move source file',
   '源位置：{path}': 'Source: {path}',

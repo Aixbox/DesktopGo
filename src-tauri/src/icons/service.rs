@@ -200,7 +200,7 @@ pub fn import_dropped_paths(
 pub fn create_icon_entry(
     app_handle: tauri::AppHandle,
     input: CreateIconEntryInput,
-) -> Result<ImportDroppedPathsResult, String> {
+) -> Result<ImportDroppedPathsResult, crate::imported_files::ImportError> {
     #[cfg(windows)]
     {
         catalog_windows::operations::create_icon_entry_windows(&app_handle, input)
@@ -209,7 +209,7 @@ pub fn create_icon_entry(
     {
         let _ = app_handle;
         let _ = input;
-        Err("Not supported on this platform".to_string())
+        Err("Not supported on this platform".into())
     }
 }
 

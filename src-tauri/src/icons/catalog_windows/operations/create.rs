@@ -22,7 +22,7 @@ use super::import::icon_entry_dir_windows;
 pub(in crate::icons) fn create_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: CreateIconEntryInput,
-) -> Result<ImportDroppedPathsResult, String> {
+) -> Result<ImportDroppedPathsResult, imported_files::ImportError> {
     let _guard = lock_icon_library_for_edit()?;
     let mut entry = NormalizedIconEntry::from_create(&input)?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
@@ -88,7 +88,7 @@ pub(in crate::icons) fn create_icon_entry_windows(
         if let Some(icon) = created_icon {
             let _ = remove_cached_icon_file(app_handle, &icon);
         }
-        return Err(rollback_moved_source(error, moved));
+        return Err(rollback_moved_source(error, moved).into());
     }
     if let Some((original, destination)) = moved {
         imported_files::notify_source_moved(&original, &destination);

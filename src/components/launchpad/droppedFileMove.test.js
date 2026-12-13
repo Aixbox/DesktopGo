@@ -102,6 +102,38 @@ test('a submit-time collision pauses the single draft for rename and requires an
   assert.equal(missing.movePlan.kind, 'blocked')
 })
 
+test('a published folder with incomplete cleanup needs recovery, not another automatic rename', async t => {
+  const previousWindow = globalThis.window
+  globalThis.window = { crypto: globalThis.crypto }
+  t.after(() => {
+    clearMocks()
+    globalThis.window = previousWindow
+  })
+  const folder = {
+    ...review,
+    isDirectory: true,
+    reason: 'directory',
+    sourcePath: 'C:\\Desktop\\新建文件夹',
+    targetPath: 'D:\\Imported Files\\资料',
+  }
+  const calls = []
+  const folderRecovery = `请检查 ${folder.sourcePath} 和 ${folder.targetPath}`
+  mockIPC(command => {
+    calls.push(command)
+    throw { folderRecovery }
+  })
+  const outcome = await submitSingleDroppedEntry(
+    { ...draft, targetPath: folder.sourcePath },
+    { key: folder.sourcePath, movePlan: { kind: 'review', review: folder, choice: 'move' } }
+  )
+  assert.deepEqual(calls, ['create_icon_entry'])
+  assert.equal(outcome.kind, 'failed')
+  assert.equal(outcome.error, folderRecovery)
+  assert.equal(outcome.movePlan.kind, 'blocked')
+  assert.equal(outcome.movePlan.choice, 'pending')
+  assert.equal(outcome.movePlan.fileName, '资料')
+})
+
 test('standalone drops plan a move without asking for a separate choice', async t => {
   const previousWindow = globalThis.window
   globalThis.window = { crypto: globalThis.crypto }

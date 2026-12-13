@@ -7,6 +7,8 @@ use tauri_plugin_store::StoreExt;
 use uuid::Uuid;
 
 mod destination;
+#[cfg(windows)]
+mod directory_move;
 mod move_risk;
 
 use move_risk::move_risk;
@@ -15,6 +17,39 @@ use move_risk::APPROVED_STANDALONE_EXTENSIONS;
 
 static IMPORT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
 const IMPORTED_FILES_DIRECTORY_KEY: &str = "importedFilesDirectory";
+
+// Existing command errors stay strings. A published copy needs explicit
+// recovery instead of the ordinary retry/rename flow for a name collision.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ImportError {
+    Message(String),
+    FolderRecovery {
+        #[serde(rename = "folderRecovery")]
+        folder_recovery: String,
+    },
+}
+
+impl From<String> for ImportError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for ImportError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.into())
+    }
+}
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(message) => f.write_str(message),
+            Self::FolderRecovery { folder_recovery } => f.write_str(folder_recovery),
+        }
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -212,16 +247,16 @@ pub(crate) fn move_source(
     expected_destination: &Path,
     confirmed: bool,
     confirmed_reason: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ImportError> {
     let _guard = IMPORT_DIRECTORY_LOCK
         .lock()
         .map_err(|error| error.to_string())?;
     if !move_dropped_files_enabled(app) {
-        return Err("Moving dropped files is disabled in Settings".to_string());
+        return Err("Moving dropped files is disabled in Settings".into());
     }
     let prepared = prepare_move(app, source)?;
     if prepared.risk.0 && (!confirmed || confirmed_reason != prepared.risk.1) {
-        return Err("This item cannot move without explicit move confirmation".to_string());
+        return Err("This item cannot move without explicit move confirmation".into());
     }
     let destination = destination::revalidate_destination(
         &prepared.directory,
@@ -376,7 +411,7 @@ fn reject_reparse_tree(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn move_without_replacing(source: &Path, destination: &Path) -> Result<(), String> {
+pub(crate) fn move_without_replacing(source: &Path, destination: &Path) -> Result<(), ImportError> {
     move_with(source, destination, move_path_platform)
 }
 
@@ -420,7 +455,7 @@ fn move_with(
     source: &Path,
     destination: &Path,
     move_path: impl Fn(&Path, &Path, bool) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> Result<(), ImportError> {
     reject_reparse_path(source)?;
     reject_reparse_path(destination)?;
     let describe = |error| {
@@ -433,14 +468,15 @@ fn move_with(
     match move_path(source, destination, false) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
-        Err(error) => return Err(describe(error)),
+        Err(error) => return Err(describe(error).into()),
     }
     let metadata = fs::symlink_metadata(source).map_err(describe)?;
-    if !metadata.is_file() {
-        return Err(format!(
-            "Cannot safely move directory {} across volumes. Choose a directory on the same volume, or keep the source in place.",
-            display_path(source)
-        ));
+    if is_reparse_point(&metadata) || !(metadata.is_file() || metadata.is_dir()) {
+        return Err("只能跨盘移动普通文件和文件夹。".into());
+    }
+    #[cfg(windows)]
+    if metadata.is_dir() {
+        return directory_move::transfer(source, destination, &move_path);
     }
     let parent = destination
         .parent()
@@ -455,7 +491,7 @@ fn move_with(
     let result = transfer_staged(source, destination, &staged, &move_path);
     // Only remove an empty directory reserved by this operation. Recovery copies stay intact.
     let _ = fs::remove_dir(&stage);
-    result
+    result.map_err(ImportError::from)
 }
 
 fn transfer_staged(
