@@ -67,6 +67,13 @@ pub enum RunningAppState {
 
 pub type RunningAppStates = BTreeMap<String, RunningAppState>;
 
+#[derive(Serialize)]
+pub struct RunningAppUpdate {
+    pub revision: String,
+    pub states: RunningAppStates,
+    pub covered: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct InvalidIconEntry {
     pub id: String,

@@ -16,6 +16,8 @@ mod website;
 /// （`crate::launcher_catalog`）复用这份清单，目录清单扫不到的应用从这里补。
 pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, ScannedCandidate};
 #[cfg(windows)]
+pub(crate) use catalog_windows::library_busy;
+#[cfg(windows)]
 pub(crate) use catalog_windows::operations::drag_out_icon;
 #[cfg(windows)]
 pub(crate) use catalog_windows::preview::protocol as preview_protocol;
@@ -33,7 +35,7 @@ pub use models::{
 };
 pub use models::{
     DragOutAnchor, DragOutIconResult, IconLibraryDelta, IconManagerItem, ImportDroppedPathsResult,
-    InvalidIconEntry, RunningAppEntry, RunningAppState, RunningAppStates,
+    InvalidIconEntry, RunningAppEntry, RunningAppState, RunningAppStates, RunningAppUpdate,
     ScannedInstalledApp, WebsiteIconResult,
 };
 /// `.lnk` 目标解析。图标提取之外，`crate::shortcut_target` 也要用它做搜索去重。

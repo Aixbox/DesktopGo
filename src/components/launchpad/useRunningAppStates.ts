@@ -11,11 +11,10 @@ import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LAUNCHPAD_SHOWN_EVENT } from '@/lib/windowPersistent'
 import type { DesktopIcon } from '@/types'
-import { fetchRunningAppStates, getRunningAppEntries } from './runningAppStatusService'
+import { createRunningAppReader, getRunningAppEntries } from './runningAppStatusService'
 import { createRunningAppStateStore } from './runningAppStateStore'
+import { createRunningAppMonitor } from './runningAppMonitor'
 
-const VISIBLE_INTERVAL_MS = 1500
-const HIDDEN_INTERVAL_MS = 5000
 const EMPTY_STORE = createRunningAppStateStore()
 export const RunningAppStatesContext = createContext(EMPTY_STORE)
 const noState = () => undefined
@@ -38,56 +37,44 @@ export function useRunningAppStates(icons: DesktopIcon[]) {
     store.setApps(apps)
     if (!isTauri() || !navigator.userAgent.includes('Windows') || apps.length === 0) return
 
+    const monitor = createRunningAppMonitor(createRunningAppReader(apps), store.applySnapshot)
+    const visibility = () => (document.hidden ? monitor.hide() : monitor.show())
+    const interact = () => monitor.interact()
+    const current = getCurrentWindow()
     let disposed = false
-    let inFlight = false
-    let refreshQueued = false
-    let timer: number | undefined
-    let unlisten: (() => void) | undefined
-
-    async function refresh() {
-      if (disposed) return
-      if (inFlight) {
-        refreshQueued = true
-        return
-      }
-      window.clearTimeout(timer)
-      inFlight = true
-      let delay = HIDDEN_INTERVAL_MS
-      try {
-        if (!document.hidden) {
-          const result = await fetchRunningAppStates(apps)
-          if (!disposed && result !== null) {
-            delay = VISIBLE_INTERVAL_MS
-            store.applySnapshot(result)
-          }
-        }
-      } catch {
-        // Keep the last snapshot until the next successful refresh.
-      } finally {
-        inFlight = false
-        if (!disposed) timer = window.setTimeout(refresh, refreshQueued ? 0 : delay)
-        refreshQueued = false
-      }
-    }
-
-    void getCurrentWindow()
-      .listen(LAUNCHPAD_SHOWN_EVENT, refresh)
-      .then(stop => {
+    const stops: Array<() => void> = []
+    const registrations = [
+      current.listen(LAUNCHPAD_SHOWN_EVENT, monitor.show),
+      current.listen('desktopgo://launchpad-restored', monitor.show),
+      current.listen('desktopgo://launchpad-hidden', monitor.hide),
+      current.listen<boolean>('desktopgo://running-app-change', event =>
+        monitor.changed(event.payload)
+      ),
+    ].map(registration =>
+      registration.then(stop => {
         if (disposed) stop()
-        else unlisten = stop
+        else stops.push(stop)
       })
-      .catch(() => {
-        // The timer and DOM events still refresh the indicators.
-      })
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('focus', refresh)
-    void refresh()
+    )
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('focus', visibility)
+    window.addEventListener('pointerdown', interact, true)
+    window.addEventListener('keydown', interact, true)
+    window.addEventListener('wheel', interact, { passive: true })
+    // A warmed, hidden launchpad can be shown before the initial scan returns.
+    // Register the wake events before a hidden result can pause the monitor.
+    void Promise.allSettled(registrations).then(() => {
+      if (!disposed) visibility()
+    })
     return () => {
       disposed = true
-      unlisten?.()
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', refresh)
-      window.removeEventListener('focus', refresh)
+      monitor.dispose()
+      stops.forEach(stop => stop())
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('focus', visibility)
+      window.removeEventListener('pointerdown', interact, true)
+      window.removeEventListener('keydown', interact, true)
+      window.removeEventListener('wheel', interact)
     }
   }, [apps, store])
 

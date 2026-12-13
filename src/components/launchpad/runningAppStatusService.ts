@@ -11,7 +11,28 @@ export function getRunningAppEntries(icons: DesktopIcon[]): RunningAppEntry[] {
     .map(({ id, path, target_path }) => ({ id, path, target_path }))
 }
 
-/** A null result means the native window is hidden or minimized. */
-export function fetchRunningAppStates(apps: RunningAppEntry[]) {
-  return invoke<Record<string, RunningAppState> | null>('get_running_app_states', { apps })
+export type RunningAppUpdate = {
+  revision: string
+  states: Record<string, RunningAppState>
+  covered: boolean
+}
+
+/** Send the catalog once per identity change. A failed call invalidates the
+ * token so a recreated/missed native session can recover on the next tick. */
+export function createRunningAppReader(apps: RunningAppEntry[]) {
+  let revision: string | undefined
+  return async (foregroundOnly: boolean) => {
+    try {
+      const result = await invoke<RunningAppUpdate | null>('get_running_app_states', {
+        apps: revision ? undefined : apps,
+        revision,
+        foregroundOnly,
+      })
+      if (result) revision = result.revision
+      return result
+    } catch (error) {
+      revision = undefined
+      throw error
+    }
+  }
 }

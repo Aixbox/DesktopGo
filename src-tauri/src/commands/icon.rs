@@ -240,17 +240,24 @@ pub async fn rename_icon_entry(
 #[tauri::command]
 pub async fn get_running_app_states(
     window: tauri::Window,
-    apps: Vec<icons::RunningAppEntry>,
-) -> Result<Option<icons::RunningAppStates>, String> {
+    apps: Option<Vec<icons::RunningAppEntry>>,
+    revision: Option<String>,
+    foreground_only: Option<bool>,
+) -> Result<Option<icons::RunningAppUpdate>, String> {
     #[cfg(windows)]
     {
-        if !window.is_visible().map_err(|error| error.to_string())?
-            || window.is_minimized().map_err(|error| error.to_string())?
-        {
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        if window.label() != "main" || !crate::running_app_status::visible(hwnd) {
             return Ok(None);
         }
+        let covered = crate::running_app_status::covered(hwnd);
         tauri::async_runtime::spawn_blocking(move || {
-            crate::running_app_status::running_states(apps)
+            crate::running_app_status::running_states(
+                apps,
+                revision,
+                foreground_only.unwrap_or_default(),
+                covered,
+            )
         })
         .await
         .map_err(|error| format!("Could not check running apps: {error}"))?
@@ -258,7 +265,7 @@ pub async fn get_running_app_states(
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, apps);
+        let _ = (window, apps, revision, foreground_only);
         Ok(None)
     }
 }
@@ -268,9 +275,14 @@ pub async fn launch_app(app_handle: tauri::AppHandle, path: String) -> Result<()
     // 必须离开主线程：唤起已在运行的程序时要等目标窗口自己完成还原（见 running_app.rs），
     // 在启动台的 UI 线程上做这件事会让它的失焦/隐藏逻辑嵌套进跨进程的窗口操作里。
     let started = std::time::Instant::now();
-    let result = tauri::async_runtime::spawn_blocking(move || icons::launch_app(app_handle, path))
+    let handle = app_handle.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || icons::launch_app(handle, path))
         .await
         .map_err(|error| format!("Failed to launch app: {error}"))?;
+    #[cfg(windows)]
+    if result.is_ok() {
+        crate::running_app_status::notify(&app_handle, true);
+    }
     eprintln!(
         "[timing] launch_app command total={}ms",
         started.elapsed().as_millis()

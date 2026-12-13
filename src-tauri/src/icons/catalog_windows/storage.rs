@@ -17,6 +17,10 @@ pub(super) fn library_generation() -> u64 {
     LIBRARY_GENERATION.load(Ordering::Relaxed)
 }
 
+pub(crate) fn library_busy() -> bool {
+    ICON_LIBRARY_LOCK.try_lock().is_err()
+}
+
 pub(super) fn lock_icon_library() -> Result<MutexGuard<'static, ()>, String> {
     ICON_LIBRARY_LOCK.lock().map_err(|error| error.to_string())
 }

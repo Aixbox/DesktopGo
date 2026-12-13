@@ -20,6 +20,13 @@ pub struct AiRunRegistry {
 }
 
 impl AiRunRegistry {
+    #[cfg(windows)]
+    pub(crate) fn busy(&self) -> bool {
+        self.inner
+            .try_lock()
+            .map_or(true, |requests| !requests.is_empty())
+    }
+
     pub(crate) fn register(&self, request_id: String) -> AiRunGuard {
         let token = CancellationToken::new();
         self.inner

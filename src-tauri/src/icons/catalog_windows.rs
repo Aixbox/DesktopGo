@@ -14,3 +14,4 @@ mod tests;
 pub(super) mod app_import;
 
 pub(super) use image::get_path_icon_base64_windows;
+pub(crate) use storage::library_busy;

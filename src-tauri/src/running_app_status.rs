@@ -1,4 +1,11 @@
-use std::path::Path;
+use crate::icons::RunningAppUpdate;
+use std::{
+    path::Path,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+mod events;
+pub(crate) use events::{covered, install, notify, uninstall, visible};
 
 use crate::icons::{uwp_aumid_from_path, RunningAppEntry, RunningAppState, RunningAppStates};
 use crate::process_snapshot::{normalize_image_path, ProcessSnapshot};
@@ -51,31 +58,86 @@ impl AppIdentity {
     }
 }
 
-pub(crate) fn running_states(entries: Vec<RunningAppEntry>) -> Result<RunningAppStates, String> {
-    let apps: Vec<_> = entries
-        .into_iter()
-        .filter_map(|entry| Some((AppIdentity::for_entry(&entry)?, entry.id)))
-        .collect();
-    if apps.is_empty() {
-        return Ok(RunningAppStates::new());
-    }
-    let include_paths = apps
-        .iter()
-        .any(|(app, _)| matches!(app, AppIdentity::ImagePath(_)));
-    let include_aumids = apps
-        .iter()
-        .any(|(app, _)| matches!(app, AppIdentity::AppUserModelId(_)));
-    let snapshot = ProcessSnapshot::read(include_paths, include_aumids)
-        .map_err(|error| format!("Could not read the Windows process list: {error}"))?;
-    Ok(matching_states(apps, &snapshot))
+struct TrackedApps {
+    revision: String,
+    apps: Vec<(AppIdentity, String)>,
+    paths: bool,
+    aumids: bool,
+    snapshot: ProcessSnapshot,
+    scanned: Option<Instant>,
 }
 
-fn matching_states(
-    apps: Vec<(AppIdentity, String)>,
-    snapshot: &ProcessSnapshot,
-) -> RunningAppStates {
-    apps.into_iter()
-        .filter_map(|(app, id)| app.state(snapshot).map(|state| (id, state)))
+impl TrackedApps {
+    fn new(entries: Vec<RunningAppEntry>) -> Self {
+        let apps: Vec<_> = entries
+            .into_iter()
+            .filter_map(|entry| Some((AppIdentity::for_entry(&entry)?, entry.id)))
+            .collect();
+        Self {
+            revision: uuid::Uuid::new_v4().to_string(),
+            paths: apps
+                .iter()
+                .any(|(app, _)| matches!(app, AppIdentity::ImagePath(_))),
+            aumids: apps
+                .iter()
+                .any(|(app, _)| matches!(app, AppIdentity::AppUserModelId(_))),
+            apps,
+            snapshot: ProcessSnapshot::default(),
+            scanned: None,
+        }
+    }
+
+    fn refresh(
+        &mut self,
+        foreground_only: bool,
+        covered: bool,
+    ) -> Result<RunningAppUpdate, String> {
+        if !self.apps.is_empty() {
+            let recent = self
+                .scanned
+                .is_some_and(|time| time.elapsed() < Duration::from_secs(8));
+            if foreground_only && recent {
+                self.snapshot.update_foreground(self.paths, self.aumids);
+            } else {
+                self.snapshot = ProcessSnapshot::read(self.paths, self.aumids)
+                    .map_err(|error| format!("Could not read the Windows process list: {error}"))?;
+                self.scanned = Some(Instant::now());
+            }
+        }
+        Ok(RunningAppUpdate {
+            revision: self.revision.clone(),
+            states: matching_states(&self.apps, &self.snapshot),
+            covered,
+        })
+    }
+}
+
+static TRACKED: Mutex<Option<TrackedApps>> = Mutex::new(None);
+
+pub(crate) fn running_states(
+    entries: Option<Vec<RunningAppEntry>>,
+    revision: Option<String>,
+    foreground_only: bool,
+    covered: bool,
+) -> Result<RunningAppUpdate, String> {
+    let mut current = TRACKED.lock().map_err(|e| e.to_string())?;
+    if let Some(entries) = entries {
+        *current = Some(TrackedApps::new(entries));
+    } else if current
+        .as_ref()
+        .is_none_or(|old| Some(&old.revision) != revision.as_ref())
+    {
+        return Err("Running app list changed".into());
+    }
+    current
+        .as_mut()
+        .ok_or("Missing running app list")?
+        .refresh(foreground_only, covered)
+}
+
+fn matching_states(apps: &[(AppIdentity, String)], snapshot: &ProcessSnapshot) -> RunningAppStates {
+    apps.iter()
+        .filter_map(|(app, id)| app.state(snapshot).map(|state| (id.clone(), state)))
         .collect()
 }
 
@@ -126,7 +188,7 @@ mod tests {
         };
         assert_eq!(apps.len(), 5);
         assert_eq!(
-            matching_states(apps, &snapshot),
+            matching_states(&apps, &snapshot),
             [
                 ("direct".into(), RunningAppState::Foreground),
                 ("shortcut".into(), RunningAppState::Foreground),
@@ -152,7 +214,7 @@ mod tests {
             ),
         ];
         assert_eq!(
-            matching_states(apps, &snapshot),
+            matching_states(&apps, &snapshot),
             [
                 ("editor".into(), RunningAppState::Background),
                 ("packaged".into(), RunningAppState::Background)

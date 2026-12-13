@@ -104,6 +104,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     storage_profile::ensure_dev_profile_seeded(app.handle())?;
     launchpad_shortcut::initialize(app.handle());
     tray::initialize_language(app.handle());
+    #[cfg(windows)]
+    running_app_status::install(app.handle());
 
     let main_window_state = app.state::<MainWindowState>();
     main_window_state.window_persistent_enabled.store(
@@ -323,7 +325,11 @@ pub fn run() {
         {
             api.prevent_exit()
         }
-        RunEvent::Exit => everything::shutdown_search_runtime(app_handle),
+        RunEvent::Exit => {
+            #[cfg(windows)]
+            running_app_status::uninstall();
+            everything::shutdown_search_runtime(app_handle);
+        }
         _ => {}
     });
 }

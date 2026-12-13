@@ -974,6 +974,7 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "webview2-com",
  "window-vibrancy",
  "windows",
  "windows-core 0.61.2",

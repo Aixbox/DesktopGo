@@ -49,7 +49,7 @@ percent-encoding = "2"
 regex = "1"
 url = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+tokio = { version = "1", default-features = false, features = ["macros", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "rustls-tls", "stream"] }
 scraper = "0.23"
@@ -60,6 +60,7 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 same-file = "1.0"
+webview2-com = "0.38.2"
 sha2 = "0.10"
 window-vibrancy = "0.6"
 windows-core = "0.61"

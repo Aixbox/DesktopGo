@@ -29,6 +29,8 @@ use crate::window_style::{
 };
 
 mod activation;
+#[cfg(windows)]
+pub(crate) mod resources;
 use crate::{DisplayLayout, MainWindowState};
 pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
 
@@ -79,6 +81,8 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
+        #[cfg(windows)]
+        resources::resume(&window);
         if main_window_desktop_tile_enabled(state.inner()) {
             clear_main_window_blur_guard(state.inner());
         } else {
@@ -267,7 +271,10 @@ pub(crate) fn hide_main_window(app: &tauri::AppHandle) {
             let _ = window.eval("document.documentElement.style.transition='';document.documentElement.style.opacity='1'");
         }
 
-        let _ = window.hide();
+        if window.hide().is_ok() {
+            #[cfg(windows)]
+            resources::hide(&window);
+        }
         let _ = window.set_always_on_top(false);
     }
 
@@ -406,11 +413,13 @@ pub(crate) fn build_main_window(
             .always_on_top(true)
             .skip_taskbar(true)
             .visible(false)
-            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .devtools(cfg!(debug_assertions))
             .initialization_script(bootstrap_script)
             .center();
 
+    #[cfg(not(windows))]
+    let builder =
+        builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     #[cfg(windows)]
     let builder = builder.disable_drag_drop_handler();
 
@@ -437,6 +446,8 @@ pub(crate) fn initialize_main_window(window: &tauri::WebviewWindow) {
         eprintln!("Warning: Failed to apply saved main window style: {error}");
     }
     attach_blur_handler(app);
+    #[cfg(windows)]
+    resources::install(window);
 }
 
 /// 把任意字符串编码为 URL 查询参数值（比 encodeURIComponent 更保守：非字母数字全部转义）。

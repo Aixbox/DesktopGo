@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::icons::models::{DragOutAnchor, DragOutIconResult, IconSnapshot, SnapshotIconItem};
 use crate::imported_files::{
@@ -92,11 +92,18 @@ fn run(
         can_move: planned.can_move,
         hide_window: hide_on_icon_drag_out(app),
     };
-    let result = windows_drag_out::drag_file(&planned.path, hwnd, anchor, options)?;
+    let result = windows_drag_out::drag_file(&planned.path, hwnd, anchor, options);
+    // Cancelling restores the HWND without activation. A running-app scan that
+    // saw the temporary hide needs an explicit wake even if focus stays away.
+    if options.hide_window && matches!(result, Err(_) | Ok(DragResult::Cancelled)) {
+        let _ = window.emit("desktopgo://launchpad-restored", ());
+    }
+    let result = result?;
     if result == DragResult::Cancelled {
         return Ok(DragOutIconResult::Cancelled);
     }
     if options.hide_window {
+        crate::window::resources::hide(window);
         crate::tray::refresh_tray_menu(app);
     }
     if !confirmed_move(result, || source_missing(&planned.path)) {

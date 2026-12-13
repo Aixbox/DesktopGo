@@ -22,6 +22,23 @@ pub(crate) struct ProcessSnapshot {
 }
 
 impl ProcessSnapshot {
+    /// A foreground switch alone doesn't need another walk of every process.
+    pub(crate) fn update_foreground(&mut self, images: bool, app_ids: bool) {
+        let pid = crate::foreground_app::foreground_app_pid();
+        let process = (pid != 0).then(|| open_process(pid).ok()).flatten();
+        self.foreground_image = process
+            .as_ref()
+            .filter(|_| images)
+            .and_then(|p| image_path(**p));
+        self.foreground_app_id = process
+            .as_ref()
+            .filter(|_| app_ids)
+            .and_then(|p| app_user_model_id(**p));
+        self.image_paths.extend(self.foreground_image.clone());
+        self.app_user_model_ids
+            .extend(self.foreground_app_id.clone());
+    }
+
     pub(crate) fn read(include_images: bool, include_app_user_model_ids: bool) -> Result<Self> {
         let session = process_session(std::process::id())?;
         // ToolHelp and OpenProcess both return owned handles.
