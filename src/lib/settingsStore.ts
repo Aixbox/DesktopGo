@@ -79,6 +79,7 @@ type SettingKey =
   | 'createFileTargetDir'
   | 'deleteNewFileSource'
   | 'moveDroppedFiles'
+  | 'hideOnIconDragOut'
   | 'importedFilesDirectory'
 type ExtendedSettingKey = SettingKey
 
@@ -116,10 +117,11 @@ type SettingValueMap = {
   createFileTargetDir: string
   deleteNewFileSource: boolean
   moveDroppedFiles: boolean
+  hideOnIconDragOut: boolean
   importedFilesDirectory: string
 }
 
-const SETTINGS_STORE_VERSION = 18
+const SETTINGS_STORE_VERSION = 19
 const SETTINGS_VERSION_KEY = 'settingsVersion'
 const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'iconSize',
@@ -152,6 +154,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'createFileTargetDir',
   'deleteNewFileSource',
   'moveDroppedFiles',
+  'hideOnIconDragOut',
   'importedFilesDirectory',
 ]
 
@@ -186,6 +189,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   createFileTargetDir: '',
   deleteNewFileSource: true,
   moveDroppedFiles: false,
+  hideOnIconDragOut: false,
   importedFilesDirectory: '',
 }
 
@@ -277,6 +281,7 @@ const validators: {
   createFileTargetDir: (value): value is string => typeof value === 'string',
   deleteNewFileSource: (value): value is boolean => typeof value === 'boolean',
   moveDroppedFiles: (value): value is boolean => typeof value === 'boolean',
+  hideOnIconDragOut: (value): value is boolean => typeof value === 'boolean',
   importedFilesDirectory: (value): value is string => typeof value === 'string',
 }
 

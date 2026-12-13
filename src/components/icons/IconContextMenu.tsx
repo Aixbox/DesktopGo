@@ -8,6 +8,7 @@ import type { DesktopIcon } from '@/types'
 import { MenuItem, MenuSeparator, MenuShortcut } from '@/components/ui/menu'
 import { FocusedItemMenu } from './FocusedItemMenu'
 import { IconDragOutMenuItem } from './IconDragOutMenuItem'
+import { useIconDragOutEnabled } from './useIconDragOutEnabled'
 import { GridItemSizeMenu } from '../icon-grid/views/GridItemSizeMenu'
 import type { TileSize } from '../icon-grid/model'
 
@@ -36,22 +37,17 @@ export function IconContextMenu({
     showShellContextMenu,
   } = useIconStore()
   const isInvalid = !!invalidIcons?.[icon.id]
+  const dragOutEnabled = useIconDragOutEnabled()
 
-  // 菜单打开时读取文件操作设置，刷新删除文案与拖出入口。
+  // 菜单打开时读取文件操作设置，刷新删除文案。
   const [deleteSourceAll, setDeleteSourceAll] = useState(false)
   const [deleteSourceNew, setDeleteSourceNew] = useState(false)
-  const [moveDroppedFiles, setMoveDroppedFiles] = useState(false)
 
   const refreshFileActionSettings = () => {
-    void Promise.all([
-      getSetting('deleteIconSourceFile'),
-      getSetting('deleteNewFileSource'),
-      getSetting('moveDroppedFiles'),
-    ])
-      .then(([all, newOnly, moveFiles]) => {
+    void Promise.all([getSetting('deleteIconSourceFile'), getSetting('deleteNewFileSource')])
+      .then(([all, newOnly]) => {
         setDeleteSourceAll(all)
         setDeleteSourceNew(newOnly)
-        setMoveDroppedFiles(moveFiles)
       })
       .catch(e => console.error('Failed to load file action settings:', e))
   }
@@ -125,7 +121,7 @@ export function IconContextMenu({
         <span>{translate('编辑图标信息')}</span>
       </MenuItem>
       {resize ? <GridItemSizeMenu label={translate('图标大小')} {...resize} /> : null}
-      {moveDroppedFiles && icon.drag_out_kind ? (
+      {dragOutEnabled && icon.drag_out_kind ? (
         <IconDragOutMenuItem iconId={icon.id} kind={icon.drag_out_kind} />
       ) : null}
       <MenuItem

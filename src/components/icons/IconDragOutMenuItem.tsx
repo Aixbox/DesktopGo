@@ -3,6 +3,7 @@ import { MoveUpRight } from 'lucide-react'
 import { MenuItem } from '@/components/ui/menu'
 import { useToast } from '@/components/ui/toast'
 import { translate } from '@/lib/i18n'
+import { useDismissItemMenu } from './focusedItemMenuContext'
 import { hasDragOutTravel } from './iconDragOutGesture'
 import { useIconDragOut } from './useIconDragOut'
 
@@ -14,6 +15,7 @@ export function IconDragOutMenuItem({
   kind: 'file' | 'shortcut'
 }) {
   const toast = useToast()
+  const dismiss = useDismissItemMenu()
   const start = useRef<{ id: number; x: number; y: number } | null>(null)
   const startDragOut = useIconDragOut()
   const label = translate(kind === 'shortcut' ? '按住并拖出快捷方式' : '按住并拖出文件')
@@ -34,6 +36,7 @@ export function IconDragOutMenuItem({
       if (event.currentTarget.hasPointerCapture(pointer.id)) {
         event.currentTarget.releasePointerCapture(pointer.id)
       }
+      dismiss()
     })
   }
 
@@ -51,7 +54,7 @@ export function IconDragOutMenuItem({
       onLostPointerCapture={clearPointer}
       onSelect={event => {
         event.preventDefault()
-        toast.info(translate('用鼠标按住此项，再拖到桌面或资源管理器文件夹。'))
+        toast.info(translate('按住此项，拖到桌面、资源管理器或支持接收文件的应用。'))
       }}
     >
       <MoveUpRight className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

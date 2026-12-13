@@ -1,14 +1,16 @@
 export const importedFilesMessages = {
   拖入导入: 'Drag and drop imports',
   拖入时移动源文件: 'Move source files on drop',
-  '开启后可移动拖入的本地文件。也可按住支持的图标，拖过启动台边界以移出文件。导入有风险的项目时会先要求确认。':
-    'Move local files dropped into DesktopGo. To move a file out, hold its supported icon and drag past the launchpad edge. Risky imports require confirmation.',
+  '开启后，拖入时移动源文件，也可将图标拖出启动台。拖到桌面或资源管理器时移动文件，拖到微信、QQ 等应用时复制文件。':
+    'Move files on import and allow dragging icons out. Drops on the desktop or in File Explorer move files. Drops in apps such as WeChat and QQ copy them.',
+  拖出图标时关闭启动台: 'Hide launchpad when dragging icons out',
+  '拖出时收起窗口，方便放到窗口下方的桌面或应用。取消拖放时恢复窗口。':
+    'Hide the launchpad to reveal the desktop or apps underneath. Cancelling the drag restores the window.',
   按住并拖出文件: 'Hold and drag file out',
   按住并拖出快捷方式: 'Hold and drag shortcut out',
-  '用鼠标按住此项，再拖到桌面或资源管理器文件夹。':
-    'Hold this item with the mouse and drag to the desktop or an Explorer folder.',
+  '按住此项，拖到桌面、资源管理器或支持接收文件的应用。':
+    'Hold this item and drag it to the desktop, File Explorer, or an app that accepts files.',
   '已移出文件并移除图标。': 'File moved out and icon removed.',
-  'Windows 未确认文件移出，已保留图标。': 'Windows did not confirm a move. The icon was kept.',
   '拖出文件失败：{error}': 'Could not drag out file: {error}',
   '文件已移出，但保存布局失败：{error}':
     'File moved out, but the layout could not be saved: {error}',

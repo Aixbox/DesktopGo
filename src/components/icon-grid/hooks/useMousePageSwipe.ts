@@ -70,6 +70,7 @@ function moveSwipe(event: PointerEvent, refs: SwipeRefs, params: MousePageSwipeP
   if (!session || session.pointerId !== event.pointerId) return
   if (
     !params.enabled ||
+    event.defaultPrevented ||
     params.dragRef.current ||
     params.hasPendingDragOut?.(event.pointerId) ||
     params.currentPageRef.current !== session.page ||

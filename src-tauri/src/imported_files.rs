@@ -216,13 +216,7 @@ pub(crate) fn move_source(
     let _guard = IMPORT_DIRECTORY_LOCK
         .lock()
         .map_err(|error| error.to_string())?;
-    let move_enabled = app
-        .store(crate::storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| store.get("moveDroppedFiles"))
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-    if !move_enabled {
+    if !move_dropped_files_enabled(app) {
         return Err("Moving dropped files is disabled in Settings".to_string());
     }
     let prepared = prepare_move(app, source)?;
@@ -241,9 +235,18 @@ pub(crate) fn move_source(
 }
 
 pub(crate) fn move_dropped_files_enabled(app: &tauri::AppHandle) -> bool {
+    read_file_setting(app, "moveDroppedFiles")
+}
+
+#[cfg(windows)]
+pub(crate) fn hide_on_icon_drag_out(app: &tauri::AppHandle) -> bool {
+    read_file_setting(app, "hideOnIconDragOut")
+}
+
+fn read_file_setting(app: &tauri::AppHandle, key: &str) -> bool {
     app.store(crate::storage_profile::settings_store_path())
         .ok()
-        .and_then(|store| store.get("moveDroppedFiles"))
+        .and_then(|store| store.get(key))
         .and_then(|value| value.as_bool())
         .unwrap_or(false)
 }

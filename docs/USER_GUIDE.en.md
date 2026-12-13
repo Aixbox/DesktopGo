@@ -192,6 +192,12 @@ By default, dragging a local item into the Icon Library creates or copies a Desk
 
 To move dropped local items, enable **Move source files on drop** under **Settings → General**. The setting shows the destination, which defaults to `Imported Files` inside the installation directory. Shortcuts (`.lnk`, `.url`) and common documents such as Word, Excel, PowerPoint, and PDF files move when you submit the import. A shortcut's target stays in its original location. Programs, installers, scripts, folders, and other files that may depend on nearby resources require extra confirmation. You can also choose to keep the source in place and import it. After a successful move and import, DesktopGo tells Windows to refresh the source and destination folders.
 
+**Drag files out:** Enable **Move source files on drop** first. While off, icons can only be rearranged inside the launchpad and the drag-out menu item is hidden. Outside multi-select mode, drag a single file or shortcut icon from the grid, the Dock, or an open folder past the window edge, then release it over the destination. In full screen, pause at the very edge of the display. You can also drag from **Hold and drag file out** or **Hold and drag shortcut out** in the icon's context menu.
+
+Dropping on the desktop or in File Explorer moves the file by default. Hold `Ctrl` to copy instead. Files dropped into apps such as WeChat and QQ, or shared by multiple icons, are copied and the original icon stays in place. Dragging a shortcut transfers the shortcut itself. DesktopGo removes an icon only when Windows confirms the move and the original path is gone.
+
+The launchpad stays open by default. If it covers your destination, enable **Hide launchpad when dragging icons out** under **Settings → General**. The window stays hidden after a successful drop and reappears if you press `Esc` or the target rejects the file.
+
 ### 📐 Layout Library
 
 The Layout Library page manages paged grid layouts.

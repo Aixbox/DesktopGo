@@ -94,7 +94,13 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'move-dropped-files',
         label: '拖入时移动源文件',
         englishLabel: 'Move dropped files',
-        keywords: ['拖放', '导入', '文件移动', '原文件'],
+        keywords: ['拖放', '拖出', '导入', '文件移动', '原文件', '微信', 'QQ'],
+      },
+      {
+        id: 'hide-on-icon-drag-out',
+        label: '拖出图标时关闭启动台',
+        englishLabel: 'Hide launchpad when dragging icons out',
+        keywords: ['拖出', '隐藏窗口', '关闭窗口', '收起', 'drag out'],
       },
       {
         id: 'import-folder',

@@ -18,9 +18,7 @@ export function useIconDragOut() {
       // before awaiting IPC or letting pointerup commit the layout.
       handoff()
       const result = await invoke<DragOutResult>('drag_out_icon', { id: iconId, anchor })
-      if (result === 'retained') {
-        toast.info(translate('Windows 未确认文件移出，已保留图标。'))
-      } else if (result === 'moved') {
+      if (result === 'moved') {
         try {
           await removeIconFromCurrentLayouts(iconId)
           toast.success(translate('已移出文件并移除图标。'))

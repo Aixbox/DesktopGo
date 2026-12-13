@@ -7,8 +7,10 @@ use std::{
 use tauri::Manager;
 
 use crate::icons::models::{DragOutAnchor, DragOutIconResult, IconSnapshot, SnapshotIconItem};
-use crate::imported_files::{move_dropped_files_enabled, reject_reparse_path, validate_local_path};
-use crate::windows_drag_out::{self, DragResult, DragSession};
+use crate::imported_files::{
+    hide_on_icon_drag_out, move_dropped_files_enabled, reject_reparse_path, validate_local_path,
+};
+use crate::windows_drag_out::{self, DragOptions, DragResult, DragSession};
 
 use super::super::{
     shell_entry::drag_out_path,
@@ -46,9 +48,13 @@ struct PlannedDrag {
     entry: SnapshotIconItem,
     path: PathBuf,
     entry_dir: PathBuf,
+    can_move: bool,
 }
 
 fn plan(app: &tauri::AppHandle, id: &str) -> Result<PlannedDrag, String> {
+    if !move_dropped_files_enabled(app) {
+        return Err("Moving files is disabled in Settings".into());
+    }
     let _library = lock_icon_library()?;
     let snapshot = load_icon_library_snapshot(app)?;
     let entry_dir = icon_entry_dir_windows(app)?;
@@ -63,17 +69,14 @@ fn plan(app: &tauri::AppHandle, id: &str) -> Result<PlannedDrag, String> {
     validate_local_path(&path)?;
     reject_reparse_path(&path)?;
     if !path.is_file() {
-        return Err("This icon has no accessible regular file to move".into());
+        return Err("This icon has no accessible regular file to drag".into());
     }
-    if is_shared(&snapshot, id, &path) {
-        return Err(
-            "Another icon uses this file. Remove its reference before moving the file out".into(),
-        );
-    }
+    let can_move = !is_shared(&snapshot, id, &path);
     Ok(PlannedDrag {
         entry: entry.clone(),
         path,
         entry_dir,
+        can_move,
     })
 }
 
@@ -83,14 +86,18 @@ fn run(
     anchor: Option<DragOutAnchor>,
 ) -> Result<DragOutIconResult, String> {
     let app = window.app_handle();
-    if !move_dropped_files_enabled(app) {
-        return Err("Enable moving dropped files in Settings first".into());
-    }
     let planned = plan(app, id)?;
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
-    let result = windows_drag_out::drag_file(&planned.path, hwnd, anchor)?;
+    let options = DragOptions {
+        can_move: planned.can_move,
+        hide_window: hide_on_icon_drag_out(app),
+    };
+    let result = windows_drag_out::drag_file(&planned.path, hwnd, anchor, options)?;
     if result == DragResult::Cancelled {
         return Ok(DragOutIconResult::Cancelled);
+    }
+    if options.hide_window {
+        crate::tray::refresh_tray_menu(app);
     }
     if !confirmed_move(result, || source_missing(&planned.path)) {
         return Ok(DragOutIconResult::Retained);

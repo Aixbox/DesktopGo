@@ -64,13 +64,18 @@ test('folder material migrates, persists and restores through saved appearance',
   const { getSavedAppearance } = await import('./appearance.ts')
   assert.equal(await settings.getSetting('folderMaterial'), 'glass')
   assert.equal(saved.get('folderMaterial'), 'glass')
-  assert.equal(saved.get('settingsVersion'), 18)
+  assert.equal(saved.get('settingsVersion'), 19)
+  assert.equal(await settings.getSetting('moveDroppedFiles'), false)
+  assert.equal(await settings.getSetting('hideOnIconDragOut'), false)
   assert.equal(await settings.getSetting('windowMode'), 'large')
   assert.equal(await settings.getSetting('launchpadLabelTone'), 'black')
 
   await settings.setSetting('folderMaterial', 'coloros')
+  await settings.setSetting('hideOnIconDragOut', true)
   assert.equal((await getSavedAppearance()).folderMaterial, 'coloros')
   const reopened = await import('./settingsStore.ts?reopened')
+  assert.equal(await reopened.getSetting('hideOnIconDragOut'), true)
+  assert.equal(await reopened.getSetting('moveDroppedFiles'), false)
   assert.equal(await reopened.getSetting('folderMaterial'), 'coloros')
 
   rejectWrite = true

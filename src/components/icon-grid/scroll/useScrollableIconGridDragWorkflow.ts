@@ -37,7 +37,7 @@ import type {
 } from '../state/types'
 import { resolveOuterDropImpactTarget } from '../views/dropImpactMotion'
 import { useScrollableMultiDragEdgeAutoScroll } from './useScrollableMultiDragEdgeAutoScroll'
-import { captureDragOriginFocus, restoreDragOriginFocus } from '../hooks/dragFocus'
+import { restoreDragOriginFocus } from '../hooks/dragFocus'
 import { measureDragFrame } from '../domain/layoutPerformance'
 
 interface DragWorkflowConfig {
@@ -731,113 +731,41 @@ export function useScrollableIconGridDragWorkflow({
     restoreDragOriginFocus(dragOriginFocusRef)
   }
 
-  const { armPointerControllerSession, prepareDragOut } = useGridDragLifecycle({
-    pendingRef,
-    dragRef,
-    controllerRefs: {
-      beginDrag: beginDragFnRef,
-      onDragMove: onDragMoveFnRef,
-      flushDragMove: flushDragMoveFnRef,
-      finishDrag: finishDragFnRef,
-      clearPending: clearPendingFnRef,
-      abortPending: abortPendingFnRef,
-      cancelDrag: cancelDragFnRef,
-    },
-    actions: {
-      beginDrag,
-      onDragMove: handleActiveDragMove,
-      flushDragMove,
-      finishDrag: finishActiveDrag,
-      clearPending,
-      abortPending: abortPendingDrag,
-      cancelDrag: cancelActiveDrag,
-    },
-    pendingMoveTolerance: config.dragPendingMoveTolerance,
-    selectionMode,
-    suppressClickUntilRef,
-  })
-
-  const handleTilePointerDown = (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => {
-    if (event.button !== 0) return
-    armPointerControllerSession()
-    dragOriginFocusRef.current = captureDragOriginFocus(event.currentTarget)
-    const rect = event.currentTarget.getBoundingClientRect()
-    const { dragOutOrigin, captureTarget } = prepareDragOut(
-      'outer',
-      itemById.get(itemId),
-      event,
-      rect
-    )
-    pendingPointerCaptureTargetRef.current = captureTarget
-    pendingRef.current = {
-      context: 'outer',
-      sourceFolderId: null,
-      activateOnMove: isCompactOuterDrop || Boolean(dragOutOrigin),
-      pointerId: event.pointerId,
-      itemId,
-      startX: event.clientX,
-      startY: event.clientY,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-      dragOutOrigin,
-    }
-    clearTimer()
-    timerRef.current = window.setTimeout(() => {
-      const pending = pendingRef.current
-      if (!pending || pending.pointerId !== event.pointerId) return
-      beginDrag(pending, pending.startX, pending.startY)
-    }, config.dragLongPressMs)
-  }
-
-  const handleFolderTilePointerDown = (
-    event: ReactPointerEvent<HTMLDivElement>,
-    folderId: string,
-    itemId: string
-  ) => {
-    if (event.button !== 0) return
-    armPointerControllerSession()
-    const rect = event.currentTarget.getBoundingClientRect()
-    pendingPointerCaptureTargetRef.current = event.currentTarget
-    pendingRef.current = {
-      context: 'folder',
-      sourceFolderId: folderId,
-      pointerId: event.pointerId,
-      itemId,
-      startX: event.clientX,
-      startY: event.clientY,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-    }
-    clearTimer()
-    timerRef.current = window.setTimeout(() => {
-      const pending = pendingRef.current
-      if (!pending || pending.pointerId !== event.pointerId) return
-      beginDrag(pending, pending.startX, pending.startY)
-    }, config.dragLongPressMs)
-  }
-
-  const handleDockItemPointerDown = (event: ReactPointerEvent<HTMLDivElement>, itemId: string) => {
-    if (event.button !== 0) return
-    armPointerControllerSession()
-    const rect = event.currentTarget.getBoundingClientRect()
-    pendingPointerCaptureTargetRef.current = event.currentTarget
-    pendingRef.current = {
-      context: 'dock',
-      sourceFolderId: null,
-      pointerId: event.pointerId,
-      itemId,
-      startX: event.clientX,
-      startY: event.clientY,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-    }
-    clearTimer()
-    timerRef.current = window.setTimeout(() => {
-      const pending = pendingRef.current
-      if (!pending || pending.pointerId !== event.pointerId) return
-      beginDrag(pending, pending.startX, pending.startY)
-    }, config.dragLongPressMs)
-  }
+  const { handleTilePointerDown, handleFolderTilePointerDown, handleDockItemPointerDown } =
+    useGridDragLifecycle({
+      pointerStart: {
+        itemById,
+        pendingPointerCaptureTargetRef,
+        dragOriginFocusRef,
+        timerRef,
+        clearTimer,
+        longPressMs: config.dragLongPressMs,
+        compactOuterDrop: isCompactOuterDrop,
+      },
+      pendingRef,
+      dragRef,
+      controllerRefs: {
+        beginDrag: beginDragFnRef,
+        onDragMove: onDragMoveFnRef,
+        flushDragMove: flushDragMoveFnRef,
+        finishDrag: finishDragFnRef,
+        clearPending: clearPendingFnRef,
+        abortPending: abortPendingFnRef,
+        cancelDrag: cancelDragFnRef,
+      },
+      actions: {
+        beginDrag,
+        onDragMove: handleActiveDragMove,
+        flushDragMove,
+        finishDrag: finishActiveDrag,
+        clearPending,
+        abortPending: abortPendingDrag,
+        cancelDrag: cancelActiveDrag,
+      },
+      pendingMoveTolerance: config.dragPendingMoveTolerance,
+      selectionMode,
+      suppressClickUntilRef,
+    })
 
   const handleTileClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (performance.now() < suppressClickUntilRef.current) {

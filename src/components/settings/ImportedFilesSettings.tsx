@@ -8,6 +8,7 @@ import { SettingCard, ToggleRow } from '@/components/ui/setting-components'
 
 export function ImportedFilesSettings() {
   const [moveEnabled, setMoveEnabled] = useState(false)
+  const [hideOnDragOut, setHideOnDragOut] = useState(false)
   const [directory, setDirectory] = useState('')
   const [defaultDirectory, setDefaultDirectory] = useState('')
   const [error, setError] = useState('')
@@ -20,12 +21,14 @@ export function ImportedFilesSettings() {
       invoke<string>('get_imported_files_directory'),
       invoke<string>('get_default_imported_files_directory'),
       getSetting('moveDroppedFiles'),
+      getSetting('hideOnIconDragOut'),
     ])
-      .then(([currentPath, defaultPath, enabled]) => {
+      .then(([currentPath, defaultPath, enabled, hide]) => {
         if (cancelled) return
         setDirectory(currentPath)
         setDefaultDirectory(defaultPath)
         setMoveEnabled(enabled)
+        setHideOnDragOut(hide)
         setLoaded(true)
       })
       .catch(loadError => {
@@ -51,12 +54,13 @@ export function ImportedFilesSettings() {
     }
   }
 
-  const handleToggle = async (enabled: boolean) => {
+  const handleToggle = async (key: 'moveDroppedFiles' | 'hideOnIconDragOut', enabled: boolean) => {
     setBusy(true)
     setError('')
     try {
-      await setSetting('moveDroppedFiles', enabled)
-      setMoveEnabled(enabled)
+      await setSetting(key, enabled)
+      if (key === 'moveDroppedFiles') setMoveEnabled(enabled)
+      else setHideOnDragOut(enabled)
     } catch (saveError) {
       setError(String(saveError))
     } finally {
@@ -70,11 +74,21 @@ export function ImportedFilesSettings() {
         settingId="move-dropped-files"
         title={translate('拖入时移动源文件')}
         description={translate(
-          '开启后可移动拖入的本地文件。也可按住支持的图标，拖过启动台边界以移出文件。导入有风险的项目时会先要求确认。'
+          '开启后，拖入时移动源文件，也可将图标拖出启动台。拖到桌面或资源管理器时移动文件，拖到微信、QQ 等应用时复制文件。'
         )}
         checked={moveEnabled}
         disabled={!loaded || busy}
-        onChange={enabled => void handleToggle(enabled)}
+        onChange={enabled => void handleToggle('moveDroppedFiles', enabled)}
+      />
+      <ToggleRow
+        settingId="hide-on-icon-drag-out"
+        title={translate('拖出图标时关闭启动台')}
+        description={translate(
+          '拖出时收起窗口，方便放到窗口下方的桌面或应用。取消拖放时恢复窗口。'
+        )}
+        checked={hideOnDragOut}
+        disabled={!loaded || busy || !moveEnabled}
+        onChange={enabled => void handleToggle('hideOnIconDragOut', enabled)}
       />
       <SettingCard settingId="import-folder" label={translate('选择导入文件夹')}>
         {directory ? (

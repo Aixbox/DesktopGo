@@ -101,6 +101,7 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
   const systemCalls = [],
     resizeCalls = []
   const icon = { id: 'app', name: 'App', path: '/app' }
+  let dragOutEnabled = false
   const { IconContextMenu } = load(
     '../../icons/IconContextMenu.tsx',
     {
@@ -118,11 +119,21 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
       '@/components/ui/menu': menu,
       './FocusedItemMenu': { FocusedItemMenu: 'FocusedItemMenu' },
       './IconDragOutMenuItem': { IconDragOutMenuItem: 'IconDragOutMenuItem' },
+      './useIconDragOutEnabled': { useIconDragOutEnabled: () => dragOutEnabled },
       '../icon-grid/views/GridItemSizeMenu': { GridItemSizeMenu: 'GridItemSizeMenu' },
     },
     { window: { setTimeout: callback => callback() } }
   )
   const props = { icon, children: 'tile' }
+  const dragMenu = entry =>
+    IconContextMenu({ ...props, icon: entry }).props.children.find(
+      child => child?.type === 'IconDragOutMenuItem'
+    )
+  assert.equal(dragMenu({ ...icon, drag_out_kind: 'file' }), undefined)
+  dragOutEnabled = true
+  assert.equal(dragMenu(icon), undefined)
+  assert.equal(dragMenu({ ...icon, drag_out_kind: 'file' }).props.iconId, icon.id)
+  assert.equal(dragMenu({ ...icon, drag_out_kind: 'shortcut' }).props.kind, 'shortcut')
   assert.equal(
     IconContextMenu(props).props.children.some(child => child?.type === 'GridItemSizeMenu'),
     false

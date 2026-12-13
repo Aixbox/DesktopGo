@@ -1,5 +1,7 @@
 use std::{cell::Cell, ffi::OsString, os::windows::ffi::OsStringExt, path::Path, ptr, rc::Rc};
 
+use super::DragMode;
+
 use windows::core::{implement, BOOL, HRESULT, HSTRING};
 use windows::Win32::{
     Foundation::{GlobalFree, E_FAIL, HWND},
@@ -91,6 +93,7 @@ impl FeedbackFormats {
 pub(super) fn file_data_object(
     path: &Path,
     hwnd: HWND,
+    mode: DragMode,
 ) -> windows::core::Result<(IDataObject, Rc<Cell<Feedback>>)> {
     let mut absolute = Pidl(ptr::null_mut());
     let mut child = ptr::null_mut();
@@ -109,7 +112,7 @@ pub(super) fn file_data_object(
         ));
     }
     let formats = FeedbackFormats::register()?;
-    set_preferred_move(&shell, formats.preferred)?;
+    set_preferred_effect(&shell, formats.preferred, mode.effect())?;
     let feedback = Rc::new(Cell::new(Feedback::default()));
     let object = TrackingDataObject {
         shell,
@@ -153,7 +156,11 @@ fn read_file_drop(medium: &STGMEDIUM) -> Option<OsString> {
     (written == length && length > 0).then(|| OsString::from_wide(&path[..length]))
 }
 
-fn set_preferred_move(shell: &IDataObject, format: u16) -> windows::core::Result<()> {
+fn set_preferred_effect(
+    shell: &IDataObject,
+    format: u16,
+    effect: DROPEFFECT,
+) -> windows::core::Result<()> {
     let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, size_of::<u32>()) }?;
     let data = unsafe { GlobalLock(memory) }.cast::<u32>();
     if data.is_null() {
@@ -161,7 +168,7 @@ fn set_preferred_move(shell: &IDataObject, format: u16) -> windows::core::Result
         let _ = unsafe { GlobalFree(Some(memory)) };
         return Err(error);
     }
-    unsafe { data.write_unaligned(DROPEFFECT_MOVE.0) };
+    unsafe { data.write_unaligned(effect.0) };
     let _ = unsafe { GlobalUnlock(memory) };
     let mut medium = STGMEDIUM {
         tymed: TYMED_HGLOBAL.0 as u32,
@@ -281,6 +288,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn copy_only_drag_exposes_the_original_document_as_a_unicode_file_drop() {
+        let root = crate::imported_files::tests::TestDirectory::new("drag-out-copy");
+        let document = root.0.join("工作 文档.txt");
+        std::fs::write(&document, b"original").unwrap();
+        unsafe { windows::Win32::System::Ole::OleInitialize(None) }.unwrap();
+        let _ole = super::super::OleApartment;
+        let (object, _) = file_data_object(&document, HWND::default(), DragMode::Copy).unwrap();
+        let format = global_format(FeedbackFormats::register().unwrap().preferred);
+        let mut medium = unsafe { object.GetData(&format) }.unwrap();
+        let preferred = read_effect(&format, &medium);
+        unsafe { ReleaseStgMedium(&mut medium) };
+        assert_eq!(preferred, Some(DROPEFFECT_COPY));
+        assert_eq!(DragMode::Copy.effect(), DROPEFFECT_COPY);
+        assert_eq!(DragMode::Move.effect(), DROPEFFECT_MOVE);
+        assert!(unsafe { object.QueryGetData(&global_format(CF_HDROP.0)) }.is_ok());
+        assert!(represents_source_file(&object, &document).unwrap());
+    }
+
+    #[test]
     fn shell_data_object_keeps_the_shortcut_file_and_advertises_move() {
         let root =
             std::env::temp_dir().join(format!("desktopgo-drag-out-{}", uuid::Uuid::new_v4()));
@@ -293,8 +319,8 @@ mod tests {
             unsafe { windows::Win32::System::Ole::OleInitialize(None) }.unwrap();
             let _ole = super::super::OleApartment;
             crate::icons::create_shortcut_for_drag_out_test(&shortcut, &target)?;
-            let (object, _) =
-                file_data_object(&shortcut, HWND::default()).map_err(|e| e.to_string())?;
+            let (object, _) = file_data_object(&shortcut, HWND::default(), DragMode::Move)
+                .map_err(|e| e.to_string())?;
             assert!(represents_source_file(&object, &shortcut).unwrap());
             assert!(!represents_source_file(&object, &target).unwrap());
             let format = global_format(FeedbackFormats::register().unwrap().preferred);
@@ -354,6 +380,18 @@ mod tests {
             ..Feedback::default()
         };
         assert!(verified.confirms_target_move(DROPEFFECT_NONE));
+        // A recipient cannot turn an app copy into library removal by sending
+        // the same feedback as a successful Explorer move.
+        use super::super::{drop_result, DragResult};
+        use windows::Win32::Foundation::DRAGDROP_S_DROP;
+        assert_eq!(
+            drop_result(DRAGDROP_S_DROP, DragMode::Copy, DROPEFFECT_COPY, verified),
+            DragResult::Retained
+        );
+        assert_eq!(
+            drop_result(DRAGDROP_S_DROP, DragMode::Move, DROPEFFECT_NONE, verified),
+            DragResult::ShellMoved
+        );
         // The Shell can return COPY for an optimized move while reporting MOVE
         // via the logical feedback format. A plain COPY never clears the icon.
         assert!(verified.confirms_target_move(DROPEFFECT_COPY));

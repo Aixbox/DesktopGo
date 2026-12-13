@@ -2,6 +2,7 @@ pub(crate) mod boundary;
 mod data;
 mod drop_source;
 mod image;
+mod target;
 
 use std::{
     path::Path,
@@ -56,14 +57,60 @@ impl Drop for OleApartment {
     }
 }
 
-// Reveal the actual desktop or Explorer under maximized and always-on-top modes.
-// ShowWindow leaves the existing window placement and topmost setting intact.
-struct HiddenSource(HWND);
+// Keep the original placement and z-order. Only an accepted drop may leave
+// the launchpad hidden; failures, Escape and unsupported targets restore it.
+struct HiddenSource {
+    restore: Option<HWND>,
+}
+
+impl HiddenSource {
+    fn begin(hwnd: HWND, hide: bool) -> Result<Self, String> {
+        if !hide {
+            return Ok(Self { restore: None });
+        }
+        let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
+        if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            return Err("Could not hide the DesktopGo launchpad for the file drag".into());
+        }
+        Ok(Self {
+            restore: Some(hwnd),
+        })
+    }
+
+    fn finish(&mut self, result: DragResult) {
+        if result != DragResult::Cancelled {
+            self.restore = None;
+        }
+    }
+}
 
 impl Drop for HiddenSource {
     fn drop(&mut self) {
-        if unsafe { IsWindow(Some(self.0)) }.as_bool() {
-            let _ = unsafe { ShowWindow(self.0, SW_SHOWNA) };
+        if let Some(hwnd) = self.restore {
+            if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DragOptions {
+    pub can_move: bool,
+    pub hide_window: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DragMode {
+    Copy,
+    Move,
+}
+
+impl DragMode {
+    fn effect(self) -> DROPEFFECT {
+        match self {
+            Self::Copy => DROPEFFECT_COPY,
+            Self::Move => DROPEFFECT_MOVE,
         }
     }
 }
@@ -91,6 +138,7 @@ extern "system" {
 fn start_shell_drag(
     object: &IDataObject,
     source: &IDropSource,
+    mode: DragMode,
     effect: &mut DROPEFFECT,
 ) -> HRESULT {
     // The bitmap is already on the data object. A null source HWND lets the
@@ -100,7 +148,7 @@ fn start_shell_drag(
             HWND::default(),
             object.as_raw(),
             source.as_raw(),
-            DROPEFFECT_MOVE | DROPEFFECT_COPY,
+            mode.effect(),
             effect,
         )
     }
@@ -110,6 +158,7 @@ pub(crate) fn drag_file(
     path: &Path,
     hwnd: HWND,
     anchor: Option<DragOutAnchor>,
+    options: DragOptions,
 ) -> Result<DragResult, String> {
     let error = |error: windows::core::Error| format!("Windows file drag failed: {error}");
     if !drop_source::primary_button_pressed() || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
@@ -117,31 +166,85 @@ pub(crate) fn drag_file(
     }
     unsafe { OleInitialize(None) }.map_err(error)?;
     let _ole = OleApartment;
-    let (object, feedback) = data::file_data_object(path, hwnd).map_err(error)?;
-    let source = drop_source::new();
-    if let Err(error) = image::initialize(&object, path, hwnd, anchor) {
-        log::debug!("Could not attach a custom Windows file drag image: {error}");
-    }
     drop_source::release_source_capture(hwnd);
     if !drop_source::primary_button_pressed() {
         return Ok(DragResult::Cancelled);
     }
-    let _ = unsafe { ShowWindow(hwnd, SW_HIDE) };
-    let _hidden_source = HiddenSource(hwnd);
-    if unsafe { IsWindowVisible(hwnd) }.as_bool() {
-        return Err("Could not hide the DesktopGo launchpad for the file drag".into());
+    let mut hidden = HiddenSource::begin(hwnd, options.hide_window)?;
+    let result = drag_to_target(path, hwnd, anchor, options.can_move).map_err(error)?;
+    hidden.finish(result);
+    Ok(result)
+}
+
+fn drag_to_target(
+    path: &Path,
+    hwnd: HWND,
+    anchor: Option<DragOutAnchor>,
+    can_move: bool,
+) -> windows::core::Result<DragResult> {
+    // The allowed effects passed to OLE are immutable. When crossing between
+    // Explorer and another app, renegotiate while the same button is down.
+    // Never present a MOVE-capable drag to a chat app at drop time.
+    while drop_source::primary_button_pressed() {
+        let mode = target::current_mode(can_move);
+        let (object, feedback) = data::file_data_object(path, hwnd, mode)?;
+        let (source, retarget) = drop_source::new(mode, can_move);
+        if let Err(error) = image::initialize(&object, path, hwnd, anchor) {
+            log::debug!("Could not attach a custom Windows file drag image: {error}");
+        }
+        if !drop_source::primary_button_pressed() {
+            break;
+        }
+        let mut effect = DROPEFFECT_NONE;
+        let result = start_shell_drag(&object, &source, mode, &mut effect);
+        if result == DRAGDROP_S_CANCEL && retarget.get() {
+            continue;
+        }
+        result.ok()?;
+        return Ok(drop_result(result, mode, effect, feedback.get()));
     }
-    if !drop_source::primary_button_pressed() {
-        return Ok(DragResult::Cancelled);
+    Ok(DragResult::Cancelled)
+}
+
+fn drop_result(
+    result: HRESULT,
+    mode: DragMode,
+    effect: DROPEFFECT,
+    feedback: data::Feedback,
+) -> DragResult {
+    if result != DRAGDROP_S_DROP {
+        return DragResult::Cancelled;
     }
-    let mut effect = DROPEFFECT_NONE;
-    let result = start_shell_drag(&object, &source, &mut effect);
-    if result == DRAGDROP_S_CANCEL {
-        return Ok(DragResult::Cancelled);
+    if mode == DragMode::Move && feedback.confirms_target_move(effect) {
+        return DragResult::ShellMoved;
     }
-    result.ok().map_err(error)?;
-    if result == DRAGDROP_S_DROP && feedback.get().confirms_target_move(effect) {
-        return Ok(DragResult::ShellMoved);
+    if effect == DROPEFFECT_NONE {
+        return DragResult::Cancelled;
     }
-    Ok(DragResult::Retained)
+    DragResult::Retained
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_open_skips_window_operations_and_hide_restores_only_on_cancel_or_rejection() {
+        let mut visible = HiddenSource::begin(HWND::default(), false).unwrap();
+        assert!(visible.restore.is_none());
+        for (status, effect, restore) in [
+            (DRAGDROP_S_CANCEL, DROPEFFECT_COPY, true),
+            (DRAGDROP_S_DROP, DROPEFFECT_NONE, true),
+            (DRAGDROP_S_DROP, DROPEFFECT_COPY, false),
+        ] {
+            let result = drop_result(status, DragMode::Copy, effect, data::Feedback::default());
+            visible.finish(result);
+            assert!(visible.restore.is_none());
+            let mut hidden = HiddenSource {
+                restore: Some(HWND::default()),
+            };
+            hidden.finish(result);
+            assert_eq!(hidden.restore.is_some(), restore);
+        }
+    }
 }

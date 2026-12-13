@@ -35,10 +35,16 @@ pub(super) fn drag_out_path<'a>(item: &'a SnapshotIconItem, entry_dir: &Path) ->
     {
         return None;
     }
-    // Legacy managed entries have no record of what was imported. Their link
-    // is the only unambiguous object to move, even if it resolves to a document.
-    if Path::new(&item.path).parent() == Some(entry_dir) && !item.drag_out_source.is_empty() {
-        return Some(&item.drag_out_source);
+    if Path::new(&item.path).parent() == Some(entry_dir) {
+        if !item.drag_out_source.is_empty() {
+            return Some(&item.drag_out_source);
+        }
+        // Older files created inside DesktopGo have a known document target.
+        // For imported legacy links we cannot tell what was originally dropped;
+        // keep the shortcut itself rather than exposing its launch target.
+        if item.origin == "new" {
+            return Some(shell_entry_path(item, entry_dir));
+        }
     }
     Some(&item.path)
 }
@@ -62,6 +68,17 @@ mod drag_out_tests {
             "path": path, "target_path": target
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn legacy_created_files_use_the_document_but_imported_links_keep_their_identity() {
+        let entry_dir = Path::new(r"C:\managed");
+        let managed = r"C:\managed\notes.lnk";
+        let document = r"C:\Docs\notes.txt";
+        let mut entry = item(managed, document);
+        assert_eq!(drag_out_path(&entry, entry_dir), Some(managed));
+        entry.origin = "new".into();
+        assert_eq!(drag_out_path(&entry, entry_dir), Some(document));
     }
 
     #[test]

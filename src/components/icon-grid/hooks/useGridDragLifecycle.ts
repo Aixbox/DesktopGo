@@ -1,7 +1,10 @@
-import { useEffect, type MutableRefObject } from 'react'
+import { useEffect, type MutableRefObject, type PointerEvent } from 'react'
 import type { DragState, PendingDrag } from '../state/types'
 import { usePointerDragController } from './usePointerDragController'
 import { useDirectIconDragOut } from './useDirectIconDragOut'
+import { armGridPointerDrag, type GridPointerStart } from './gridPointerStart'
+
+type TilePress = PointerEvent<HTMLDivElement>
 
 interface DragControllerRefs {
   beginDrag: MutableRefObject<(pending: PendingDrag, x: number, y: number) => void>
@@ -24,6 +27,7 @@ interface DragControllerActions {
 }
 
 interface UseGridDragLifecycleParams {
+  pointerStart: GridPointerStart
   pendingRef: MutableRefObject<PendingDrag | null>
   dragRef: MutableRefObject<DragState | null>
   controllerRefs: DragControllerRefs
@@ -44,6 +48,7 @@ function updateDragControllerRefs(refs: DragControllerRefs, actions: DragControl
 }
 
 export function useGridDragLifecycle({
+  pointerStart,
   pendingRef,
   dragRef,
   controllerRefs,
@@ -57,7 +62,7 @@ export function useGridDragLifecycle({
     () => {
       const active = dragRef.current
       return active
-        ? active.context === 'outer' && active.draggingIds.length === 1
+        ? active.draggingIds.length === 1
           ? active.dragOutOrigin
           : undefined
         : pendingRef.current?.dragOutOrigin
@@ -125,5 +130,20 @@ export function useGridDragLifecycle({
 
   const hasPendingDragOut = (pointerId: number) =>
     pendingRef.current?.pointerId === pointerId && Boolean(pendingRef.current.dragOutOrigin)
-  return { armPointerControllerSession, prepareDragOut, hasPendingDragOut }
+  const handlers = {
+    ...pointerStart,
+    pendingRef,
+    armPointerControllerSession,
+    prepareDragOut,
+    beginDrag: actions.beginDrag,
+  }
+  return {
+    hasPendingDragOut,
+    handleTilePointerDown: (event: TilePress, itemId: string) =>
+      armGridPointerDrag(handlers, event, { context: 'outer', sourceFolderId: null, itemId }),
+    handleFolderTilePointerDown: (event: TilePress, folderId: string, itemId: string) =>
+      armGridPointerDrag(handlers, event, { context: 'folder', sourceFolderId: folderId, itemId }),
+    handleDockItemPointerDown: (event: TilePress, itemId: string) =>
+      armGridPointerDrag(handlers, event, { context: 'dock', sourceFolderId: null, itemId }),
+  }
 }
