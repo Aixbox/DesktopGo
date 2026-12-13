@@ -9,6 +9,7 @@ import { folderSizeFromSpan } from '../domain/folderResizePolicy'
 import { useDocumentDirection } from '../hooks/useDocumentDirection'
 import { getFolderTilePreviewGeometry } from './folderTilePreviewGeometry'
 import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
+import { FolderChildIndicatorAnchor } from './FolderChildIndicatorAnchor'
 import {
   DESKTOP_FOLDER_SURFACE_CLASS,
   FOLDER_PREVIEW_EASING,
@@ -303,6 +304,21 @@ function FolderPreviewArtwork({
   )
 
   const transition = reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
+  const anchors = layoutId ? (
+    <>
+      <FolderChildLabelAnchor
+        artworkLayoutId={layoutId}
+        artworkSize={artworkSize}
+        hasImage={Boolean(icon.icon_base64)}
+        reducedMotion={reducedMotion}
+      />
+      <FolderChildIndicatorAnchor
+        appId={icon.id}
+        artworkLayoutId={layoutId}
+        reducedMotion={reducedMotion}
+      />
+    </>
+  ) : null
   if (hidden) {
     return (
       <span className="relative flex shrink-0" style={{ width: artworkSize, height: artworkSize }}>
@@ -316,12 +332,7 @@ function FolderPreviewArtwork({
           className="h-full w-full"
           style={{ opacity: 0 }}
         />
-        <FolderChildLabelAnchor
-          artworkLayoutId={layoutId}
-          artworkSize={artworkSize}
-          hasImage={Boolean(icon.icon_base64)}
-          reducedMotion={reducedMotion}
-        />
+        {anchors}
       </span>
     )
   }
@@ -349,12 +360,7 @@ function FolderPreviewArtwork({
           style={{ width: artworkSize, height: artworkSize }}
           draggable={false}
         />
-        <FolderChildLabelAnchor
-          artworkLayoutId={layoutId}
-          artworkSize={artworkSize}
-          hasImage
-          reducedMotion={reducedMotion}
-        />
+        {anchors}
       </span>
     )
   }
@@ -378,12 +384,7 @@ function FolderPreviewArtwork({
       >
         <AppWindow className="h-full w-full" />
       </motion.span>
-      <FolderChildLabelAnchor
-        artworkLayoutId={layoutId}
-        artworkSize={artworkSize}
-        hasImage={false}
-        reducedMotion={reducedMotion}
-      />
+      {anchors}
     </span>
   )
 }

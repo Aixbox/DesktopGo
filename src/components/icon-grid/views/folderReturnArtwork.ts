@@ -1,3 +1,19 @@
+function copyForReturn(node: HTMLElement) {
+  const copy = node.cloneNode(true) as HTMLElement
+  copy.removeAttribute('style') // The projection and its exit opacity belong to the original.
+  copy.removeAttribute('data-folder-open-artwork')
+  copy.removeAttribute('data-folder-return-artwork')
+  copy.style.position = 'absolute'
+  if (copy.hasAttribute('data-app-indicator')) {
+    // Bounds already include centering and the compact margin. Let the shared
+    // projection alone control the bar's width and position on each frame.
+    copy.style.margin = '0'
+    copy.style.right = 'auto'
+    copy.style.transition = 'none'
+  }
+  return copy
+}
+
 /** Paint the visible return flight outside the inactive scroll viewport. Motion
  * still projects the measured destinations, including the hidden overflow slots. */
 export function mountFolderReturnArtwork(layer: HTMLElement, content: HTMLElement, tile: Element) {
@@ -22,21 +38,14 @@ export function mountFolderReturnArtwork(layer: HTMLElement, content: HTMLElemen
     if (viewport && (initial.bottom <= viewport.top || initial.top >= viewport.bottom)) continue
     targets.delete(source.dataset.folderOpenArtwork!)
     const preview = !target.hasAttribute('data-folder-hidden-artwork-anchor')
-    const copy = (preview ? target : source).cloneNode(true) as HTMLElement
-    copy.removeAttribute('style') // The projection and its exit opacity belong to the original.
-    copy.removeAttribute('data-folder-open-artwork')
-    copy.removeAttribute('data-folder-return-artwork')
-    copy.style.position = 'absolute'
+    const copy = copyForReturn(preview ? target : source)
     if (source.closest('[data-folder-preview-visible]')) copy.style.zIndex = '1'
     flights.push({ copy, source, target, initial, landingSize: preview ? 'normal' : 'shrink' })
   }
   // After scrolling, some actual preview slots have no visible modal counterpart.
   for (const target of targets.values()) {
     if (target.hasAttribute('data-folder-hidden-artwork-anchor')) continue
-    const copy = target.cloneNode(true) as HTMLElement
-    copy.removeAttribute('style')
-    copy.removeAttribute('data-folder-return-artwork')
-    copy.style.position = 'absolute'
+    const copy = copyForReturn(target)
     copy.style.zIndex = '1'
     flights.push({ copy, target, initial: target.getBoundingClientRect(), landingSize: 'grow' })
   }

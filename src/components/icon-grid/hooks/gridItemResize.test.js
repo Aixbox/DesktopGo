@@ -289,6 +289,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     assert.equal(image.props.style.width.get(), entry.props.gridTile.metrics.shapeWidth)
     assert.equal(image.props.style.height.get(), entry.props.gridTile.metrics.shapeHeight)
     const indicator = button.props.children.find(child => child?.type === 'app-indicator')
+    assert.equal(indicator.props.layoutId, undefined)
     const imageTop = Number.parseFloat(image.props.style.translate.get().split(' ')[1])
     assert.equal(indicator.props.style.top.get(), imageTop + image.props.style.height.get())
     assert.equal(indicator.props.state, 'foreground')
@@ -352,7 +353,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
   ])
   const sharedIcon = Icon({
     artworkLayoutId: 'folder-child-app',
-    icon: { name: 'App', path: '/app', icon_base64: 'image' },
+    icon: { id: 'running-app', name: 'App', path: '/app', icon_base64: 'image' },
     selectionKey: 'app',
     selectionMode: false,
     selected: false,
@@ -369,6 +370,18 @@ test('workspace icon wires size actions and renders its handle outside the activ
   const sharedArtwork = sharedImage.props.children.type(sharedImage.props.children.props).props
     .children[1]
   assert.equal(sharedArtwork.props.layoutId, 'folder-child-app')
+  const sharedMark = sharedIcon.props.children.props.children[0].props.children.find(
+    child => child?.type === 'app-indicator'
+  )
+  assert.equal(
+    sharedMark.props.layoutId,
+    visuals.getFolderChildIndicatorLayoutId(sharedArtwork.props.layoutId)
+  )
+  assert.equal(sharedMark.props.transition, sharedArtwork.props.transition)
+  assert.equal(
+    sharedMark.props.style.top,
+    types.ICON_GRID_TILE_PADDING_Y + types.ICON_SIZE_CONFIG.medium.imgSize
+  )
   assert.equal(sharedArtwork.props.layoutCrossfade, false)
   assert.equal(
     sharedArtwork.props.src,

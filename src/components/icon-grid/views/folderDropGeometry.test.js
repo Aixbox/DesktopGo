@@ -43,6 +43,7 @@ const sharedModules = {
   'framer-motion': motion,
   '../../../types': gridTypes,
   './folderVisualPolicy': visualPolicy,
+  './FolderChildIndicatorAnchor': { FolderChildIndicatorAnchor: 'indicator-anchor' },
   './iconTileMetrics': iconTileMetrics,
   './iconGridCaption': captions,
   '../model': gridModel,
@@ -453,5 +454,10 @@ test('Dock registers artwork and caption destinations for all children beyond it
   assert.deepEqual(
     labels.map(node => node.props.artworkLayoutId),
     ids
+  )
+  const indicators = tree.filter(node => node.type === 'indicator-anchor')
+  assert.deepEqual(
+    indicators.map(node => [node.props.artworkLayoutId, node.props.appId]),
+    icons.map((icon, index) => [ids[index], icon.id])
   )
 })

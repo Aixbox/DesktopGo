@@ -17,9 +17,9 @@ const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': require('lucide-react'),
   '@/lib/i18n': { translate: value => value },
-  '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
   '@/components/launchpad/useRunningAppStates': {
-    useRunningAppState: id => (id === 'app-0' ? 'foreground' : undefined),
+    useRunningAppState: id =>
+      id === 'app-0' ? 'foreground' : ['app-8', 'app-15'].includes(id) ? 'background' : undefined,
   },
   'framer-motion': {
     motion: { div: 'div', span: 'span', button: 'button', img: 'img' },
@@ -56,6 +56,10 @@ function loadComponent(name) {
   return exports
 }
 
+const { RunningAppIndicator } = loadComponent('../../launchpad/RunningAppIndicator')
+const { FolderChildIndicatorAnchor } = loadComponent('FolderChildIndicatorAnchor')
+modules['@/components/launchpad/RunningAppIndicator'] = { RunningAppIndicator }
+modules['./FolderChildIndicatorAnchor'] = { FolderChildIndicatorAnchor }
 const { FolderTilePreview } = loadComponent('FolderTilePreview')
 modules['./FolderTilePreview'] = { FolderTilePreview }
 const { FolderTileContents } = loadComponent('FolderTileContents')
@@ -204,10 +208,87 @@ test('only expanded direct shortcuts expose the running state on the preview', (
     const { buttons } = fixture(size, 6)
     const shortcut = buttons[0]
     const artwork = shortcut.props.children
-    const mark = collect(artwork.type(artwork.props), node => node.type === 'app-indicator')[0]
+    const mark = collect(artwork.type(artwork.props), node => node.type === RunningAppIndicator)[0]
     assert.equal(mark?.props.state, size === '2x2' ? 'foreground' : undefined)
     assert.equal(shortcut.props['aria-description'], size === '2x2' ? '前台运行' : undefined)
   }
+})
+
+test('running bars share the icon flight even when the miniature has no visible bar', () => {
+  for (const [size, index, visible] of [
+    ['2x2', 0, true],
+    ['1x1', 0, false],
+    ['2x2', 8, false],
+    ['2x2', 15, false],
+  ]) {
+    for (const reducedMotion of [true, false]) {
+      const { buttons } = fixture(size, 16, { reducedMotion })
+      const child = buttons[index].props.children
+      const [artwork, , mark] = child.type(child.props).props.children
+      const preview = mark.type(mark.props)
+      const id = visualPolicy.getFolderChildIndicatorLayoutId(artwork.props.layoutId)
+      const modal = RunningAppIndicator({ state: 'foreground', layoutId: id, style: { top: 52 } })
+      assert.notEqual(id, artwork.props.layoutId)
+      assert.equal(preview.props.layoutId, modal.props.layoutId)
+      assert.equal(
+        preview.props['data-folder-return-artwork'],
+        modal.props['data-folder-open-artwork']
+      )
+      assert.equal(preview.props['data-folder-hidden-artwork-anchor'], visible ? undefined : true)
+      assert.equal(preview.props.style.opacity, visible ? undefined : 0)
+      assert.equal(preview.props.transition.duration, artwork.props.transition.duration)
+      assert.equal(preview.props.layoutCrossfade, true)
+      if (reducedMotion) assert.equal(preview.props.transition.duration, 0)
+    }
+  }
+  const { buttons } = fixture('1x1', 16)
+  const idle = buttons[1].props.children
+  const idleAnchor = idle.type(idle.props).props.children[2]
+  assert.equal(idleAnchor.type(idleAnchor.props), null)
+  const replica = fixture('2x2', 16, { sharedLayoutSource: false }).buttons[0].props.children
+  const replicaMark = replica.type(replica.props).props.children[2]
+  assert.equal(replicaMark.props.layoutId, undefined)
+})
+
+test('a running bar leaving a compact folder travels and grows before the icon settles', () => {
+  const child = fixture('1x1', 4, { withImage: true }).buttons[0].props.children
+  const wrapper = child.type(child.props)
+  const mark = wrapper.props.children[2]
+  const anchor = mark.type(mark.props).props
+  const modal = RunningAppIndicator({
+    state: 'foreground',
+    style: { top: 52 },
+    layoutId: visualPolicy.getFolderChildIndicatorLayoutId(
+      wrapper.props.children[0].props.layoutId
+    ),
+  }).props
+  const root = new HTMLProjectionNode({}, null)
+  const small = { x: { min: 69, max: 71 }, y: { min: 100, max: 101 } }
+  const large = { x: { min: 313, max: 327 }, y: { min: 260, max: 265 } }
+  const preview = new HTMLProjectionNode({ opacity: anchor.style.opacity }, root)
+  preview.setOptions({ layoutId: anchor.layoutId, crossfade: anchor.layoutCrossfade })
+  preview.mount({ style: {} })
+  preview.snapshot = {
+    layoutBox: small,
+    measuredBox: small,
+    latestValues: { opacity: 0 },
+    source: preview.id,
+  }
+  const bar = new HTMLProjectionNode({ opacity: 1 }, root)
+  bar.setOptions({ layoutId: modal.layoutId, crossfade: modal.layoutCrossfade })
+  bar.mount({ style: {} })
+  bar.layout = { layoutBox: large, source: bar.id }
+  assert.equal(bar.resumeFrom, preview)
+  const delta = { x: {}, y: {} }
+  calcBoxDelta(delta, large, small)
+  bar.setAnimationOrigin(delta)
+  bar.mixTargetDelta(250)
+  assert.ok(bar.animationValues.opacity > 0)
+  assert.equal(320 + bar.targetDelta.x.translate, 70 * 0.75 + 320 * 0.25)
+  assert.equal(14 * bar.targetDelta.x.scale, 2 * 0.75 + 14 * 0.25)
+  bar.mixTargetDelta(1000)
+  assert.equal(bar.targetDelta.y.translate, 0)
+  assert.equal(bar.targetDelta.x.scale, 1)
 })
 
 test('the modal artwork remains projectable while the measured desktop destination is transparent', () => {

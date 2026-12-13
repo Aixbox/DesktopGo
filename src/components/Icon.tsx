@@ -14,6 +14,7 @@ import { folderSizeFromSpan } from './icon-grid/domain/folderResizePolicy'
 import { IconArtwork } from './icon-grid/views/IconArtwork'
 import {
   FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderChildIndicatorLayoutId,
   getFolderChildLabelLayoutId,
 } from './icon-grid/views/folderVisualPolicy'
 import { useIconTileMotion } from './icon-grid/hooks/useIconTileMotion'
@@ -69,6 +70,11 @@ export const Icon = memo(function Icon({
   const isSingleLineTitle = titleLineCount === 'one'
   const displayName = customName ?? icon.name
   const reducedMotion = useReducedMotion() ?? false
+  const folderTransition = artworkLayoutId
+    ? reducedMotion
+      ? { duration: 0 }
+      : FOLDER_SHARED_LAYOUT_TRANSITION
+    : undefined
   const metrics = gridTile?.metrics
   const width = metrics?.footprintWidth ?? config.containerWidth
   const height = metrics?.footprintHeight ?? tileHeight
@@ -228,13 +234,7 @@ export const Icon = memo(function Icon({
               name={displayName}
               artworkLayoutId={artworkLayoutId}
               artworkCrossfade={artworkCrossfade}
-              artworkTransition={
-                artworkLayoutId
-                  ? reducedMotion
-                    ? { duration: 0 }
-                    : FOLDER_SHARED_LAYOUT_TRANSITION
-                  : undefined
-              }
+              artworkTransition={folderTransition}
               enlarged={enlarged}
               imageSize={metrics ? (foregroundSize ?? config.imgSize) : foregroundSize}
               displaySize={metrics ? tileMotion.foregroundSize : undefined}
@@ -244,6 +244,10 @@ export const Icon = memo(function Icon({
           {runningState ? (
             <RunningAppIndicator
               state={runningState}
+              layoutId={
+                artworkLayoutId ? getFolderChildIndicatorLayoutId(artworkLayoutId) : undefined
+              }
+              transition={folderTransition}
               style={
                 metrics
                   ? { top: tileMotion.indicatorY }
@@ -282,13 +286,7 @@ export const Icon = memo(function Icon({
             <motion.span
               layoutId={artworkLayoutId ? getFolderChildLabelLayoutId(artworkLayoutId) : undefined}
               layoutCrossfade={artworkLayoutId ? true : undefined}
-              transition={
-                artworkLayoutId
-                  ? reducedMotion
-                    ? { duration: 0 }
-                    : FOLDER_SHARED_LAYOUT_TRANSITION
-                  : undefined
-              }
+              transition={folderTransition}
               className={ICON_GRID_CAPTION_CLASS}
               style={{
                 ...getIconGridCaptionStyle(titleLineCount),

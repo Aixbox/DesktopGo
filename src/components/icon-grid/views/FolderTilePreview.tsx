@@ -18,11 +18,13 @@ import {
 import { FOLDER_RESIZE_REDUCED_TRANSITION, FOLDER_RESIZE_TRANSITION } from './folderResizeMotion'
 import {
   FOLDER_SHARED_LAYOUT_TRANSITION,
+  getFolderChildIndicatorLayoutId,
   getFolderChildSharedLayoutId,
   type DesktopFolderTileMetrics,
 } from './folderVisualPolicy'
 import { ICON_GRID_TILE_PADDING_Y } from '../../../types'
 import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
+import { FolderChildIndicatorAnchor } from './FolderChildIndicatorAnchor'
 
 interface FolderTilePreviewProps {
   folder: FolderItem
@@ -41,6 +43,7 @@ function PreviewArtwork({
   slot,
   reducedMotion,
   sharedLayoutSource,
+  direct,
   runningState,
 }: {
   folderId: string
@@ -48,12 +51,14 @@ function PreviewArtwork({
   slot: FolderTilePreviewSlot
   reducedMotion: boolean
   sharedLayoutSource: boolean
+  direct: boolean
   runningState: RunningAppState | undefined
 }) {
   const image = child.icon.icon_base64
   const layoutId = sharedLayoutSource
     ? getFolderChildSharedLayoutId(folderId, child.key)
     : undefined
+  const transition = reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
   const artworkSize = getFolderPreviewArtworkSize(
     slot.size,
     image ? FOLDER_PREVIEW_ICON_SCALE : FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
@@ -78,7 +83,7 @@ function PreviewArtwork({
           layoutId={layoutId}
           data-folder-return-artwork={layoutId}
           layoutCrossfade
-          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          transition={transition}
           className="h-full w-full"
           style={{ opacity: 0 }}
         />
@@ -87,7 +92,7 @@ function PreviewArtwork({
           layoutId={layoutId}
           data-folder-return-artwork={layoutId}
           layoutCrossfade={sharedLayoutSource || undefined}
-          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          transition={transition}
           src={image}
           alt=""
           className="launchpad-icon-artwork h-full w-full object-contain"
@@ -98,7 +103,7 @@ function PreviewArtwork({
           layoutId={layoutId}
           data-folder-return-artwork={layoutId}
           layoutCrossfade={sharedLayoutSource || undefined}
-          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          transition={transition}
           className="h-full w-full text-foreground/55 dark:text-white/70"
         >
           <AppWindow className="h-full w-full" />
@@ -111,7 +116,19 @@ function PreviewArtwork({
         reducedMotion={reducedMotion}
       />
       {runningState ? (
-        <RunningAppIndicator compact state={runningState} style={{ top: '100%' }} />
+        <RunningAppIndicator
+          compact
+          state={runningState}
+          style={{ top: '100%' }}
+          layoutId={layoutId ? getFolderChildIndicatorLayoutId(layoutId) : undefined}
+          transition={layoutId ? transition : undefined}
+        />
+      ) : !direct && layoutId ? (
+        <FolderChildIndicatorAnchor
+          appId={child.icon.id}
+          artworkLayoutId={layoutId}
+          reducedMotion={reducedMotion}
+        />
       ) : null}
     </span>
   )
@@ -180,7 +197,7 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
       {icons.map((slot, index) => {
         const child = folder.children[index]
         // Every expanded folder exposes direct shortcuts; compact previews only open the folder.
-        const launchable = folder.size !== '1x1'
+        const direct = slot.visible && folder.size !== '1x1' && !slot.stacked
         return (
           <PreviewShortcut
             key={child.key}
@@ -189,9 +206,9 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
             data-folder-preview-slot={slot.stacked ? 'stacked' : 'standard'}
             aria-hidden={!slot.visible}
             disabled={!slot.visible}
-            aria-label={launchable && !slot.stacked ? child.icon.name : folder.name}
-            appId={slot.visible && launchable && !slot.stacked ? child.icon.id : undefined}
-            title={launchable && !slot.stacked ? child.icon.name : folder.name}
+            aria-label={direct ? child.icon.name : folder.name}
+            appId={direct ? child.icon.id : undefined}
+            title={direct ? child.icon.name : folder.name}
             className="absolute border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
             style={{
               pointerEvents: slot.visible ? 'auto' : 'none',
@@ -201,11 +218,11 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
             transition={transition}
             onPointerDown={event => {
               // Stacked miniatures open/drag the folder; only direct app shortcuts own the press.
-              if (launchable && !slot.stacked) event.stopPropagation()
+              if (direct) event.stopPropagation()
             }}
             onClick={event => {
               event.stopPropagation()
-              if (launchable && !selectionMode && !slot.stacked) onLaunchIcon(child.icon.path)
+              if (direct && !selectionMode) onLaunchIcon(child.icon.path)
               else onOpenFolder(folder.id)
             }}
           >
@@ -216,6 +233,7 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
                 slot={slot}
                 reducedMotion={reducedMotion}
                 sharedLayoutSource={props.sharedLayoutSource ?? true}
+                direct={direct}
                 runningState={runningState}
               />
             )}

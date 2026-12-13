@@ -3,7 +3,7 @@ import test from 'node:test'
 import { mountFolderReturnArtwork } from './folderReturnArtwork.ts'
 
 const rect = (left, top, width, height) => ({ left, top, width, height, bottom: top + height })
-function source(key, top, preview) {
+function source(key, top, preview, indicator = false) {
   return {
     dataset: { folderOpenArtwork: key },
     attributes: new Set(),
@@ -17,6 +17,7 @@ function source(key, top, preview) {
     },
     cloneNode() {
       return {
+        hasAttribute: name => indicator && name === 'data-app-indicator',
         style: { opacity: '0', visibility: 'hidden', transform: 'scale(.4)' },
         removeAttribute(name) {
           if (name === 'style') this.style = {}
@@ -81,4 +82,53 @@ test('visible preview and overflow rows keep painted artwork until the return ha
   flight.dispose()
   assert.ok(copies.every(copy => copy.removed))
   assert.ok(sources.every(s => !s.attributes.has('data-folder-return-original')))
+})
+
+test('a running bar follows the projected icon from an interrupted opening through landing', () => {
+  for (const compact of [true, false]) {
+    const image = source('app', 110, true)
+    const mark = source('app-running-indicator', 158, true, true)
+    const bounds = rect(90, 50, 300, 200)
+    // Closing begins midway through opening, not at the untransformed modal position.
+    let artwork = rect(220, 100, 36, 36)
+    let bar = rect(232, 137, 12, 4.5)
+    image.getBoundingClientRect = () => artwork
+    mark.getBoundingClientRect = () => bar
+    const targets = [image, mark].map(node => ({
+      dataset: { folderReturnArtwork: node.dataset.folderOpenArtwork },
+      hasAttribute: name =>
+        !compact && node === mark && name === 'data-folder-hidden-artwork-anchor',
+      cloneNode: () => node.cloneNode(),
+      isConnected: true,
+      getBoundingClientRect: () => (node === image ? artwork : bar),
+    }))
+    const copies = []
+    const flight = mountFolderReturnArtwork(
+      { appendChild: copy => copies.push(copy) },
+      { querySelectorAll: () => [image, mark], querySelector: () => null },
+      { querySelectorAll: () => targets }
+    )
+    const [iconCopy, markCopy] = copies
+    assert.ok(mark.attributes.has('data-folder-return-original'))
+    assert.equal(markCopy.style.margin, '0')
+    assert.equal(markCopy.style.transition, 'none')
+    const center = copy => parseFloat(copy.style.left) + parseFloat(copy.style.width) / 2
+    const assertAligned = () => {
+      assert.ok(Math.abs(center(iconCopy) - center(markCopy)) < 1e-8)
+      assert.equal(markCopy.style.top, `${((bar.top - bounds.top) / bounds.height) * 100}%`)
+    }
+    flight.paint(bounds, true)
+    assertAligned()
+    const start = markCopy.style.left
+    artwork = rect(120, 75, 24, 24)
+    bar = rect(127.5, 101, 9, 4)
+    flight.paint(bounds, false, 0.5)
+    assert.notEqual(markCopy.style.left, start)
+    assertAligned()
+    flight.paint(bounds, false, 1)
+    assert.equal(markCopy.style.transform, compact ? undefined : 'scale(0)')
+    flight.dispose()
+    assert.equal(markCopy.removed, true)
+    assert.ok(!mark.attributes.has('data-folder-return-original'))
+  }
 })
