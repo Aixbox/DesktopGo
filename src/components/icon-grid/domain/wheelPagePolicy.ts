@@ -1,7 +1,7 @@
-import { WHEEL_PAGE_DELTA_THRESHOLD, WHEEL_PAGE_TRANSITION_MS } from '../constants'
+import { WHEEL_PAGE_DELTA_THRESHOLD } from '../constants'
 
 const WHEEL_LINE_HEIGHT = 40
-const WHEEL_SEQUENCE_GAP_MS = WHEEL_PAGE_TRANSITION_MS
+const WHEEL_SEQUENCE_GAP_MS = 260
 const SCROLLABLE_OVERFLOW_VALUES = new Set(['auto', 'overlay', 'scroll'])
 
 export interface WheelPageSequence {

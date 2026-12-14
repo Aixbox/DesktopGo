@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'framer-motion'
-import { COLOROS_MOTION, WHEEL_PAGE_TRANSITION_MS } from '../constants'
-import { EDGE_PAGING } from '../domain/edgePagingPolicy'
+import { EDGE_PAGING, quarticOut } from '../domain/edgePagingPolicy'
+import { pageSlideProgress, resolvePageSlideDuration } from '../domain/motionTokens'
 import { animatePageOffset, readPageOffset } from '../views/pageTranslationMotion'
 import type { OuterGridPageData } from '../views/OuterGridPageLayer'
 import type { EdgePagingControl } from './useEdgeAutoPaging'
@@ -14,6 +14,7 @@ interface PageTransition {
   toPage: number
   distance: number
   duration: number
+  easing: (progress: number) => number
   offset: number
 }
 
@@ -62,6 +63,7 @@ export function useOuterPageMotion(
         released?.width ?? (track?.offsetWidth || track?.getBoundingClientRect().width || width)
       const direction = (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1)
       const wheelTransition = startWheelTransition?.(data.page) ?? false
+      const edgeTransition = !wheelTransition && !released && data.dragContext === 'outer'
       setMotionState({
         page: data.page,
         transition: {
@@ -69,13 +71,8 @@ export function useOuterPageMotion(
           toPage: data.page,
           offset: released?.offset ?? 0,
           distance: direction * pitch,
-          duration: wheelTransition
-            ? WHEEL_PAGE_TRANSITION_MS
-            : released
-              ? Math.max(120, 280 * (1 - Math.min(1, Math.abs(released.offset) / released.width)))
-              : data.dragContext === 'outer'
-                ? EDGE_PAGING.pageDuration
-                : COLOROS_MOTION.workspacePageSnapMs,
+          duration: edgeTransition ? EDGE_PAGING.pageDuration : resolvePageSlideDuration(released),
+          easing: edgeTransition ? quarticOut : pageSlideProgress,
         },
       })
       start?.(data.page)
@@ -117,12 +114,12 @@ export function useOuterPageMotion(
     let completionFrame: number | null = null
     peekMotion.current?.cancel()
     const duration = reduced ? 0 : pageTransition.duration
-    const { distance, offset } = pageTransition
+    const { distance, offset, easing } = pageTransition
     const motions = [
-      animatePageOffset(old, offset, -distance, duration),
+      animatePageOffset(old, offset, -distance, duration, { easing }),
       // Whole-page opacity would isolate native backdrop sampling from the wallpaper.
-      animatePageOffset(current, distance + offset, 0, duration),
-      animatePageOffset(peek, readPageOffset(peek), 0, duration),
+      animatePageOffset(current, distance + offset, 0, duration, { easing }),
+      animatePageOffset(peek, readPageOffset(peek), 0, duration, { easing }),
     ]
     void Promise.all(motions.map(motion => motion.finished)).then(() => {
       if (cancelled) return

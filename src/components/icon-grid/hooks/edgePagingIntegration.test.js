@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as policy from '../domain/edgePagingPolicy.ts'
 import * as session from '../domain/edgePagingSession.ts'
+import * as motionTokens from '../domain/motionTokens.ts'
 import * as slots from '../domain/slots.ts'
 import * as wheelPolicy from '../domain/wheelPagePolicy.ts'
 import * as model from '../model.ts'
@@ -222,20 +223,18 @@ test('page animation continues from peek, locks duration across drop, and acknow
     {
       react: hooks.react,
       'framer-motion': { useReducedMotion: () => reducedMotion },
-      '../constants': {
-        COLOROS_MOTION: { workspacePageSnapMs: 600 },
-        WHEEL_PAGE_TRANSITION_MS: 260,
-      },
+      '../domain/motionTokens': motionTokens,
       '../domain/edgePagingPolicy': policy,
       '../views/pageTranslationMotion': {
         readPageOffset: n => n.x,
-        animatePageOffset(n, from, to, duration, opacity) {
+        animatePageOffset(n, from, to, duration, { easing, opacity } = {}) {
           let resolve
           const motion = {
             n,
             from,
             to,
             duration,
+            easing,
             opacity,
             finished: new Promise(r => {
               resolve = r
@@ -285,7 +284,10 @@ test('page animation continues from peek, locks duration across drop, and acknow
   assert.equal(pageMotions[1].from, 1400)
   assert.equal(pageMotions[1].opacity, undefined, 'page opacity would isolate live folder blur')
   assert.equal(pageMotions[2].from, -60)
-  pageMotions.forEach(m => assert.equal(m.duration, 550))
+  pageMotions.forEach(motion => {
+    assert.equal(motion.duration, 550)
+    assert.equal(motion.easing, policy.quarticOut)
+  })
   assert.deepEqual(starts, [1])
   const count = motions.length
   data = { page: 1, dragContext: null }
@@ -303,7 +305,10 @@ test('page animation continues from peek, locks duration across drop, and acknow
   data = { page: 2, dragContext: null }
   render()
   const wheelMotions = motions.slice(-3)
-  wheelMotions.forEach(motion => assert.equal(motion.duration, 260))
+  wheelMotions.forEach(motion => {
+    assert.equal(motion.duration, 440)
+    assert.equal(motion.easing, motionTokens.pageSlideProgress)
+  })
   wheelMotions[0].finish()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(frames.length, 0, 'the wheel lock lasts through all page-layer motions')
@@ -442,6 +447,21 @@ test('wheel paging commits promptly and merges one pending step until the page t
   unmount()
 })
 
+test('a second wheel gesture during a longer slide queues exactly one more page', () => {
+  const { pageRef, motion, input, unmount } = wheelHarness()
+  input(90)
+  assert.equal(motion.startPageTransition(1), true)
+  input(90, 0, 300)
+  input(90)
+  assert.equal(pageRef.current, 1)
+  motion.completePageTransition()
+  assert.equal(pageRef.current, 2)
+  assert.equal(motion.startPageTransition(2), true)
+  motion.completePageTransition()
+  assert.equal(pageRef.current, 2)
+  unmount()
+})
+
 test('one wheel sequence pages once across transition time and a paused input pages again', () => {
   const { events, motion, input, unmount } = wheelHarness()
   input(90)
@@ -541,14 +561,11 @@ test('wheel page input converts line and page modes and preserves horizontal ges
   assert.equal(policy.normalizeWheelPageDelta(Number.NaN, 0, 600), 0)
 })
 
-test('wheel sequence recognizes a pause at the transition boundary and direction reversal', () => {
-  const policy = load('../domain/wheelPagePolicy.ts', {
-    '../constants': { WHEEL_PAGE_DELTA_THRESHOLD: 54, WHEEL_PAGE_TRANSITION_MS: 260 },
-  })
-  const first = policy.accumulateWheelPageInput(null, 54, 0)
-  const continuous = policy.accumulateWheelPageInput(first, 90, 259)
-  const independent = policy.accumulateWheelPageInput(continuous, 54, 519)
-  const reversed = policy.accumulateWheelPageInput(independent, -54, 520)
+test('wheel sequence recognizes a pause independently of slide duration and direction reversal', () => {
+  const first = wheelPolicy.accumulateWheelPageInput(null, 54, 0)
+  const continuous = wheelPolicy.accumulateWheelPageInput(first, 90, 259)
+  const independent = wheelPolicy.accumulateWheelPageInput(continuous, 54, 519)
+  const reversed = wheelPolicy.accumulateWheelPageInput(independent, -54, 520)
 
   assert.equal(first.shouldStep, true)
   assert.equal(continuous.shouldStep, false, 'the active sequence commits only once')
@@ -620,6 +637,7 @@ for (const [direction, toPage, swipeOffset] of [
   ['ltr', 0, 180],
   ['rtl', 2, 235],
   ['rtl', 0, -180],
+  ['ltr', 2, -1330],
   ['ltr', 2, null],
   ['rtl', 2, null],
 ]) {
@@ -656,17 +674,18 @@ for (const [direction, toPage, swipeOffset] of [
         {
           react: hooks.react,
           'framer-motion': { useReducedMotion: () => reduced },
-          '../constants': { COLOROS_MOTION: { workspacePageSnapMs: 600 } },
+          '../domain/motionTokens': motionTokens,
           '../domain/edgePagingPolicy': policy,
           '../views/pageTranslationMotion': {
             readPageOffset: n => n.x,
-            animatePageOffset(n, from, to, duration) {
+            animatePageOffset(n, from, to, duration, { easing } = {}) {
               let resolve
               const motion = {
                 n,
                 from,
                 to,
                 duration,
+                easing,
                 finished: new Promise(r => {
                   resolve = r
                 }),
@@ -725,14 +744,11 @@ for (const [direction, toPage, swipeOffset] of [
       assert.equal(peek.from, 0)
       assert.equal(busy, true)
       assert.equal(handoff, null)
-      assert.equal(
-        outgoing.duration,
-        reduced
-          ? 0
-          : swipeOffset === null
-            ? 600
-            : Math.max(120, 280 * (1 - Math.abs(offset) / 1400))
-      )
+      const duration = reduced ? 0 : Math.max(120, 440 * (1 - Math.abs(offset) / 1400))
+      for (const motion of [outgoing, incoming, peek]) {
+        assert.equal(motion.duration, duration)
+        assert.equal(motion.easing, motionTokens.pageSlideProgress)
+      }
       const count = motions.length
       render()
       assert.equal(motions.length, count, 'unrelated render cannot restart the snap')

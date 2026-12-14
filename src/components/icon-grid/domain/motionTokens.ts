@@ -25,6 +25,18 @@ export const LAUNCHPAD_MOTION_TOKENS = {
 export const resolveMotionDuration = (durationMs: number, reducedMotion: boolean): number =>
   reducedMotion ? 0 : Math.max(0, durationMs)
 
+export function pageSlideProgress(progress: number): number {
+  const time = Math.max(0, Math.min(1, progress))
+  return time + time * time * (1 - time)
+}
+
+export function resolvePageSlideDuration(release?: { width: number; offset: number } | null) {
+  const duration = LAUNCHPAD_MOTION_TOKENS.largeScreenWorkspacePageSnapMs
+  if (!release) return duration
+  const remaining = 1 - Math.abs(release.offset) / release.width
+  return Math.max(120, duration * remaining)
+}
+
 /**
  * Browser-safe reduced-motion detection for imperative animation code.
  * React views should prefer framer-motion's useReducedMotion hook, while

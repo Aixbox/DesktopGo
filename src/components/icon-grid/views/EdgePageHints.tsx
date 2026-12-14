@@ -156,7 +156,7 @@ function HintSurface({
         : entering
           ? EDGE_PAGING.pageDuration
           : EDGE_PAGING.peekDuration,
-      entering ? { from: visible ? alpha : 0, to: 0 } : undefined
+      entering ? { opacity: { from: visible ? alpha : 0, to: 0 } } : undefined
     )
     initialized.current = true
     return () => motion.cancel()

@@ -7,6 +7,7 @@ import {
   quarticOut,
 } from './edgePagingPolicy.ts'
 import { createEdgePagingSession } from './edgePagingSession.ts'
+import { pageSlideProgress } from './motionTokens.ts'
 import { animatePageOffset, pageOffsetFrames } from '../views/pageTranslationMotion.ts'
 
 const target = (page = 0, direction = 'right', session = 'drag1') => ({
@@ -218,7 +219,7 @@ test('hit bands follow viewport origin and exclude dock/outside; returning touch
   assert.equal(hit(1000, 300, 1080, 'right'), null)
 })
 
-test('translation uses monotonic quartic easing, exact endpoints and no overshoot', () => {
+test('edge translation uses monotonic quartic easing, exact endpoints and no overshoot', () => {
   assert.equal(quarticOut(0.5), 0.9375)
   assert.equal(quarticOut(-1), 0)
   assert.equal(quarticOut(2), 1)
@@ -231,6 +232,30 @@ test('translation uses monotonic quartic easing, exact endpoints and no overshoo
   x.slice(1).forEach((value, i) => assert.ok(value <= x[i] && value >= -1000))
   assert.equal(EDGE_PAGING.peekDuration, 360)
   assert.equal(EDGE_PAGING.pageDuration, 550)
+})
+
+test('manual slides keep both pages in view at halfway and settle without overshoot', async () => {
+  const positions = []
+  const node = {
+    style: {},
+    animate(frames) {
+      positions.push(frames.map(frame => Number.parseFloat(frame.left)))
+      return { finished: Promise.resolve(), cancel() {} }
+    },
+  }
+  const options = { easing: pageSlideProgress }
+  await animatePageOffset(node, 0, -1000, 440, options).finished
+  await animatePageOffset(node, 1000, 0, 440, options).finished
+  const [outgoing, incoming] = positions
+  assert.equal(incoming[0], 1000)
+  assert.equal(incoming.at(-1), 0)
+  assert.ok(incoming[15] > 600 && incoming[15] < 800)
+  assert.ok(incoming[30] > 300 && incoming[30] < 500)
+  assert.ok(incoming[59] < 1)
+  incoming.forEach((value, index) => {
+    assert.ok(index === 0 || value <= incoming[index - 1])
+    assert.ok(Math.abs(value - outgoing[index] - 1000) < 1e-9)
+  })
 })
 
 test('reduced motion immediately resolves at destination without requesting animation', async () => {
@@ -290,7 +315,8 @@ test('WAAPI cancellation freezes current position and resolves; completion write
   }
 })
 
-test('WebView without WAAPI runs the same curve via animation frames and cleans up', async () => {
+test('WebView without WAAPI runs the same curve via animation frames and cleans up', async context => {
+  context.mock.method(performance, 'now', () => 1000)
   const original = globalThis.window
   const frames = new Map()
   let id = 0
@@ -305,12 +331,16 @@ test('WebView without WAAPI runs the same curve via animation frames and cleans 
   }
   try {
     const node = { style: {} }
-    const motion = animatePageOffset(node, 60, 0, 550)
-    for (const [key, fn] of frames) {
+    const options = { easing: pageSlideProgress }
+    const motion = animatePageOffset(node, 1000, 0, 440, options)
+    const advance = elapsed => {
+      const [key, fn] = frames.entries().next().value
       frames.delete(key)
-      fn(performance.now() + 600)
-      break
+      fn(1000 + elapsed)
     }
+    advance(220)
+    assert.equal(node.style.left, pageOffsetFrames(1000, 0, options)[30].left)
+    advance(440)
     await motion.finished
     assert.equal(node.style.left, '')
     assert.equal(frames.size, 0)
@@ -330,8 +360,8 @@ test('the edge hint can still animate opacity alongside its position', async () 
   })
   const content = node(),
     background = node()
-  const a = animatePageOffset(content, 1000, 0, 550, { from: 0, to: 1 })
-  const b = animatePageOffset(background, -90, -1000, 550, { from: 0.2, to: 0 })
+  const a = animatePageOffset(content, 1000, 0, 550, { opacity: { from: 0, to: 1 } })
+  const b = animatePageOffset(background, -90, -1000, 550, { opacity: { from: 0.2, to: 0 } })
   await Promise.all([a.finished, b.finished])
   captured[0].frames.forEach((frame, i) => {
     assert.ok(Math.abs(captured[1].frames[i].opacity - 0.2 * (1 - frame.opacity)) < 1e-12)

@@ -1,17 +1,26 @@
 import { quarticOut } from '../domain/edgePagingPolicy'
 
+interface PageMotionOptions {
+  easing?: (progress: number) => number
+  opacity?: { from: number; to: number }
+}
+
 export function readPageOffset(node: HTMLElement): number {
   return Number.parseFloat(getComputedStyle(node).left) || 0
 }
 
 export function pageOffsetFrames(
   from: number,
-  to: number
-): Array<{ offset: number; left: string }> {
+  to: number,
+  { easing = quarticOut, opacity }: PageMotionOptions = {}
+) {
   return Array.from({ length: 61 }, (_, index) => {
     const offset = index / 60
-    const x = from + (to - from) * quarticOut(offset)
-    return { offset, left: `${x}px` }
+    const progress = easing(offset)
+    const frame = { offset, left: `${from + (to - from) * progress}px` }
+    return opacity
+      ? { ...frame, opacity: opacity.from + (opacity.to - opacity.from) * progress }
+      : frame
   })
 }
 
@@ -26,7 +35,7 @@ export function animatePageOffset(
   from: number,
   to: number,
   duration: number,
-  opacity?: { from: number; to: number }
+  { easing = quarticOut, opacity }: PageMotionOptions = {}
 ) {
   let stopped = false
   let frame: number | null = null
@@ -49,14 +58,7 @@ export function animatePageOffset(
   write(from)
   if (duration === 0 || (from === to && !opacity)) finish()
   else if (typeof node.animate === 'function') {
-    const frames = pageOffsetFrames(from, to).map(frame =>
-      opacity
-        ? {
-            ...frame,
-            opacity: opacity.from + (opacity.to - opacity.from) * quarticOut(frame.offset),
-          }
-        : frame
-    )
+    const frames = pageOffsetFrames(from, to, { easing, opacity })
     animation = node.animate(frames, {
       duration,
       easing: 'linear',
@@ -69,9 +71,10 @@ export function animatePageOffset(
     const start = performance.now()
     const step = (now: number) => {
       if (stopped) return
-      const t = Math.min(1, (now - start) / duration)
-      write(from + (to - from) * quarticOut(t), quarticOut(t))
-      if (t >= 1) finish()
+      const elapsed = Math.min(1, (now - start) / duration)
+      const progress = easing(elapsed)
+      write(from + (to - from) * progress, progress)
+      if (elapsed >= 1) finish()
       else frame = window.requestAnimationFrame(step)
     }
     frame = window.requestAnimationFrame(step)
