@@ -81,23 +81,9 @@ export interface FolderDropFlight {
   endX: number
   endY: number
   endSize: number
-  animate: boolean
 }
 
-export interface MultiDropFlightItem {
-  id: string
-  item: GridItem
-  startLeft: number
-  startTop: number
-  endLeft: number
-  endTop: number
-  width: number
-  height: number
-  startScale: number
-  endScale: number
-  animate: boolean
-  zIndex: number
-}
+export type GridDropLanding = Pick<DragState, 'draggingIds' | 'pointerX' | 'pointerY'>
 
 export interface DropImpactEvent {
   sequence: number

@@ -433,6 +433,33 @@ for (const scale of [1, 0.97]) {
   })
 }
 
+test('shared scroll landing replaces only its own reflow and never restarts on render', context => {
+  const grid = fixture(context, 'icon')
+  grid.render()
+  const order = [...grid.legacyParams.pageItems]
+  order.push(order.shift())
+  grid.reorder(order)
+  grid.render()
+  const reflow = grid.animations.find(animation => animation.id === grid.id)
+  assert.ok(reflow.options.duration > DROP_LANDING_DURATION_MS)
+  const neighbors = grid.animations.filter(animation => animation.id !== grid.id)
+  grid.legacyParams.dropLanding = { draggingIds: [grid.id], pointerX: 142, pointerY: 112 }
+  grid.legacyParams.dropImpact = { sequence: 1, itemId: grid.id, targetId: grid.id }
+  grid.render()
+  assert.equal(reflow.cancelled, true)
+  assert.ok(neighbors.every(animation => !animation.cancelled))
+  const landing = grid.animations.at(-1)
+  assert.equal(landing.id, grid.id)
+  assert.equal(landing.options.duration, DROP_LANDING_DURATION_MS)
+  assert.equal(landing.frames.at(-1).transform, 'translate3d(0px, 0px, 0) scale(1, 1)')
+  grid.render()
+  assert.equal(grid.animations.at(-1), landing)
+  assert.equal(landing.cancelled, false)
+  grid.legacyParams.dropLanding = null
+  grid.render()
+  assert.equal(landing.cancelled, true)
+})
+
 test('scroll release does not bounce stationary neighbors even if legacy page indices change', t => {
   const h = fixture(t, 'folder')
   h.render()

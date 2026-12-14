@@ -22,7 +22,6 @@ import {
 import {
   FOLDER_MODAL_MAX_HEIGHT,
   FOLDER_MODAL_MAX_WIDTH,
-  FOLDER_PREVIEW_EASING,
 } from './icon-grid/views/folderVisualPolicy'
 import { resolveDockDisplaySlots, resolveOuterItemIds } from './icon-grid/domain/dock'
 import {
@@ -331,7 +330,7 @@ export function ScrollableIconGrid({
     dragRef,
     dragPointerRef,
     folderDropFlight,
-    multiDropFlight,
+    dropLanding,
     dropImpact,
     folderPreviewFreezeTargetId,
     folderCreateTransitionTargetId,
@@ -678,6 +677,7 @@ export function ScrollableIconGrid({
     folderItemWidth,
     folderItemHeight,
     dropImpact,
+    dropLanding,
   })
 
   return (
@@ -971,9 +971,7 @@ export function ScrollableIconGrid({
           compactPreviewSize={resolveScrollSidebarGhostSize(sidebarCompact ? 56 : 44)}
           stackedIcons={multiDragStackItems}
           folderDropFlight={folderDropFlight}
-          multiDropFlight={multiDropFlight}
           reorderAnimationMs={REORDER_ANIMATION_MS}
-          folderPreviewEasing={FOLDER_PREVIEW_EASING}
         />
       </div>
     </LayoutGroup>

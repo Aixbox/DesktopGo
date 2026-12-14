@@ -1,10 +1,12 @@
-import type { DragState, DropImpactEvent } from '../state/types'
+import type { DragState, DropImpactEvent, GridDropLanding } from '../state/types'
 import {
   buildDropLandingPoses,
   DROP_LANDING_DURATION_MS,
   type DropMotionPose,
 } from '../domain/dropLandingMotion'
+import { resolveDropLandingPose } from '../hooks/dropFlightGeometry'
 import { GRID_REFLOW_ANIMATION_ID } from '../hooks/reorderMotion'
+import { getStackedIconScale } from './stackedIconMotion'
 import { animateDropTile } from './dropTileMotion'
 
 export const DROP_IMPACT_DURATION_MS = 460
@@ -146,6 +148,42 @@ function cancelExistingAnimation(animations: Map<string, Animation>, id: string)
   if (!existing) return
   existing.cancel()
   animations.delete(id)
+}
+
+export function animateGridDropLanding(
+  nodes: Map<string, HTMLDivElement>,
+  landing: GridDropLanding | null
+) {
+  if (!landing || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const tiles = landing.draggingIds.flatMap((id, index) => {
+    const tile = nodes.get(id)
+    if (!tile) return []
+    for (const animation of tile.getAnimations()) {
+      if (animation.id === GRID_REFLOW_ANIMATION_ID) animation.cancel()
+    }
+    return [{ tile, index }]
+  })
+  const poses = tiles.flatMap(({ tile, index }) => {
+    const pose = resolveDropLandingPose(tile, landing)
+    return pose ? [{ tile, index, ...pose }] : []
+  })
+  const animations = new Set<Animation>()
+  for (const { tile, index, deltaX, deltaY, scale, transformOrigin } of poses) {
+    const startScale = (index === 0 ? 1 : getStackedIconScale(index - 1)) / scale
+    const frames = buildDropLandingPoses({ deltaX, deltaY, startScale })
+    const zIndex = landing.draggingIds.length + 20 - index
+    const animation = animateDropTile(
+      tile,
+      frames,
+      { duration: DROP_LANDING_DURATION_MS },
+      { transformOrigin, zIndex }
+    )
+    animations.add(animation)
+    const clear = () => animations.delete(animation)
+    animation.onfinish = clear
+    animation.oncancel = clear
+  }
+  return () => animations.forEach(animation => animation.cancel())
 }
 
 /** Applies the landing shockwave to the dropped tile and its nearest neighbours. */

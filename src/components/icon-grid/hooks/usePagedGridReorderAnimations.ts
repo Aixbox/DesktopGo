@@ -2,9 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 import type { FolderItem } from '../model'
 import { DRAG_HOLE_ID } from '../domain/slots'
 import { GRID_GAP, MOTION_SPRING_EASING } from '../constants'
-import { getReorderAnimationDuration, readCurrentTranslate } from './reorderMotion'
-import type { DropImpactEvent } from '../state/types'
-import { animateDropImpactNodes } from '../views/dropImpactMotion'
+import {
+  getReorderAnimationDuration,
+  GRID_REFLOW_ANIMATION_ID,
+  readCurrentTranslate,
+} from './reorderMotion'
+import type { DropImpactEvent, GridDropLanding } from '../state/types'
+import { animateDropImpactNodes, animateGridDropLanding } from '../views/dropImpactMotion'
 
 const REORDER_EASING = MOTION_SPRING_EASING
 
@@ -56,6 +60,7 @@ interface UsePagedGridReorderAnimationsParams {
   folderItemWidth: number
   folderItemHeight: number
   dropImpact: DropImpactEvent | null
+  dropLanding: GridDropLanding | null
 }
 
 export function usePagedGridReorderAnimations({
@@ -70,6 +75,7 @@ export function usePagedGridReorderAnimations({
   folderItemWidth,
   folderItemHeight,
   dropImpact,
+  dropLanding,
 }: UsePagedGridReorderAnimationsParams) {
   const {
     tileRefs,
@@ -100,6 +106,7 @@ export function usePagedGridReorderAnimations({
         animations: gridFlipAnimationsRef.current,
         previousPositions,
         impact: dropImpact,
+        landingIds: dropLanding?.draggingIds,
         itemWidth,
         itemHeight,
         gridGap: GRID_GAP,
@@ -138,7 +145,7 @@ export function usePagedGridReorderAnimations({
           { transform: `translate3d(${deltaX}px, ${deltaY}px, 0)` },
           { transform: 'translate3d(0, 0, 0)' },
         ],
-        { duration, easing: REORDER_EASING }
+        { id: GRID_REFLOW_ANIMATION_ID, duration, easing: REORDER_EASING }
       )
       const clearAnimation = () => {
         if (gridFlipAnimationsRef.current.get(id) !== animation) return
@@ -152,6 +159,7 @@ export function usePagedGridReorderAnimations({
   }, [
     activeDragIdSet,
     dropImpact,
+    dropLanding,
     gridFlipAnimationsRef,
     itemHeight,
     itemWidth,
@@ -160,6 +168,11 @@ export function usePagedGridReorderAnimations({
     pendingGridFlipPositionsRef,
     tileRefs,
   ])
+
+  useLayoutEffect(
+    () => animateGridDropLanding(tileRefs.current, dropLanding),
+    [dropLanding, tileRefs]
+  )
 
   useLayoutEffect(() => {
     if (!openFolder) {

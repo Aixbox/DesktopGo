@@ -11,6 +11,7 @@ import * as gridModel from '../model.ts'
 import * as visualPolicy from './folderVisualPolicy.ts'
 import * as previewPolicy from './folderPreviewPolicy.ts'
 import * as ghostMotion from './dragGhostMotion.ts'
+import * as landingMotion from '../domain/dropLandingMotion.ts'
 import * as stackMotion from './stackedIconMotion.ts'
 import * as iconTileMetrics from './iconTileMetrics.ts'
 import * as captions from './iconGridCaption.ts'
@@ -83,9 +84,59 @@ function rectFromStyle(node) {
   }
 }
 
+function loadFlight(react, reducedMotion = false) {
+  return loadModule('./DropFlight.tsx', {
+    react,
+    'framer-motion': { useReducedMotion: () => reducedMotion },
+    '../domain/dropLandingMotion': landingMotion,
+  })
+}
+
+test('folder creation flies into the child slot and cancels on removal', () => {
+  const animations = []
+  const node = {
+    animate(frames, options) {
+      const animation = { frames, options, cancel: () => animations.pop() }
+      animations.push(animation)
+      return animation
+    },
+  }
+  let mount
+  const react = {
+    useRef: () => ({ current: node }),
+    useLayoutEffect: effect => {
+      mount = effect
+    },
+  }
+  const flight = {
+    startX: 294,
+    startY: 64,
+    startSize: 48,
+    endX: 324,
+    endY: 104,
+    endSize: 12,
+  }
+  const { DropFlight } = loadFlight(react)
+  const view = DropFlight({ flight, duration: 300 })
+  const cleanup = mount()
+  assert.equal(view.props.style.left, 300)
+  assert.equal(view.props.style.top, 80)
+  assert.equal(view.props.style.transform, 'scale(0.25)')
+  assert.equal(animations[0].options.duration, 300)
+  assert.equal(animations[0].options.delay, undefined)
+  assert.equal(animations[0].frames[0].transform, 'translate3d(-30px, -40px, 0) scale(1, 1)')
+  assert.equal(animations[0].frames.at(-1).transform, 'translate3d(0px, 0px, 0) scale(0.25, 0.25)')
+  cleanup()
+  assert.equal(animations.length, 0)
+  loadFlight(react, true).DropFlight({ flight, duration: 300 })
+  mount()
+  assert.equal(animations.length, 0)
+})
+
 function loadOverlays(titleLineCount) {
   return loadModule('./DragOverlays.tsx', {
     ...sharedModules,
+    './DropFlight': loadFlight({ useRef: () => ({ current: null }), useLayoutEffect() {} }),
     react: {
       useRef: value => ({ current: value }),
       useMemo: callback => callback(),
@@ -131,7 +182,6 @@ function renderCase(size, titleLineCount, iconSize) {
     ghostItem: props.folder,
     dragSessionId: 1,
     stackedIcons: [],
-    multiDropFlight: [{ id: 'folder', item: props.folder, ...body }],
   })
   const all = nodes(overlay)
   for (const material of all.filter(node =>
@@ -144,15 +194,8 @@ function renderCase(size, titleLineCount, iconSize) {
     )
   }
   const leader = all.find(node => node.props.className?.includes('launchpad-drag-ghost'))
-  const flight = all.find(
-    node => node.props.className === 'launchpad-drop-flight pointer-events-none fixed'
-  )
-  assert.equal(
-    flight.props.style.opacity,
-    undefined,
-    'folder flights must not create an opacity backdrop root'
-  )
-  const ghostComponent = flight.props.children.props.children
+  assert.equal(leader.props.style.opacity, undefined)
+  const ghostComponent = leader.props.children.props.children
   const ghost = ghostComponent.type(ghostComponent.props)
   return {
     body,
@@ -205,7 +248,7 @@ for (const size of ['1x1', '1x2', '2x1', '2x2']) {
         }
     })
 
-  test(`${size}: icon drag leader, multi-selection followers and landing flights keep workspace dimensions`, () => {
+  test(`${size}: icon drag leader and multi-selection followers keep workspace dimensions`, () => {
     const grid = {
       slotWidth: 76,
       slotHeight: 93,
@@ -226,12 +269,10 @@ for (const size of ['1x1', '1x2', '2x1', '2x2']) {
       ghostItem: item,
       dragSessionId: 1,
       stackedIcons: [{ id: 'other', icon: item.icon, size, sourceCenter: { x: 50, y: 60 } }],
-      multiDropFlight: [{ id: 'app', item, width, height }],
     })
     const all = nodes(overlay)
     for (const classPart of [
       'launchpad-drag-ghost-stack',
-      'launchpad-drop-flight pointer-events-none',
       'launchpad-drag-ghost pointer-events-none',
     ]) {
       const preview = all.find(node => node.props.className?.includes(classPart))
@@ -259,8 +300,8 @@ for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     )
     const fills = all.filter(node => 'data-icon-color-fill' in node.props)
     if (size !== '1x1') {
-      assert.equal(surfaces.length, 3, 'leader, follower and landing use the same glass material')
-      assert.equal(fills.length, 3)
+      assert.equal(surfaces.length, 2, 'leader and follower use the same glass material')
+      assert.equal(fills.length, 2)
       for (const surface of surfaces)
         assert.equal(
           surface.props.style.borderRadius,
@@ -275,7 +316,7 @@ for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     } else assert.equal(fills.length, 0)
   })
 
-  test(`${size}: releasing a folder keeps its surface aligned through drag, flight and tile handoff`, () => {
+  test(`${size}: the folder drag preview aligns with the actual tile surface`, () => {
     for (const title of ['one', 'two']) {
       for (const iconSize of Object.keys(gridTypes.ICON_SIZE_CONFIG)) {
         const { body, surface, leader, ghost, ghostSurface, pointer } = renderCase(
@@ -283,12 +324,8 @@ for (const size of ['1x1', '1x2', '2x1', '2x2']) {
           title,
           iconSize
         )
-        assert.equal(body.width, ghost.width, 'flight target width must exclude tile padding')
-        assert.equal(
-          body.height,
-          ghost.height,
-          'flight target height must exclude title and padding'
-        )
+        assert.equal(body.width, ghost.width, 'preview width must exclude tile padding')
+        assert.equal(body.height, ghost.height, 'preview height must exclude title and padding')
         const start = box => ({
           ...box,
           left: pointer.pointerX - box.width / 2,

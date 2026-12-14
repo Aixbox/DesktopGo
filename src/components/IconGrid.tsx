@@ -23,7 +23,6 @@ import { useFolderGridMeasurement } from './icon-grid/hooks/useFolderGridMeasure
 import {
   FOLDER_MODAL_MAX_HEIGHT,
   FOLDER_MODAL_MAX_WIDTH,
-  FOLDER_PREVIEW_EASING,
 } from './icon-grid/views/folderVisualPolicy'
 import { resolveDockDisplaySlots, resolveOuterItemIds } from './icon-grid/domain/dock'
 import { getPageAnchorEntries } from './icon-grid/domain/topLevelLayout'
@@ -243,7 +242,7 @@ export function IconGrid({
     dragRef,
     dragPointerRef,
     folderDropFlight,
-    multiDropFlight,
+    dropLanding,
     dropImpact,
     folderPreviewFreezeTargetId,
     folderCreateTransitionTargetId,
@@ -558,6 +557,7 @@ export function IconGrid({
     folderItemWidth,
     folderItemHeight,
     dropImpact,
+    dropLanding,
   })
   useEffect(() => {
     return () => {
@@ -911,9 +911,7 @@ export function IconGrid({
           compactPreview={false}
           stackedIcons={multiDragStackItems}
           folderDropFlight={folderDropFlight}
-          multiDropFlight={multiDropFlight}
           reorderAnimationMs={REORDER_ANIMATION_MS}
-          folderPreviewEasing={FOLDER_PREVIEW_EASING}
         />
       </div>
     </LayoutGroup>

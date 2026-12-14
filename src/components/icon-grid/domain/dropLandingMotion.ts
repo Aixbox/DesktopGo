@@ -1,4 +1,15 @@
+import type { DragState, GridDropLanding } from '../state/types'
+
 export const DROP_LANDING_DURATION_MS = 420
+
+export function getGridDropLanding(
+  session: DragState,
+  reducedMotion: boolean | null
+): GridDropLanding | null {
+  if (session.context !== 'outer' || reducedMotion) return null
+  const { draggingIds, pointerX, pointerY } = session
+  return { draggingIds, pointerX, pointerY }
+}
 
 interface DropLandingMotion {
   deltaX: number

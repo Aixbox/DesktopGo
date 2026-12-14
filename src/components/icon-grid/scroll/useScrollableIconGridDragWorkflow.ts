@@ -32,7 +32,7 @@ import type {
   DragState,
   DropImpactEvent,
   FolderDropFlight,
-  MultiDropFlightItem,
+  GridDropLanding,
   PendingDrag,
 } from '../state/types'
 import { resolveOuterDropImpactTarget } from '../views/dropImpactMotion'
@@ -115,7 +115,7 @@ interface UseIconGridDragWorkflowResult {
   dragRef: MutableRefObject<DragState | null>
   dragPointerRef: MutableRefObject<{ pointerX: number; pointerY: number } | null>
   folderDropFlight: FolderDropFlight | null
-  multiDropFlight: MultiDropFlightItem[] | null
+  dropLanding: GridDropLanding | null
   dropImpact: DropImpactEvent | null
   folderPreviewFreezeTargetId: string | null
   folderCreateTransitionTargetId: string | null
@@ -436,7 +436,7 @@ export function useScrollableIconGridDragWorkflow({
   })
   const {
     folderDropFlight,
-    multiDropFlight,
+    dropLanding,
     folderPreviewFreezeTargetId,
     folderCreateTransitionTargetId,
     hiddenOuterItemIds,
@@ -862,7 +862,7 @@ export function useScrollableIconGridDragWorkflow({
     dragRef,
     dragPointerRef,
     folderDropFlight,
-    multiDropFlight,
+    dropLanding,
     dropImpact,
     folderPreviewFreezeTargetId,
     folderCreateTransitionTargetId,

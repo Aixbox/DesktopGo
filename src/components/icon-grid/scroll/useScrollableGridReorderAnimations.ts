@@ -3,8 +3,8 @@ import type { FolderItem } from '../model'
 import { DRAG_HOLE_ID } from '../domain/slots'
 import { GRID_GAP, MOTION_SPRING_EASING, REORDER_ANIMATION_MS } from '../constants'
 import { readCurrentTranslate } from '../hooks/reorderMotion'
-import type { DropImpactEvent } from '../state/types'
-import { animateDropImpactNodes } from '../views/dropImpactMotion'
+import type { DropImpactEvent, GridDropLanding } from '../state/types'
+import { animateDropImpactNodes, animateGridDropLanding } from '../views/dropImpactMotion'
 
 const REORDER_EASING = MOTION_SPRING_EASING
 
@@ -23,6 +23,7 @@ interface UseScrollableGridReorderAnimationsParams {
   folderItemWidth: number
   folderItemHeight: number
   dropImpact: DropImpactEvent | null
+  dropLanding: GridDropLanding | null
 }
 
 export function useScrollableGridReorderAnimations({
@@ -40,6 +41,7 @@ export function useScrollableGridReorderAnimations({
   folderItemWidth,
   folderItemHeight,
   dropImpact,
+  dropLanding,
 }: UseScrollableGridReorderAnimationsParams) {
   const previousPageEntriesRef = useRef<Array<string | null>>([])
   const previousPageRef = useRef(0)
@@ -60,7 +62,6 @@ export function useScrollableGridReorderAnimations({
     if (launchpadGridViewMode === 'scroll') {
       // The sidebar owns continuous, mixed-span layout and its in-flight FLIP animations.
       // Legacy page indices cannot reconstruct those positions, even on pointer release.
-      // Drop flights already settle the dragged item; do not replay a second grid impact.
       previousPageRef.current = currentPage
       previousPageEntriesRef.current = pageItems
       return
@@ -101,6 +102,7 @@ export function useScrollableGridReorderAnimations({
         animations: tileImpactAnimationsRef.current,
         previousPositions,
         impact: dropImpact,
+        landingIds: dropLanding?.draggingIds,
         itemWidth,
         itemHeight,
         gridGap: GRID_GAP,
@@ -131,12 +133,18 @@ export function useScrollableGridReorderAnimations({
     columns,
     currentPage,
     dropImpact,
+    dropLanding,
     itemHeight,
     itemWidth,
     launchpadGridViewMode,
     pageItems,
     tileRefs,
   ])
+
+  useLayoutEffect(
+    () => animateGridDropLanding(tileRefs.current, dropLanding),
+    [dropLanding, tileRefs]
+  )
 
   useLayoutEffect(() => {
     if (!openFolder) {

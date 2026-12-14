@@ -27,10 +27,11 @@ import {
 } from '../domain/dropPolicy'
 import { normalizeDockKeys, resolveOuterItemIds } from '../domain/dock'
 import { reconcileHotseatEntries } from '../domain/hotseatLayout'
-import type { DragState, FolderDropFlight, MultiDropFlightItem } from '../state/types'
+import type { DragState, FolderDropFlight, GridDropLanding } from '../state/types'
 import { OUTER_DRAG_RULES } from '../constants'
+import { getGridDropLanding } from '../domain/dropLandingMotion'
 import { normalizeOuterSlots } from '../domain/topLevelLayout'
-import { resolveDropFlightTarget, resolveFolderCreateFlightTarget } from './dropFlightGeometry'
+import { resolveFolderCreateFlightTarget } from './dropFlightGeometry'
 
 interface IconConfigLike {
   imgSize: number
@@ -60,7 +61,7 @@ interface UseDragDropCommitParams {
 
 interface UseDragDropCommitResult {
   folderDropFlight: FolderDropFlight | null
-  multiDropFlight: MultiDropFlightItem[] | null
+  dropLanding: GridDropLanding | null
   folderPreviewFreezeTargetId: string | null
   folderCreateTransitionTargetId: string | null
   hiddenOuterItemIds: string[]
@@ -96,12 +97,10 @@ export function useDragDropCommit({
 }: UseDragDropCommitParams): UseDragDropCommitResult {
   const reducedMotion = useReducedMotion()
   const folderDropFlightTimerRef = useRef<number | null>(null)
-  const multiDropFlightTimerRef = useRef<number | null>(null)
-  const multiDropFlightRafRef = useRef<number | null>(null)
   const folderCreateTransitionTimerRef = useRef<number | null>(null)
   const folderDropFlightIdRef = useRef(0)
   const [folderDropFlight, setFolderDropFlight] = useState<FolderDropFlight | null>(null)
-  const [multiDropFlight, setMultiDropFlight] = useState<MultiDropFlightItem[] | null>(null)
+  const [dropLanding, setDropLanding] = useState<GridDropLanding | null>(null)
   const [folderPreviewFreezeTargetId, setFolderPreviewFreezeTargetId] = useState<string | null>(
     null
   )
@@ -292,105 +291,17 @@ export function useDragDropCommit({
     return createdFolder ? candidateId : null
   }
 
-  const getMultiDragStackOffset = (index: number) => {
-    if (index <= 0) {
-      return { x: 0, y: 0 }
-    }
-
-    return {
-      x: Math.min(14, index * 3),
-      y: 10 + (index - 1) * 10,
-    }
-  }
-
-  const getMultiDragStackScale = (index: number) => {
-    if (index <= 0) return 1
-    return Math.max(0.72, 0.94 - (index - 1) * 0.06)
-  }
-
-  const scheduleMultiDropFlight = (session: DragState) => {
-    if (multiDropFlightTimerRef.current !== null) {
-      window.clearTimeout(multiDropFlightTimerRef.current)
-      multiDropFlightTimerRef.current = null
-    }
-    if (multiDropFlightRafRef.current !== null) {
-      cancelAnimationFrame(multiDropFlightRafRef.current)
-      multiDropFlightRafRef.current = null
-    }
-
-    if (reducedMotion) {
-      setMultiDropFlight(null)
-      setHiddenOuterItemIds([])
-      return
-    }
-
-    multiDropFlightRafRef.current = requestAnimationFrame(() => {
-      const itemMap = new Map<string, GridItem>()
-      itemsRef.current.forEach(item => itemMap.set(getId(item), item))
-
-      const flights = session.draggingIds.flatMap((id, index) => {
-        const item = id === session.draggingId ? session.draggingItem : itemMap.get(id)
-        if (!item) return []
-
-        const target = resolveDropFlightTarget(tileRefs.current.get(id), item, iconConfig.imgSize)
-        if (!target) {
-          return []
-        }
-
-        const offset = getMultiDragStackOffset(index)
-        return [
-          {
-            id,
-            item,
-            startLeft: session.pointerX - target.width / 2 + offset.x,
-            startTop: session.pointerY - target.height / 2 + offset.y,
-            endLeft: target.left,
-            endTop: target.top,
-            width: target.width,
-            height: target.height,
-            startScale: getMultiDragStackScale(index),
-            endScale: target.scale,
-            animate: false,
-            zIndex: 50 - index,
-          },
-        ]
-      })
-
-      multiDropFlightRafRef.current = null
-      if (flights.length === 0) {
-        setHiddenOuterItemIds([])
-        return
-      }
-
-      setMultiDropFlight(flights)
-      multiDropFlightTimerRef.current = window.setTimeout(() => {
-        // React batches this handoff: never paint the flight over its restored item.
-        setHiddenOuterItemIds(prev => prev.filter(id => !session.draggingIds.includes(id)))
-        setMultiDropFlight(null)
-        multiDropFlightTimerRef.current = null
-      }, reorderAnimationMs + 60)
-    })
-  }
-
   const resetDropVisuals = () => {
     if (folderDropFlightTimerRef.current !== null) {
       window.clearTimeout(folderDropFlightTimerRef.current)
       folderDropFlightTimerRef.current = null
-    }
-    if (multiDropFlightTimerRef.current !== null) {
-      window.clearTimeout(multiDropFlightTimerRef.current)
-      multiDropFlightTimerRef.current = null
-    }
-    if (multiDropFlightRafRef.current !== null) {
-      cancelAnimationFrame(multiDropFlightRafRef.current)
-      multiDropFlightRafRef.current = null
     }
     if (folderCreateTransitionTimerRef.current !== null) {
       window.clearTimeout(folderCreateTransitionTimerRef.current)
       folderCreateTransitionTimerRef.current = null
     }
     setFolderDropFlight(null)
-    setMultiDropFlight(null)
+    setDropLanding(null)
     setFolderPreviewFreezeTargetId(null)
     setFolderCreateTransitionTargetId(null)
     setHiddenOuterItemIds([])
@@ -547,11 +458,8 @@ export function useDragDropCommit({
         setFolderPreviewFreezeTargetId(null)
         scheduleFolderCreateTransition(null)
         setFrozenOuterOrder(null)
-        if (targetContext === 'outer') {
-          setHiddenOuterItemIds(current.draggingIds)
-        } else {
-          setHiddenOuterItemIds([])
-        }
+        setHiddenOuterItemIds([])
+        setDropLanding(getGridDropLanding(current, reducedMotion))
         const result = applyMultiOuterDropFromSession({
           base: baseForDrop,
           session: current,
@@ -569,14 +477,11 @@ export function useDragDropCommit({
           targetContext,
           result
         )
-        if (targetContext === 'outer') {
-          scheduleMultiDropFlight(current)
-        }
       } else if (canCreateFolder) {
         const targetId = current.folderPreviewTargetId as string
         const sourceItem = source.kind === 'icon' ? source : null
         const slotCenter =
-          targetContext === 'outer' && sourceItem
+          targetContext === 'outer' && sourceItem && !reducedMotion
             ? resolveFolderCreateFlightTarget(tileRefs.current.get(targetId), sourceItem.icon)
             : null
         if (targetContext === 'outer' && sourceItem && slotCenter) {
@@ -601,7 +506,6 @@ export function useDragDropCommit({
             endX: slotCenter.x,
             endY: slotCenter.y,
             endSize: slotCenter.size,
-            animate: false,
           })
 
           folderDropFlightTimerRef.current = window.setTimeout(() => {
@@ -648,8 +552,8 @@ export function useDragDropCommit({
       } else {
         setFolderPreviewFreezeTargetId(null)
         scheduleFolderCreateTransition(null)
-        const shouldAnimateOuterDrop = targetContext === 'outer' && !reducedMotion
-        setHiddenOuterItemIds(shouldAnimateOuterDrop ? current.draggingIds : [])
+        setHiddenOuterItemIds([])
+        setDropLanding(getGridDropLanding(current, reducedMotion))
         setFrozenOuterOrder(null)
         const result = applyOuterDropFromSession({
           base: baseForDrop,
@@ -668,7 +572,6 @@ export function useDragDropCommit({
           targetContext,
           result
         )
-        if (shouldAnimateOuterDrop) scheduleMultiDropFlight(current)
       }
     }
 
@@ -677,39 +580,11 @@ export function useDragDropCommit({
     return true
   }
 
-  useEffect(() => {
-    if (!folderDropFlight || folderDropFlight.animate) return
-    const raf = requestAnimationFrame(() => {
-      setFolderDropFlight(prev => (prev ? { ...prev, animate: true } : prev))
-    })
-    return () => {
-      cancelAnimationFrame(raf)
-    }
-  }, [folderDropFlight])
-
-  useEffect(() => {
-    if (!multiDropFlight || multiDropFlight.every(item => item.animate)) return
-    const raf = requestAnimationFrame(() => {
-      setMultiDropFlight(prev => (prev ? prev.map(item => ({ ...item, animate: true })) : prev))
-    })
-    return () => {
-      cancelAnimationFrame(raf)
-    }
-  }, [multiDropFlight])
-
   useEffect(
     () => () => {
       if (folderDropFlightTimerRef.current !== null) {
         window.clearTimeout(folderDropFlightTimerRef.current)
         folderDropFlightTimerRef.current = null
-      }
-      if (multiDropFlightTimerRef.current !== null) {
-        window.clearTimeout(multiDropFlightTimerRef.current)
-        multiDropFlightTimerRef.current = null
-      }
-      if (multiDropFlightRafRef.current !== null) {
-        cancelAnimationFrame(multiDropFlightRafRef.current)
-        multiDropFlightRafRef.current = null
       }
       if (folderCreateTransitionTimerRef.current !== null) {
         window.clearTimeout(folderCreateTransitionTimerRef.current)
@@ -721,7 +596,7 @@ export function useDragDropCommit({
 
   return {
     folderDropFlight,
-    multiDropFlight,
+    dropLanding,
     folderPreviewFreezeTargetId,
     folderCreateTransitionTargetId,
     hiddenOuterItemIds,

@@ -1,5 +1,6 @@
 import { getIconPreviewSurfaceRadius, getIconTileMetrics } from './iconTileMetrics'
 import { IconGhostArtwork } from './IconGhostArtwork'
+import { DropFlight } from './DropFlight'
 import { AppWindow } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react'
 import { useReducedMotion } from 'framer-motion'
@@ -7,7 +8,7 @@ import type { DesktopIcon } from '../../../types'
 import { useIconStore } from '../../../stores/iconStore'
 import type { FolderItem, GridItem, IconItem } from '../model'
 import { getGridItemSpan } from '../model'
-import type { FolderDropFlight, MultiDropFlightItem } from '../state/types'
+import type { FolderDropFlight } from '../state/types'
 import { FolderIconVisual } from './FolderVisuals'
 import { WidgetTile } from './WidgetTile'
 import {
@@ -30,7 +31,7 @@ import {
   stepDragGhostMotion,
   type DragGhostMotion,
 } from './dragGhostMotion'
-import { getStackedIconMotionKey } from './stackedIconMotion'
+import { getStackedIconMotionKey, getStackedIconScale } from './stackedIconMotion'
 import { useDocumentDirection } from '../hooks/useDocumentDirection'
 
 interface DragGhostPointer {
@@ -55,9 +56,7 @@ interface DragOverlaysProps {
     sourceCenter: { x: number; y: number }
   }>
   folderDropFlight: FolderDropFlight | null
-  multiDropFlight: MultiDropFlightItem[] | null
   reorderAnimationMs: number
-  folderPreviewEasing: string
 }
 
 const GHOST_FOLDER_INNER_PADDING = 8
@@ -437,9 +436,7 @@ export function DragOverlays({
   compactPreviewSize = 30,
   stackedIcons: stackedIconItems,
   folderDropFlight,
-  multiDropFlight,
   reorderAnimationMs,
-  folderPreviewEasing,
 }: DragOverlaysProps) {
   const titleLineCount = useIconStore(state => state.titleLineCount)
   const stackedIcons = useMemo(
@@ -764,7 +761,7 @@ export function DragOverlays({
         <>
           {ghostItem.kind === 'icon' && stackedIcons.length > 0
             ? stackedIcons.map((entry, index) => {
-                const scale = Math.max(0.82, 0.96 - index * 0.04)
+                const scale = getStackedIconScale(index)
 
                 return (
                   <div
@@ -855,102 +852,23 @@ export function DragOverlays({
         </>
       ) : null}
 
-      {multiDropFlight
-        ? multiDropFlight.map(item => (
-            <div
-              key={item.id}
-              className="launchpad-drop-flight pointer-events-none fixed"
-              style={{
-                zIndex: item.zIndex,
-                width: item.width,
-                height: item.height,
-                left: 0,
-                top: 0,
-                transformOrigin: 'center center',
-                transform: `translate3d(${item.animate ? item.endLeft : item.startLeft}px, ${item.animate ? item.endTop : item.startTop}px, 0) scale(${item.animate ? item.endScale : item.startScale})`,
-                transition: reducedMotion
-                  ? 'none'
-                  : `transform ${reorderAnimationMs}ms ${folderPreviewEasing}`,
-              }}
-            >
-              <div
-                className={
-                  item.animate ? 'launchpad-drop-flight-shape h-full w-full' : 'h-full w-full'
-                }
-                style={{
-                  animationDelay: reducedMotion
-                    ? undefined
-                    : `${Math.round(reorderAnimationMs * 0.42)}ms`,
-                }}
-              >
-                {item.item.kind === 'folder' ? (
-                  <FolderGhost
-                    folder={item.item}
-                    slotWidth={slotWidth}
-                    slotHeight={slotHeight}
-                    gridGap={gridGap}
-                    titleLineCount={titleLineCount}
-                  />
-                ) : item.item.kind === 'widget' ? (
-                  <WidgetTile
-                    widget={item.item}
-                    span={getGridItemSpan(item.item)}
-                    slotWidth={slotWidth}
-                    slotHeight={slotHeight}
-                    gridGap={gridGap}
-                  />
-                ) : (
-                  <IconGhostArtwork
-                    item={item.item}
-                    width={item.width}
-                    height={item.height}
-                    imageSize={iconImageSize}
-                  />
-                )}
-              </div>
-            </div>
-          ))
-        : null}
-
       {folderDropFlight ? (
-        <div
-          className="launchpad-drop-flight pointer-events-none fixed z-[55]"
-          style={{
-            left: folderDropFlight.startX - folderDropFlight.startSize / 2,
-            top: folderDropFlight.startY - folderDropFlight.startSize / 2,
-            width: folderDropFlight.startSize,
-            height: folderDropFlight.startSize,
-            transformOrigin: 'center center',
-            transform: `translate3d(${folderDropFlight.animate ? folderDropFlight.endX - folderDropFlight.startX : 0}px, ${folderDropFlight.animate ? folderDropFlight.endY - folderDropFlight.startY : 0}px, 0) scale(${folderDropFlight.animate ? folderDropFlight.endSize / Math.max(1, folderDropFlight.startSize) : 1})`,
-            transition: reducedMotion
-              ? 'none'
-              : `transform ${reorderAnimationMs}ms ${folderPreviewEasing}`,
-          }}
+        <DropFlight
+          key={folderDropFlight.id}
+          flight={folderDropFlight}
+          duration={reorderAnimationMs}
         >
-          <div
-            className={
-              folderDropFlight.animate
-                ? 'launchpad-drop-flight-shape h-full w-full'
-                : 'h-full w-full'
-            }
-            style={{
-              animationDelay: reducedMotion
-                ? undefined
-                : `${Math.round(reorderAnimationMs * 0.42)}ms`,
-            }}
-          >
-            {folderDropFlight.icon.icon_base64 ? (
-              <img
-                src={folderDropFlight.icon.icon_base64}
-                alt={folderDropFlight.icon.name}
-                className="launchpad-icon-artwork h-full w-full object-contain"
-                draggable={false}
-              />
-            ) : (
-              <AppWindow className="h-full w-full text-foreground/70" />
-            )}
-          </div>
-        </div>
+          {folderDropFlight.icon.icon_base64 ? (
+            <img
+              src={folderDropFlight.icon.icon_base64}
+              alt={folderDropFlight.icon.name}
+              className="launchpad-icon-artwork h-full w-full object-contain"
+              draggable={false}
+            />
+          ) : (
+            <AppWindow className="h-full w-full text-foreground/70" />
+          )}
+        </DropFlight>
       ) : null}
     </>
   )

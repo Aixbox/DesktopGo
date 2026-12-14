@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { getId } from '../model.ts'
+import { DROP_LANDING_DURATION_MS } from '../domain/dropLandingMotion.ts'
+import { animateGridDropLanding } from '../views/dropImpactMotion.ts'
 
 // Load real commit hooks and domain policies; control only React, DOM reads and animation clocks.
 async function compileHook(path) {
@@ -49,8 +51,10 @@ function installDom(t) {
   const globals = {
     DOMMatrixReadOnly: Matrix,
     window: {
+      matchMedia: () => ({ matches: false }),
       getComputedStyle: node => node.style,
-      setTimeout: callback => {
+      setTimeout: (callback, delay) => {
+        callback.delay = delay
         timers.push(callback)
         return callback
       },
@@ -79,9 +83,7 @@ function installDom(t) {
   return { globals, frames, timers }
 }
 
-const gridRect = { left: 100, top: 50, width: 1000, height: 600 }
 const origin = { x: 600, y: 350 }
-const editScale = 0.97
 
 function scaleRect(rect, scale) {
   return {
@@ -92,25 +94,57 @@ function scaleRect(rect, scale) {
   }
 }
 
-function tileFixture(rect, { editing, measuredScale, translation = { x: 12, y: -8 } }) {
-  const grid = {
-    closest: () => (editing ? {} : null),
-    getBoundingClientRect: () => scaleRect(gridRect, measuredScale),
-    style: {
-      transform: `matrix(${measuredScale},0,0,${measuredScale},0,0)`,
-      getPropertyValue: name => (name === '--launchpad-edit-grid-scale' ? `${editScale}` : ''),
+function animationTarget() {
+  return {
+    animations: [],
+    animate(frames, options) {
+      const animation = new EventTarget()
+      Object.assign(animation, {
+        frames,
+        options,
+        cancelled: false,
+        cancel() {
+          this.cancelled = true
+          this.dispatchEvent(new Event('cancel'))
+          this.oncancel?.()
+        },
+      })
+      this.animations.push(animation)
+      return animation
     },
   }
-  const target = {
-    closest: () => grid,
-    getBoundingClientRect: () =>
-      scaleRect(
-        { ...rect, left: rect.left + translation.x, top: rect.top + translation.y },
-        measuredScale
-      ),
+}
+
+function tileFixture(rect, { measuredScale, translation = { x: 12, y: -8 } }, kind) {
+  const widget = kind === 'widget'
+  const surface = { ...rect, left: rect.left + translation.x, top: rect.top + translation.y }
+  const tile = widget
+    ? surface
+    : {
+        left: surface.left - 12,
+        top: surface.top - 6,
+        width: surface.width + 24,
+        height: surface.height + 38,
+      }
+  const artwork = {
+    ...animationTarget(),
+    offsetWidth: rect.width,
+    offsetHeight: rect.height,
+    getBoundingClientRect: () => scaleRect(surface, measuredScale),
   }
   return {
-    querySelector: () => target,
+    ...animationTarget(),
+    artwork: widget ? null : artwork,
+    offsetWidth: tile.width,
+    getAnimations: () => [],
+    getBoundingClientRect: () => scaleRect(tile, measuredScale),
+    querySelector(selector) {
+      if (kind === 'folder' && selector.includes('[data-folder-visual-body]')) {
+        return { getBoundingClientRect: artwork.getBoundingClientRect }
+      }
+      const key = kind === 'folder' ? '[data-folder-tile-material]' : '.icon-image'
+      return selector.includes(key) ? this.artwork : null
+    },
     style: { transform: `matrix(1,0,0,1,${translation.x},${translation.y})` },
   }
 }
@@ -194,7 +228,9 @@ function dropFixture(items, geometry) {
     hotseatEntriesRef: { current: [] },
     dragRef: { current: session },
     tileRefs: {
-      current: new Map(items.map((item, i) => [getId(item), tileFixture(rects[i], geometry)])),
+      current: new Map(
+        items.map((item, index) => [getId(item), tileFixture(rects[index], geometry, item.kind)])
+      ),
     },
     setItems() {},
     setOuterSlots() {},
@@ -208,13 +244,40 @@ function dropFixture(items, geometry) {
   return { props, rects, session }
 }
 
-function flightRect(flight) {
-  return {
-    left: flight.endLeft + (flight.width * (1 - flight.endScale)) / 2,
-    top: flight.endTop + (flight.height * (1 - flight.endScale)) / 2,
-    width: flight.width * flight.endScale,
-    height: flight.height * flight.endScale,
+function assertLanding(tile, rect, session, scale, index) {
+  assert.equal(tile.animations.length, 1)
+  const [{ frames, options }] = tile.animations
+  assert.equal(options.duration, DROP_LANDING_DURATION_MS)
+  assert.equal(options.fill, undefined)
+  const [deltaX, deltaY] = frames[0].transform.match(/-?[\d.]+(?=px)/g).map(Number)
+  const target = scaleRect(rect, scale)
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8)
+  close(target.left + target.width / 2 + deltaX * scale, session.pointerX)
+  close(target.top + target.height / 2 + deltaY * scale, session.pointerY)
+  assert.ok(frames.every(frame => !('opacity' in frame) && !('filter' in frame)))
+  if (!tile.artwork) {
+    const [originX, originY] = frames[0].transformOrigin.split(' ').map(parseFloat)
+    close(originX, rect.width / 2)
+    close(originY, rect.height / 2)
+    assert.equal(frames.at(-1).transform, 'translate3d(0px, 0px, 0) scale(1, 1)')
+    return
   }
+  assert.equal(tile.artwork.animations.length, 1)
+  const [shape] = tile.artwork.animations
+  assert.deepEqual(shape.options, options)
+  assert.equal(frames.at(-1).transform, 'translate(0px, 0px)')
+  for (const [step, frame] of frames.entries()) {
+    assert.match(frame.transform, /^translate\([^)]+\)$/)
+    assert.equal(frame.scale, undefined)
+    assert.equal(frame.rotate, undefined)
+    assert.equal(shape.frames[step].offset, frame.offset)
+    assert.equal(shape.frames[step].easing, frame.easing)
+    assert.equal(shape.frames[step].transform, undefined)
+  }
+  const scales = shape.frames.map(frame => frame.scale.split(' ').map(Number))
+  close(scales[0][0] * scale, index === 0 ? 1 : 0.96 - (index - 1) * 0.04)
+  assert.ok(scales[1][1] < 1 && scales[2][1] > 1)
+  assert.deepEqual(scales.at(-1), [1, 1])
 }
 
 const icon = (key, size) => ({ kind: 'icon', key, size, icon: { name: key, path: key } })
@@ -233,8 +296,11 @@ const widget = span => ({
 })
 
 for (const [mode, createHook] of Object.entries(hooks)) {
-  for (const editing of [false, true]) {
-    test(`${mode}: drop handoff matches the final grid when selection mode is ${editing}`, t => {
+  for (const translation of [
+    { x: 0, y: 0 },
+    { x: 12, y: -8 },
+  ]) {
+    test(`${mode}: actual tiles settle without swapping after a ${translation.x}px reorder`, t => {
       const { globals, frames, timers } = installDom(t)
       for (const measuredScale of [0.97, 0.985, 1]) {
         for (const items of [
@@ -250,7 +316,7 @@ for (const [mode, createHook] of Object.entries(hooks)) {
             [icon('a', size), icon('b', size)],
           ]),
         ]) {
-          const { props, rects } = dropFixture(items, { editing, measuredScale })
+          const { props, rects, session } = dropFixture(items, { translation, measuredScale })
           const react = reactHarness()
           const hook = createHook(
             { react: react.react, 'framer-motion': { useReducedMotion: () => false } },
@@ -258,30 +324,18 @@ for (const [mode, createHook] of Object.entries(hooks)) {
           )
           assert.equal(react.render(hook, props).finishDrag(1), true)
           assert.equal(props.dragRef.current, null)
-          frames.shift()()
           const result = react.render(hook, props)
-          assert.equal(result.multiDropFlight.length, items.length)
-          result.multiDropFlight.forEach((flight, i) => {
-            const expected = scaleRect(rects[i], editing ? editScale : 1)
-            const actual = flightRect(flight)
-            for (const key of ['left', 'top', 'width', 'height']) {
-              assert.ok(
-                Math.abs(actual[key] - expected[key]) < 1e-8,
-                `${items[i].kind}/${items[i].size ?? items.length}/${measuredScale}: ${key}, ${actual[key]} != ${expected[key]}`
-              )
-            }
+          assert.equal(result.hiddenOuterItemIds.length, 0, 'real tiles are visible at release')
+          assert.equal(frames.length, 0, 'no empty frame between drag and landing')
+          const cleanup = animateGridDropLanding(props.tileRefs.current, result.dropLanding)
+          items.forEach((item, index) => {
+            const tile = props.tileRefs.current.get(getId(item))
+            assertLanding(tile, rects[index], session, measuredScale, index)
+            tile.animations[0].onfinish()
           })
-          assert.deepEqual([...result.hiddenOuterItemIds].sort(), items.map(getId).sort())
-          // Every item becomes visible in the same render that removes its preview.
-          timers.shift()()
-          const handoff = react.render(hook, props)
-          assert.equal(handoff.hiddenOuterItemIds.length, 0)
-          assert.equal(
-            handoff.multiDropFlight,
-            null,
-            'no overlapping artwork after revealing items'
-          )
-          assert.equal(timers.length, 0, 'no delayed second handoff remains')
+          cleanup()
+          assert.equal(react.render(hook, props).hiddenOuterItemIds.length, 0)
+          assert.equal(timers.length, 0, 'no timed handoff to a different rendering')
         }
       }
     })
@@ -315,6 +369,7 @@ for (const [mode, createHook] of Object.entries(hooks)) {
       assert.equal(pending.hiddenOuterItemIds.includes('target'), false)
       assert.equal(pending.folderDropFlight.endX, 336)
       assert.equal(pending.folderDropFlight.endY, 256)
+      assert.ok(timers[0].delay >= props.reorderAnimationMs)
       assert.equal(props.itemsRef.current.includes(target), true)
       timers.shift()()
       const folder = props.itemsRef.current.find(item => item.kind === 'folder')
@@ -330,27 +385,32 @@ for (const [mode, createHook] of Object.entries(hooks)) {
 }
 
 for (const [mode, createHook] of Object.entries(hooks)) {
-  test(`${mode}: cancelling a pending flight clears timers and hidden items`, t => {
+  test(`${mode}: interrupting a landing only cancels tiles that are still moving`, t => {
     const { globals, frames, timers } = installDom(t)
-    for (const beforeFrame of [false, true]) {
-      const { props } = dropFixture([icon('a'), folder('2x2'), widget(2)], {
-        editing: false,
-        measuredScale: 1,
-      })
-      const react = reactHarness()
-      const hook = createHook(
-        { react: react.react, 'framer-motion': { useReducedMotion: () => false } },
-        globals
-      )
-      react.render(hook, props).finishDrag(1)
-      if (!beforeFrame) frames.shift()()
-      react.render(hook, props).resetDropVisuals()
-      const result = react.render(hook, props)
-      assert.equal(result.multiDropFlight, null)
-      assert.equal(result.hiddenOuterItemIds.length, 0)
-      assert.equal(timers.length, 0)
-      assert.equal(frames.length, 0)
-    }
+    const { props } = dropFixture([icon('a'), folder('2x2'), widget(2)], { measuredScale: 1 })
+    const react = reactHarness()
+    const hook = createHook(
+      { react: react.react, 'framer-motion': { useReducedMotion: () => false } },
+      globals
+    )
+    react.render(hook, props).finishDrag(1)
+    const pending = react.render(hook, props)
+    const tiles = props.tileRefs.current
+    tiles.delete(getId(widget(2)))
+    const cleanup = animateGridDropLanding(tiles, pending.dropLanding)
+    const [finished, running] = [...tiles.values()].map(tile => tile.animations[0])
+    finished.onfinish()
+    pending.resetDropVisuals()
+    cleanup()
+    const result = react.render(hook, props)
+    assert.equal(finished.cancelled, false)
+    assert.equal(running.cancelled, true)
+    assert.equal(tiles.get('a').artwork.animations[0].cancelled, false)
+    assert.equal(tiles.get(getId(folder('2x2'))).artwork.animations[0].cancelled, true)
+    assert.equal(result.dropLanding, null)
+    assert.equal(result.hiddenOuterItemIds.length, 0)
+    assert.equal(timers.length, 0)
+    assert.equal(frames.length, 0)
   })
 
   test(`${mode}: reduced motion restores all item kinds without a flight or hidden interval`, t => {
@@ -370,7 +430,7 @@ for (const [mode, createHook] of Object.entries(hooks)) {
       )
       react.render(hook, props).finishDrag(1)
       const result = react.render(hook, props)
-      assert.equal(result.multiDropFlight, null)
+      assert.equal(result.dropLanding, null)
       assert.equal(result.hiddenOuterItemIds.length, 0)
       assert.equal(timers.length, 0)
       assert.equal(frames.length, 0)
