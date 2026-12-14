@@ -58,6 +58,8 @@ export const getFolderCloseSharedLayoutId = (folderId: string) => `folder-close-
 export const getFolderChildSharedLayoutId = (folderId: string, childKey: string) =>
   `folder-child-${folderId}-${childKey}`
 export const getFolderChildLabelLayoutId = (artworkLayoutId: string) => `${artworkLayoutId}-label`
+export const getFolderChildSelectionLayoutId = (artworkLayoutId: string) =>
+  `${artworkLayoutId}-selection`
 export const getFolderChildIndicatorLayoutId = (artworkLayoutId: string) =>
   `${artworkLayoutId}-running-indicator`
 

@@ -1,5 +1,5 @@
 import { useDockReorderAnimation } from '../hooks/useDockReorderAnimation'
-import { Check } from 'lucide-react'
+import { IconSelectionBadge } from './IconSelectionBadge'
 import { motion, useReducedMotion } from 'framer-motion'
 import {
   useCallback,
@@ -705,7 +705,6 @@ export function DockBar({
                   folderPreviewFreezeTargetId === id ||
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
-              const selectableIcon = item?.kind === 'icon'
 
               return (
                 <div
@@ -764,18 +763,8 @@ export function DockBar({
                               onLaunchIcon(item.icon.path)
                             }}
                           >
-                            {selectionMode && selectableIcon ? (
-                              <span
-                                className={`absolute right-0.5 top-0.5 z-10 flex h-4 w-4 items-center justify-center rounded-full border text-xs ${
-                                  selectedSet.has(id)
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-border/70 bg-background/72 text-transparent shadow-sm dark:border-white/60 dark:bg-black/30'
-                                }`}
-                              >
-                                {selectedSet.has(id) ? (
-                                  <Check className="h-3 w-3" strokeWidth={3} />
-                                ) : null}
-                              </span>
+                            {selectionMode ? (
+                              <IconSelectionBadge selected={selectedSet.has(id)} className="z-10" />
                             ) : null}
                             <DockFolderCreatePreview
                               active={folderPreview}

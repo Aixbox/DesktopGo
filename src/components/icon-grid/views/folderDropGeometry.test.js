@@ -332,7 +332,7 @@ test('folder creation preview retains enlarged icon bounds and matches the commi
   for (const titleLineCount of ['one', 'two']) {
     for (const direction of ['ltr', 'rtl']) {
       const { FolderCreatePreview } = loadModule('./FolderVisuals.tsx', {
-        './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
+        './FolderChildPreviewAnchors': { FolderChildPreviewAnchors: 'preview-anchors' },
         ...sharedModules,
         react: { ...require('react'), memo: component => component },
         '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount }) },
@@ -422,10 +422,10 @@ test('folder creation preview retains enlarged icon bounds and matches the commi
   }
 })
 
-test('Dock registers artwork and caption destinations for all children beyond its four previews', () => {
+test('Dock registers artwork and overlay destinations for all children beyond its four previews', () => {
   const { FolderIconVisual } = loadModule('./FolderVisuals.tsx', {
     ...sharedModules,
-    './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
+    './FolderChildPreviewAnchors': { FolderChildPreviewAnchors: 'preview-anchors' },
     react: { ...require('react'), memo: component => component },
     '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount: 'two' }) },
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
@@ -452,9 +452,9 @@ test('Dock registers artwork and caption destinations for all children beyond it
     assert.equal(node.props.layoutCrossfade, true)
     assert.equal(node.props.src, undefined)
   }
-  const labels = tree.filter(node => node.type === 'label-anchor')
+  const anchors = tree.filter(node => node.type === 'preview-anchors')
   assert.deepEqual(
-    labels.map(node => node.props.artworkLayoutId),
+    anchors.map(node => node.props.artworkLayoutId),
     ids
   )
   const indicators = tree.filter(node => node.type === 'indicator-anchor')

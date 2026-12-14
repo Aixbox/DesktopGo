@@ -8,7 +8,7 @@ import type { GridSpan } from '../model'
 import { folderSizeFromSpan } from '../domain/folderResizePolicy'
 import { useDocumentDirection } from '../hooks/useDocumentDirection'
 import { getFolderTilePreviewGeometry } from './folderTilePreviewGeometry'
-import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
+import { FolderChildPreviewAnchors } from './FolderChildPreviewAnchors'
 import { FolderChildIndicatorAnchor } from './FolderChildIndicatorAnchor'
 import {
   DESKTOP_FOLDER_SURFACE_CLASS,
@@ -306,7 +306,7 @@ function FolderPreviewArtwork({
   const transition = reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
   const anchors = layoutId ? (
     <>
-      <FolderChildLabelAnchor
+      <FolderChildPreviewAnchors
         artworkLayoutId={layoutId}
         artworkSize={artworkSize}
         hasImage={Boolean(icon.icon_base64)}

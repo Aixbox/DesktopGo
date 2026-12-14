@@ -24,7 +24,7 @@ import {
   type DesktopFolderTileMetrics,
 } from './folderVisualPolicy'
 import { ICON_GRID_TILE_PADDING_Y } from '../../../types'
-import { FolderChildLabelAnchor } from './FolderChildLabelAnchor'
+import { FolderChildPreviewAnchors } from './FolderChildPreviewAnchors'
 import { FolderChildIndicatorAnchor } from './FolderChildIndicatorAnchor'
 
 interface FolderTilePreviewProps {
@@ -110,7 +110,7 @@ function PreviewArtwork({
           <AppWindow className="h-full w-full" />
         </motion.span>
       )}
-      <FolderChildLabelAnchor
+      <FolderChildPreviewAnchors
         artworkLayoutId={layoutId}
         artworkSize={artworkSize}
         hasImage={Boolean(image)}

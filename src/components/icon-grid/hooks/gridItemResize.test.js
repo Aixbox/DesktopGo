@@ -209,6 +209,11 @@ test('workspace icon wires size actions and renders its handle outside the activ
     './iconTileMetrics': metrics,
     '../hooks/gridItemResizeContext': { useGridItemResizeActions: () => actions },
   })
+  const { IconSelectionBadge } = load('../views/IconSelectionBadge.tsx', {
+    'framer-motion': motion,
+    './folderVisualPolicy': visuals,
+    './iconTileMetrics': metrics,
+  })
   const { Icon } = load('../../Icon.tsx', {
     react: {
       memo: component => component,
@@ -226,6 +231,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     './icons/useIconRename': { useIconRename: () => ({ isRenaming: false }) },
     './icons/IconContextMenu': { IconContextMenu: 'ContextMenu' },
     './icon-grid/views/IconResizeHandle': { IconResizeHandle: 'Handle' },
+    './icon-grid/views/IconSelectionBadge': { IconSelectionBadge },
     './icon-grid/domain/folderResizePolicy': resizePolicy,
     './icon-grid/hooks/useIconTileMotion': { useIconTileMotion },
     './icon-grid/views/folderVisualPolicy': visuals,
@@ -281,6 +287,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     assert.equal(wrapper.props['data-icon'], true)
     const [button, handle] = wrapper.props.children
     assert.equal(button.type, 'button')
+    assert.ok(!button.props.children.some(child => child?.type === IconSelectionBadge))
     assert.equal(handle.type, 'Handle')
     assert.equal(handle.props.tile, entry.props.gridTile)
     assert.equal(button.props.style.width, entry.props.gridTile.metrics.footprintWidth)
@@ -357,8 +364,8 @@ test('workspace icon wires size actions and renders its handle outside the activ
     artworkLayoutId: 'folder-child-app',
     icon: { id: 'running-app', name: 'App', path: '/app', icon_base64: 'image' },
     selectionKey: 'app',
-    selectionMode: false,
-    selected: false,
+    selectionMode: true,
+    selected: true,
     onToggleSelect() {},
   })
   const sharedImage = sharedIcon.props.children.props.children[0].props.children.find(child =>
@@ -372,6 +379,18 @@ test('workspace icon wires size actions and renders its handle outside the activ
   const sharedArtwork = sharedImage.props.children.type(sharedImage.props.children.props).props
     .children[1]
   assert.equal(sharedArtwork.props.layoutId, 'folder-child-app')
+  const sharedButton = sharedIcon.props.children.props.children[0]
+  assert.equal(sharedButton.props['aria-pressed'], true)
+  const badge = sharedButton.props.children.find(child => child?.type === IconSelectionBadge)
+  const sharedBadge = badge.type(badge.props)
+  assert.equal(sharedBadge.props['data-icon-selection-badge'], true)
+  assert.equal(
+    sharedBadge.props.layoutId,
+    visuals.getFolderChildSelectionLayoutId(sharedArtwork.props.layoutId)
+  )
+  assert.equal(sharedBadge.props.layoutCrossfade, true)
+  assert.equal(sharedBadge.props.transition, sharedArtwork.props.transition)
+  assert.ok(sharedBadge.props.children)
   const sharedMark = sharedIcon.props.children.props.children[0].props.children.find(
     child => child?.type === 'app-indicator'
   )

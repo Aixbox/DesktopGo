@@ -404,7 +404,7 @@ const { FolderTilePreview } = loadModule('./FolderTilePreview.tsx', {
   '@/lib/i18n': { translate: value => value },
   '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
   '@/components/launchpad/useRunningAppStates': { useRunningAppState: () => undefined },
-  './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
+  './FolderChildPreviewAnchors': { FolderChildPreviewAnchors: 'preview-anchors' },
   './FolderChildIndicatorAnchor': { FolderChildIndicatorAnchor: 'indicator-anchor' },
   'framer-motion': { motion: new Proxy({}, { get: (_, name) => `motion.${name}` }) },
   './folderResizeMotion': motionPolicy,

@@ -12,6 +12,7 @@ import { useIconRename } from './icons/useIconRename'
 import { IconResizeHandle } from './icon-grid/views/IconResizeHandle'
 import { folderSizeFromSpan } from './icon-grid/domain/folderResizePolicy'
 import { IconArtwork } from './icon-grid/views/IconArtwork'
+import { IconSelectionBadge } from './icon-grid/views/IconSelectionBadge'
 import {
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderChildIndicatorLayoutId,
@@ -26,7 +27,6 @@ import {
   type IconGridTileConfig,
 } from './icon-grid/views/iconTileMetrics'
 import { motion, useReducedMotion } from 'framer-motion'
-import { Check } from 'lucide-react'
 import { memo } from 'react'
 import { translate } from '@/lib/i18n'
 import { RunningAppIndicator } from './launchpad/RunningAppIndicator'
@@ -199,15 +199,12 @@ export const Icon = memo(function Icon({
           aria-pressed={selectionMode ? selected : undefined}
         >
           {selectionMode ? (
-            <span
-              className={`absolute right-0.5 top-0.5 z-50 flex h-4 w-4 items-center justify-center rounded-full border text-xs ${
-                selected
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border/70 bg-background/72 text-transparent shadow-sm dark:border-white/60 dark:bg-black/30'
-              }`}
-            >
-              {selected ? <Check className="h-3 w-3" strokeWidth={3} /> : null}
-            </span>
+            <IconSelectionBadge
+              selected={selected}
+              artworkLayoutId={artworkLayoutId}
+              transition={folderTransition}
+              className="z-50"
+            />
           ) : null}
 
           <motion.div

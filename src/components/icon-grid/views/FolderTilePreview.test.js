@@ -33,7 +33,7 @@ const modules = {
   './folderResizeMotion': motionPolicy,
   './folderVisualPolicy': visualPolicy,
   './iconGridCaption': captions,
-  './FolderChildLabelAnchor': { FolderChildLabelAnchor: 'label-anchor' },
+  './FolderChildPreviewAnchors': { FolderChildPreviewAnchors: 'preview-anchors' },
   '../../../types': types,
   '../hooks/useFolderResizeMotion': { useFolderResizeMotion: value => value },
   '../../icons/focusedItemMenuContext': { useItemMenuFocused: () => false },
@@ -438,7 +438,7 @@ test('preview flights use actual artwork bounds without transformed ancestors at
         assert.equal(artwork.props.layoutId, undefined)
         assert.equal(artwork.props.children[0].props.layoutCrossfade, true)
         const anchor = artwork.props.children[1]
-        assert.equal(anchor.type, 'label-anchor')
+        assert.equal(anchor.type, 'preview-anchors')
         assert.equal(anchor.props.artworkLayoutId, artwork.props.children[0].props.layoutId)
         assert.equal(anchor.props.artworkSize, artwork.props.style.width)
         for (const key of ['x', 'y', 'scale']) {

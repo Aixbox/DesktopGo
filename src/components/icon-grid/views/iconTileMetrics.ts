@@ -12,6 +12,8 @@ import {
 } from './folderVisualPolicy'
 import { folderSizeFromSpan } from '../domain/folderResizePolicy'
 
+export const ICON_SELECTION_BADGE_BOUNDS = { right: 2, top: 2, width: 16, height: 16 } as const
+
 export interface IconGridTileConfig {
   metrics: DesktopFolderTileMetrics
   span: GridSpan

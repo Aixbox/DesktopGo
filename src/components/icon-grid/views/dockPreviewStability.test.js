@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as hotseat from '../domain/hotseatLayout.ts'
+import * as metrics from './iconTileMetrics.ts'
 import { DOCK_GAP, getDockButtonSize } from '../domain/dock.ts'
 
 const require = createRequire(import.meta.url)
@@ -32,6 +33,7 @@ function loadDock() {
     './folderVisualPolicy': { getDesktopSingleSlotFolderMetrics: () => ({}), scaledRadius: x => x },
     './FolderVisuals': { FolderIconVisual: 'folder' },
     './DockFolderCreatePreview': { DockFolderCreatePreview: 'preview' },
+    './iconTileMetrics': metrics,
     './WidgetTile': { WidgetTile: 'widget' },
     '../domain/hotseatLayout': hotseat,
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
@@ -57,7 +59,8 @@ function loadDock() {
     return exports
   }
   modules['./DockAppButton'] = load('./DockAppButton')
-  return { ...load('./DockBar'), ...modules['./DockAppButton'] }
+  modules['./IconSelectionBadge'] = load('./IconSelectionBadge')
+  return { ...load('./DockBar'), ...modules['./DockAppButton'], ...modules['./IconSelectionBadge'] }
 }
 function find(node, predicate, found = []) {
   if (!node || typeof node !== 'object') return found
@@ -70,7 +73,7 @@ function find(node, predicate, found = []) {
   return found
 }
 test('Dock folder hover keeps the insertion slot and item keys while hiding only the empty-slot indicator', () => {
-  const { DockBar: Dock, DockAppButton } = loadDock()
+  const { DockBar: Dock, DockAppButton, IconSelectionBadge } = loadDock()
   const items = ['a', 'b', 'c'].map(id => ({
     kind: 'icon',
     key: id,
@@ -121,4 +124,16 @@ test('Dock folder hover keeps the insertion slot and item keys while hiding only
     ['foreground']
   )
   assert.equal(marks(insert)[0].props.style.top, 'calc(100% + 2px)')
+  const badges = tree => find(renderApps(tree), node => node.type === IconSelectionBadge)
+  assert.equal(badges(insert).length, 0)
+  const selecting = Dock({ ...props, selectionMode: true, selectedSet: new Set(['b']) })
+  assert.deepEqual(
+    badges(selecting).map(node => {
+      const badge = node.type(node.props)
+      assert.equal(badge.props['data-icon-selection-badge'], true)
+      assert.equal(badge.props.layoutId, undefined)
+      return Boolean(badge.props.children)
+    }),
+    [false, true, false]
+  )
 })
