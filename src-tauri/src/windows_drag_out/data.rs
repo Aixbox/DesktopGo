@@ -134,12 +134,25 @@ fn global_format(id: u16) -> FORMATETC {
 
 fn represents_source_file(shell: &IDataObject, path: &Path) -> windows::core::Result<bool> {
     let mut medium = unsafe { shell.GetData(&global_format(CF_HDROP.0)) }?;
-    let matches = read_file_drop(&medium).is_some_and(|file| {
-        crate::imported_files::relative_to(Path::new(&file), path)
-            .is_some_and(|relative| relative.as_os_str().is_empty())
-    });
+    let file = read_file_drop(&medium);
     unsafe { ReleaseStgMedium(&mut medium) };
-    Ok(matches)
+    Ok(file.is_some_and(|file| matches_source_path(Path::new(&file), path)))
+}
+
+fn matches_source_path(dropped: &Path, source: &Path) -> bool {
+    use crate::imported_files::{reject_reparse_path, relative_to, validate_local_path};
+
+    if relative_to(dropped, source).is_some_and(|suffix| suffix.as_os_str().is_empty()) {
+        return true;
+    }
+    let canonical_local_path = |path: &Path| {
+        validate_local_path(path).ok()?;
+        reject_reparse_path(path).ok()?;
+        std::fs::canonicalize(path).ok()
+    };
+    canonical_local_path(dropped)
+        .zip(canonical_local_path(source))
+        .is_some_and(|(actual, expected)| actual == expected)
 }
 
 fn read_file_drop(medium: &STGMEDIUM) -> Option<OsString> {
@@ -286,6 +299,29 @@ fn read_effect(format: &FORMATETC, medium: &STGMEDIUM) -> Option<DROPEFFECT> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_drop_accepts_the_short_directory_alias_but_not_a_different_hard_link() {
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        let root = crate::imported_files::tests::TestDirectory::new("drag-out-short-path");
+        let directory = HSTRING::from(root.0.as_path());
+        let mut buffer = vec![0; unsafe { GetShortPathNameW(&directory, None) } as usize];
+        let length = unsafe { GetShortPathNameW(&directory, Some(&mut buffer)) } as usize;
+        assert!(length > 0 && length < buffer.len());
+        let short_directory = OsString::from_wide(&buffer[..length]);
+        let document = root.0.join("工作 文档.txt");
+        let alias = Path::new(&short_directory).join("工作 文档.txt");
+        let other = root.0.join("另一份文档.txt");
+        std::fs::write(&document, b"original").unwrap();
+        std::fs::hard_link(&document, &other).unwrap();
+
+        unsafe { windows::Win32::System::Ole::OleInitialize(None) }.unwrap();
+        let _ole = super::super::OleApartment;
+        let (object, _) = file_data_object(&alias, HWND::default(), DragMode::Copy).unwrap();
+        assert!(represents_source_file(&object, &document).unwrap());
+        assert!(!represents_source_file(&object, &other).unwrap());
+    }
 
     #[test]
     fn copy_only_drag_exposes_the_original_document_as_a_unicode_file_drop() {
