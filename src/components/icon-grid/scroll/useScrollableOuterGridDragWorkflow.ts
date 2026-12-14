@@ -29,7 +29,7 @@ import { resolveVerticalEdgeScrollSpeed } from './scrollEdgeAutoScrollPolicy'
 import { MOTION_SPRING_EASING } from '../constants'
 import type { DropImpactEvent } from '../state/types'
 import { animateDropImpactNodes } from '../views/dropImpactMotion'
-import { getReorderAnimationDuration } from '../hooks/reorderMotion'
+import { getReorderAnimationDuration, GRID_REFLOW_ANIMATION_ID } from '../hooks/reorderMotion'
 import {
   buildScrollGroupEntries,
   moveScrollItemRelative,
@@ -451,6 +451,7 @@ export function useScrollableOuterGridDragWorkflow({
           { transform: 'translate3d(0, 0, 0)' },
         ],
         {
+          id: GRID_REFLOW_ANIMATION_ID,
           duration: Math.max(
             reorderAnimationMs,
             getReorderAnimationDuration(deltaX, deltaY, Math.max(itemWidth, itemHeight) + gridGap)
@@ -772,6 +773,9 @@ export function useScrollableOuterGridDragWorkflow({
       previewOrderRef.current = finalPreviewOrder
     }
     captureGridItemPositions()
+    if (droppedOnGrid && !shouldMerge && dragRect) {
+      pendingGridFlipRef.current?.set(activeId, dragRect)
+    }
     cleanupPointerDrag()
     finishItemDrag()
     if (targetGroupId) {

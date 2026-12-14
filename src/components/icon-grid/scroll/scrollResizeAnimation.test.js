@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { getId } from '../model.ts'
+import { DROP_LANDING_DURATION_MS } from '../domain/dropLandingMotion.ts'
 import { buildScrollGroupEntries } from './scrollGroupLayout.ts'
 
 async function loadHook(path) {
@@ -25,6 +26,7 @@ async function loadHook(path) {
       exports,
       window: globalThis.window,
       document: globalThis.document,
+      performance,
       require: name => overrides[name] ?? modules[name],
     })
     return Object.values(exports)[0]
@@ -87,8 +89,12 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
   globalThis.window = {
     addEventListener() {},
     removeEventListener() {},
+    setTimeout: () => 1,
     clearTimeout() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
     matchMedia: () => ({ matches: reducedMotion }),
+    getComputedStyle: node => node.style,
   }
   globalThis.document = { addEventListener() {}, removeEventListener() {} }
   t.after(() => {
@@ -158,6 +164,8 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
     const entries = buildScrollGroupEntries(ids, resize.renderItemById, 4)
     const workflow = workflowHooks.render(() =>
       useWorkflow({
+        containerRef: { current: null },
+        onCommitItemOrder() {},
         committedEntries: entries,
         committedItemIds: ids,
         activeItemById: resize.renderItemById,
@@ -175,6 +183,12 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
       if (!node) {
         node = {
           style: {},
+          classList: { contains: () => false },
+          getAnimations: () =>
+            animations
+              .filter(animation => animation.id === entry.id && !animation.cancelled)
+              .map(animation => ({ id: animation.options.id, cancel: animation.cancel })),
+          querySelector: () => null,
           offsetWidth: 96,
           offsetHeight: 110,
           left: 0,
@@ -193,7 +207,8 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
             const [x, y] = frames[0].transform.match(/-?[\d.]+(?=px)/g).map(Number)
             this.dx = x
             this.dy = y
-            const animation = {
+            const animation = new EventTarget()
+            Object.assign(animation, {
               id: entry.id,
               frames,
               options,
@@ -201,9 +216,10 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
               cancel: () => {
                 animation.cancelled = true
                 this.dx = this.dy = 0
+                animation.dispatchEvent(new Event('cancel'))
                 animation.oncancel?.()
               },
-            }
+            })
             animations.push(animation)
             return animation
           },
@@ -219,7 +235,7 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
     workflowHooks.flush()
     legacyHooks.render(() => useLegacyAnimations(legacyParams))
     legacyHooks.flush()
-    return resize
+    return { ...resize, workflow }
   }
   t.after(() => workflowHooks.dispose())
   t.after(() => legacyHooks.dispose())
@@ -243,6 +259,74 @@ function fixture(t, kind, reducedMotion = false, scale = 1) {
     },
   }
 }
+
+test('scroll pointer release follows the final drag position instead of jumping to the slot', context => {
+  const grid = fixture(context, 'icon')
+  const { workflow } = grid.render()
+  const source = grid.nodes.get(grid.id)
+  const surfaces = []
+  for (const [id, node] of grid.nodes) {
+    const surface = {
+      offsetWidth: 64,
+      offsetHeight: 64,
+      animate(frames, options) {
+        surfaces.push({ id, frames, options })
+        return { cancel() {} }
+      },
+    }
+    node.querySelector = selector => (selector.includes('.icon-image') ? surface : null)
+  }
+  const target = {
+    closest: selector => (selector === '[data-scroll-sortable-id]' ? source : null),
+  }
+  const container = {
+    contains: node => node === source,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture() {},
+    hasPointerCapture: () => false,
+  }
+  source.dataset = { scrollSortableId: grid.id }
+  source.cloneNode = () => ({
+    style: {},
+    querySelectorAll: () => [],
+    classList: { add() {} },
+    setAttribute() {},
+    remove() {},
+  })
+  globalThis.document.body = { appendChild() {} }
+  globalThis.document.elementFromPoint = () => ({
+    closest: selector => (selector === '[data-scroll-grid-inner]' ? container : null),
+  })
+  workflow.gridElementRef.current = container
+  const event = {
+    target,
+    currentTarget: container,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+    isPrimary: true,
+    clientX: 24,
+    clientY: 30,
+    preventDefault() {},
+  }
+  workflow.handleGridPointerDown(event)
+  workflow.handleGridPointerMove({ ...event, clientX: 40 })
+  grid.render().workflow.handleGridPointerUp({ ...event, clientX: 58, clientY: 42 })
+  grid.render()
+  const landing = grid.animations.find(animation => animation.id === grid.id)
+  assert.equal(landing.frames[0].transform, 'translate(34px, 12px)')
+  assert.equal(landing.frames.at(-1).transform, 'translate(0px, 0px)')
+  assert.equal(landing.options.duration, DROP_LANDING_DURATION_MS)
+  assert.equal(landing.options.easing, 'linear')
+  assert.ok(surfaces.length > 1)
+  for (const surface of surfaces) {
+    const tile = grid.animations.find(animation => animation.id === surface.id)
+    assert.ok(tile.frames.every(frame => /^translate\([^)]+\)$/.test(frame.transform)))
+    assert.equal(tile.options.duration, surface.options.duration)
+    assert.ok(surface.frames.some(frame => frame.scale !== '1 1'))
+    assert.equal(surface.frames.at(-1).scale, '1 1')
+  }
+})
 
 for (const kind of ['icon', 'folder']) {
   test(`${kind}: scroll resize animates neighbors from the displayed positions through growth, retarget and cancel`, t => {

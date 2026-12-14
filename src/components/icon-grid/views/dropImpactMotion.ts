@@ -1,4 +1,11 @@
 import type { DragState, DropImpactEvent } from '../state/types'
+import {
+  buildDropLandingPoses,
+  DROP_LANDING_DURATION_MS,
+  type DropMotionPose,
+} from '../domain/dropLandingMotion'
+import { GRID_REFLOW_ANIMATION_ID } from '../hooks/reorderMotion'
+import { animateDropTile } from './dropTileMotion'
 
 export const DROP_IMPACT_DURATION_MS = 460
 export const DROP_IMPACT_EASING = 'cubic-bezier(0.22, 1.12, 0.36, 1.02)'
@@ -21,17 +28,12 @@ export interface DropImpactKeyframeOptions {
   strength: number
 }
 
-interface DropImpactKeyframe {
-  [property: string]: string | number
-  transform: string
-  offset: number
-}
-
 export interface AnimateDropImpactNodesOptions {
   nodes: Map<string, HTMLDivElement>
   animations: Map<string, Animation>
   previousPositions: Map<string, DropImpactPosition> | null
   impact: DropImpactEvent
+  landingIds?: readonly string[]
   itemWidth: number
   itemHeight: number
   gridGap: number
@@ -70,13 +72,13 @@ export function resolveDropImpactStrength(distance: number, radius: number): num
  * Builds a short spring response for a grid tile. The first channel settles the
  * layout delta while the scale channels carry the squash-and-stretch response.
  */
-export function buildDropImpactKeyframes({
+export function buildDropImpactPoses({
   deltaX,
   deltaY,
   radialOffsetX = 0,
   radialOffsetY = 0,
   strength,
-}: DropImpactKeyframeOptions): DropImpactKeyframe[] {
+}: DropImpactKeyframeOptions): DropMotionPose[] {
   const intensity = clamp(strength, 0, 1)
   const stretch = (0.018 + DROP_IMPACT_MAX_STRETCH * intensity) * 0.5
   const travelX = Math.abs(deltaX) + Math.abs(radialOffsetX)
@@ -98,26 +100,32 @@ export function buildDropImpactKeyframes({
   const reboundY = horizontal ? 1 - stretch * 0.55 : 1 + stretch * 0.55
 
   return [
+    { offset: 0, left: deltaX, top: deltaY, scaleX: 1, scaleY: 1, rotation: 0 },
     {
-      transform: `translate3d(${deltaX}px, ${deltaY}px, 0) scale(1, 1) rotate(0deg)`,
-      offset: 0,
-    },
-    {
-      transform: `translate3d(${firstTranslateX}px, ${firstTranslateY}px, 0) scale(${squashX}, ${squashY}) rotate(${rotation}deg)`,
       offset: 0.24,
+      left: firstTranslateX,
+      top: firstTranslateY,
+      scaleX: squashX,
+      scaleY: squashY,
+      rotation,
     },
     {
-      transform: `translate3d(${secondTranslateX}px, ${secondTranslateY}px, 0) scale(${reboundX}, ${reboundY}) rotate(${-rotation * 0.42}deg)`,
       offset: 0.5,
+      left: secondTranslateX,
+      top: secondTranslateY,
+      scaleX: reboundX,
+      scaleY: reboundY,
+      rotation: -rotation * 0.42,
     },
     {
-      transform: `translate3d(${deltaX * 0.035}px, ${deltaY * 0.035}px, 0) scale(${1 - stretch * 0.12}, ${1 + stretch * 0.12}) rotate(${rotation * 0.08}deg)`,
       offset: 0.74,
+      left: deltaX * 0.035,
+      top: deltaY * 0.035,
+      scaleX: 1 - stretch * 0.12,
+      scaleY: 1 + stretch * 0.12,
+      rotation: rotation * 0.08,
     },
-    {
-      transform: 'translate3d(0, 0, 0) scale(1, 1) rotate(0deg)',
-      offset: 1,
-    },
+    { offset: 1, left: 0, top: 0, scaleX: 1, scaleY: 1, rotation: 0 },
   ]
 }
 
@@ -146,6 +154,7 @@ export function animateDropImpactNodes({
   animations,
   previousPositions,
   impact,
+  landingIds,
   itemWidth,
   itemHeight,
   gridGap,
@@ -156,8 +165,10 @@ export function animateDropImpactNodes({
   const targetNode = nodes.get(impact.targetId) ?? nodes.get(impact.itemId)
   const targetCenter = targetNode ? getCenter(targetNode.getBoundingClientRect()) : null
   const radius = Math.max(itemWidth, itemHeight) * DROP_IMPACT_RADIUS_FACTOR + gridGap
+  const landingSet = new Set(landingIds)
 
   nodes.forEach((node, id) => {
+    if (landingSet.has(id) || node.classList.contains('opacity-0')) return
     const nextRect = node.getBoundingClientRect()
     const delta = getLayoutDelta(previousPositions?.get(id), nextRect)
     const center = getCenter(nextRect)
@@ -175,26 +186,25 @@ export function animateDropImpactNodes({
 
     cancelExistingAnimation(animations, id)
     node.style.transition = 'none'
-    node.style.willChange = 'transform'
-    const animation = node.animate(
-      buildDropImpactKeyframes({
-        deltaX: delta.x,
-        deltaY: delta.y,
-        radialOffsetX: radialX * radialDistance,
-        radialOffsetY: radialY * radialDistance,
-        strength,
-      }),
-      {
-        duration: DROP_IMPACT_DURATION_MS,
-        easing: DROP_IMPACT_EASING,
-        fill: 'both',
-      }
-    )
+    const landing = id === impact.itemId && id === impact.targetId
+    const frames = landing
+      ? buildDropLandingPoses({ deltaX: delta.x, deltaY: delta.y })
+      : buildDropImpactPoses({
+          deltaX: delta.x,
+          deltaY: delta.y,
+          radialOffsetX: radialX * radialDistance,
+          radialOffsetY: radialY * radialDistance,
+          strength,
+        })
+    const animation = animateDropTile(node, frames, {
+      id: GRID_REFLOW_ANIMATION_ID,
+      duration: landing ? DROP_LANDING_DURATION_MS : DROP_IMPACT_DURATION_MS,
+      easing: landing ? 'linear' : DROP_IMPACT_EASING,
+    })
     const clearAnimation = () => {
       if (animations.get(id) !== animation) return
       animations.delete(id)
       node.style.transition = ''
-      node.style.willChange = ''
     }
     animation.onfinish = clearAnimation
     animation.oncancel = clearAnimation

@@ -1,6 +1,7 @@
 import { REORDER_ANIMATION_MS } from '../constants'
 
 const MAX_REORDER_DURATION_MULTIPLIER = 1.75
+export const GRID_REFLOW_ANIMATION_ID = 'launchpad-grid-reflow'
 
 /** Keep short moves familiar and give long reflows enough time to travel. */
 export const getReorderAnimationDuration = (
