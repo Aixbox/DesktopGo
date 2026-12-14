@@ -6,7 +6,7 @@ use crate::icons::platform_windows::create_shortcut_windows;
 
 use super::super::item::{
     build_import_file_path, build_scanned_item_from_path, build_snapshot_item, has_extension,
-    import_identity_key,
+    import_identity_key, scan_managed_shortcut,
 };
 use super::super::source::IconSource;
 use super::super::storage::{
@@ -70,7 +70,7 @@ pub(in crate::icons) fn import_dropped_paths_windows(
         }
 
         let destination_path = build_import_file_path(&entry_dir, &source_path);
-        if has_extension(&source_path, "lnk") {
+        if scanned_item.item_type == "shortcut" && has_extension(&source_path, "lnk") {
             std::fs::copy(&source_path, &destination_path).map_err(|error| {
                 format!(
                     "Failed to copy shortcut {:?} to {:?}: {}",
@@ -81,7 +81,7 @@ pub(in crate::icons) fn import_dropped_paths_windows(
             create_shortcut_windows(&destination_path, &source_path.to_string_lossy(), "", "")?;
         }
 
-        let created_scan = build_scanned_item_from_path(&destination_path)
+        let created_scan = scan_managed_shortcut(&destination_path)
             .ok_or_else(|| "Imported icon entry could not be read".to_string())?;
         next_display_order = next_display_order.saturating_add(1);
         let mut item = build_snapshot_item(

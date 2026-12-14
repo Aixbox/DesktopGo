@@ -7,9 +7,7 @@ use crate::icons::models::{
 use super::super::image::{
     build_custom_icon_path, build_data_icon_path, build_scanned_icon_path, icon_file_rel_path,
 };
-use super::super::item::{
-    build_scanned_item_from_path, set_automatic_target_icon_cache, stable_item_key,
-};
+use super::super::item::{scan_managed_shortcut, set_automatic_target_icon_cache, stable_item_key};
 use super::super::source::IconSource;
 use super::super::storage::{
     load_icon_library_snapshot, lock_icon_library_for_edit, remove_cached_icon_file,
@@ -103,7 +101,7 @@ fn write_updated_entry(
         replacement_cache_id,
     } = context;
     let updated_scan = match destination_path {
-        Some(path) => build_scanned_item_from_path(path)
+        Some(path) => scan_managed_shortcut(path)
             .ok_or_else(|| "Updated icon entry could not be read".to_string())?,
         None => entry.scanned_item.clone(),
     };

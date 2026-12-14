@@ -26,12 +26,16 @@ pub(super) fn build_scanned_item_from_path(path: &Path) -> Option<ScannedDesktop
     }
 
     if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
-        if name.starts_with('.') || name.eq_ignore_ascii_case("desktop.ini") {
+        if name.eq_ignore_ascii_case("desktop.ini") || (name.starts_with('.') && !path.is_dir()) {
             return None;
         }
     }
 
     Some(scan_existing_item(path))
+}
+
+pub(super) fn scan_managed_shortcut(path: &Path) -> Option<ScannedDesktopItem> {
+    (has_extension(path, "lnk") && path.is_file()).then(|| scan_existing_item(path))
 }
 
 pub(super) fn scan_existing_item(path: &Path) -> ScannedDesktopItem {

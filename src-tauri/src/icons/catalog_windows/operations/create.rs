@@ -8,7 +8,7 @@ use crate::icons::models::{
 
 use super::super::image::{build_custom_icon_path, build_data_icon_path};
 use super::super::item::{
-    build_scanned_item_from_path, build_snapshot_item, has_extension,
+    build_scanned_item_from_path, build_snapshot_item, scan_managed_shortcut,
     set_automatic_target_icon_cache,
 };
 use super::super::source::IconSource;
@@ -138,7 +138,7 @@ fn prepare_batch_entry(
     };
 
     let created_scan = match destination_path.as_deref() {
-        Some(path) => match build_scanned_item_from_path(path) {
+        Some(path) => match scan_managed_shortcut(path) {
             Some(scan) => scan,
             None => {
                 remove_destination(destination_path.as_deref());
@@ -282,7 +282,7 @@ fn create_destination(
     // Use the moved shortcut directly if its original launch options can be kept.
     // The existing managed shortcut path applies any overrides to a copy.
     let use_moved_shortcut = moving
-        && (has_extension(&entry.source_path, "lnk") || has_extension(&entry.source_path, "url"))
+        && entry.scanned_item.item_type == "shortcut"
         && entry.launch_arguments.is_empty()
         && entry.working_directory.is_empty();
     if entry.writes_direct_snapshot() || use_moved_shortcut {
@@ -313,7 +313,7 @@ fn write_created_entry(
     created_icon: &mut Option<String>,
 ) -> Result<(), String> {
     let created_scan = match destination_path {
-        Some(path) => build_scanned_item_from_path(path)
+        Some(path) => scan_managed_shortcut(path)
             .ok_or_else(|| "Created icon entry could not be read".to_string())?,
         None => entry.scanned_item.clone(),
     };

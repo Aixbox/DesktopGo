@@ -284,7 +284,7 @@ pub(super) fn create_managed_shortcut(
     entry: &NormalizedIconEntry,
 ) -> Result<PathBuf, String> {
     let destination_path = build_import_file_path(entry_dir, &entry.source_path);
-    if has_extension(&entry.source_path, "lnk") {
+    if entry.scanned_item.item_type == "shortcut" && has_extension(&entry.source_path, "lnk") {
         std::fs::copy(&entry.source_path, &destination_path).map_err(|error| {
             format!(
                 "Failed to copy shortcut {:?} to {:?}: {}",
@@ -313,6 +313,7 @@ pub(super) fn create_managed_shortcut(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::icons::catalog_windows::item::scan_managed_shortcut;
 
     fn create_input() -> CreateIconEntryInput {
         CreateIconEntryInput {
@@ -360,6 +361,70 @@ mod tests {
             icon_color: input.icon_color,
             icon_text: input.icon_text,
             icon_text_color: input.icon_text_color,
+        }
+    }
+
+    #[test]
+    fn dot_prefixed_folder_can_be_added_read_back_and_edited() {
+        let fixture = crate::imported_files::tests::TestDirectory::new("dot-folder-entry");
+        let folder = fixture.0.join(".claude");
+        let entry_dir = fixture.0.join("icon-library-entries");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&entry_dir).unwrap();
+        let mut input = create_input();
+        input.target_path = folder.to_string_lossy().into_owned();
+        input.display_name = ".claude".into();
+        input.working_directory.clear();
+        input.launch_arguments.clear();
+
+        let entry = NormalizedIconEntry::from_create(&input).unwrap();
+        assert_eq!(entry.scanned_item.item_type, "folder");
+        assert_eq!(entry.scanned_item.name, ".claude");
+        let shortcut = create_managed_shortcut(&entry_dir, &entry).unwrap();
+        let scanned = scan_managed_shortcut(&shortcut).unwrap();
+        assert_eq!(scanned.item_type, "shortcut");
+        assert_eq!(scanned.name, ".claude");
+        assert_eq!(
+            std::fs::canonicalize(&scanned.target_path).unwrap(),
+            std::fs::canonicalize(&folder).unwrap()
+        );
+        let mut update = update_input();
+        update.target_path = scanned.target_path;
+        update.working_directory.clear();
+        update.launch_arguments.clear();
+        let edited = NormalizedIconEntry::from_update(&update).unwrap();
+        assert_eq!(edited.scanned_item.item_type, "folder");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn folder_with_a_shortcut_suffix_gets_a_separate_link_without_replacing_an_entry() {
+        let fixture = crate::imported_files::tests::TestDirectory::new("dot-folder-collision");
+        let folder = fixture.0.join(".project.lnk");
+        std::fs::create_dir(&folder).unwrap();
+        let input = serde_json::from_value(serde_json::json!({
+            "displayName": ".project.lnk", "targetPath": folder
+        }))
+        .unwrap();
+        let entry = NormalizedIconEntry::from_create(&input).unwrap();
+        let shortcut = create_managed_shortcut(&fixture.0, &entry).unwrap();
+        assert!(folder.is_dir());
+        assert_eq!(shortcut, fixture.0.join(".project (1).lnk"));
+        let scanned = scan_managed_shortcut(&shortcut).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(scanned.target_path).unwrap(),
+            std::fs::canonicalize(folder).unwrap()
+        );
+    }
+
+    #[test]
+    fn missing_folders_dot_files_and_desktop_metadata_are_not_import_targets() {
+        let fixture = crate::imported_files::tests::TestDirectory::new("invalid-entry");
+        assert!(build_scanned_item_from_path(&fixture.0.join(".missing")).is_none());
+        for name in [".env", ".hidden.lnk", "Desktop.INI"] {
+            let path = fixture.0.join(name);
+            std::fs::write(&path, b"fixture").unwrap();
+            assert!(build_scanned_item_from_path(&path).is_none(), "{name}");
         }
     }
 
