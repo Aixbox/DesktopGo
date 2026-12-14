@@ -1,4 +1,10 @@
-import { motion, useReducedMotion, useTransform, type MotionValue } from 'framer-motion'
+import {
+  motion,
+  useReducedMotion,
+  useTransform,
+  type MotionValue,
+  type Transition,
+} from 'framer-motion'
 import { getIconGridTitleTop, ICON_GRID_TILE_PADDING_Y } from '../../../types'
 import type { FolderItem, FolderSize, GridSpan } from '../model'
 import type { TitleLineCount } from '../../../types'
@@ -45,6 +51,8 @@ export function FolderTileContents(props: FolderTileContentsProps) {
   const sharedLayoutSource = props.sharedLayoutSource ?? true
   const menuFocused = useItemMenuFocused()
   const reducedMotion = useReducedMotion() ?? false
+  const projection =
+    reducedMotion || !props.sharedLayoutActive ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
   const display = useFolderResizeMotion(metrics, reducedMotion)
   const x = useTransform(display, m => (m.footprintWidth - m.shapeWidth) / 2)
   const y = useTransform(
@@ -86,7 +94,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           // Motion registers shared destinations on mount, before a folder is clicked.
           layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
           layoutCrossfade
-          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          transition={projection}
           className="absolute left-0 top-0 z-10"
           // Keep the resting offset in layout coordinates, not in the transform
           // that Motion also uses to project the expanded panel back to this box.
@@ -109,6 +117,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           rtl={rtl}
           selectionMode={selectionMode}
           reducedMotion={reducedMotion}
+          sharedLayoutActive={props.sharedLayoutActive}
           sharedLayoutSource={sharedLayoutSource}
           onOpenFolder={props.onOpenFolder}
           onLaunchIcon={props.onLaunchIcon}
@@ -118,7 +127,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
       <FolderTileTitle
         display={display}
         layoutId={sharedLayoutSource ? getFolderHeaderSharedLayoutId(folder.id) : undefined}
-        reducedMotion={reducedMotion}
+        transition={projection}
         name={folder.name}
         titleLineCount={props.titleLineCount}
       />
@@ -129,7 +138,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           layoutId={getFolderCloseSharedLayoutId(folder.id)}
           layout="position"
           layoutCrossfade
-          transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+          transition={projection}
           className="pointer-events-none absolute z-30"
           style={{
             left: closeLeft,
@@ -159,13 +168,13 @@ export function FolderTileContents(props: FolderTileContentsProps) {
 function FolderTileTitle({
   display,
   layoutId,
-  reducedMotion,
+  transition,
   name,
   titleLineCount,
 }: {
   display: MotionValue<DesktopFolderTileMetrics>
   layoutId?: string
-  reducedMotion: boolean
+  transition: Transition
   name: string
   titleLineCount: TitleLineCount
 }) {
@@ -178,7 +187,7 @@ function FolderTileTitle({
       // Both endpoints use the same fixed bounds; Motion only changes position.
       layoutId={layoutId}
       layoutCrossfade
-      transition={reducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
+      transition={transition}
       className="pointer-events-none absolute left-0 top-0 z-20 flex h-8 w-[240px] items-start justify-center"
       style={{ left: titleX, top: titleTop }}
     >

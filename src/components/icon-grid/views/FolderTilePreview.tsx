@@ -33,6 +33,7 @@ interface FolderTilePreviewProps {
   rtl: boolean
   selectionMode: boolean
   reducedMotion: boolean
+  sharedLayoutActive: boolean
   sharedLayoutSource?: boolean
   onOpenFolder: (id: string) => void
   onLaunchIcon: (path: string) => void
@@ -232,7 +233,7 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
                 folderId={folder.id}
                 child={child}
                 slot={slot}
-                reducedMotion={reducedMotion}
+                reducedMotion={reducedMotion || !props.sharedLayoutActive}
                 sharedLayoutSource={props.sharedLayoutSource ?? true}
                 direct={direct}
                 runningState={runningState}

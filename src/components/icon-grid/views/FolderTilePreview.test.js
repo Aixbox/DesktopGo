@@ -143,6 +143,31 @@ test('folder shell keeps its shared layout source mounted before and during open
   assert.equal(openedShell.props.layout, undefined)
 })
 
+test('folder thumbnails and title only project independently during modal open and return', () => {
+  for (const sharedLayoutActive of [false, true]) {
+    for (const withImage of [false, true]) {
+      const { body, buttons, preview } = fixture('2x2', 16, { sharedLayoutActive, withImage })
+      const shell = collect(body, node => node.props['data-folder-body-hitbox'])[0]
+      const title = collect(body, node => node.props.name === '工具')[0]
+      const projection = sharedLayoutActive ? visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION : null
+      for (const node of [shell, title.type(title.props)]) {
+        assert.ok(node.props.layoutId)
+        if (projection) assert.equal(node.props.transition, projection)
+        else assert.equal(node.props.transition.duration, 0)
+      }
+      for (const button of buttons) {
+        const child = button.props.children
+        const [image, anchors] = child.type(child.props).props.children
+        assert.ok(image.props.layoutId)
+        if (projection) assert.equal(image.props.transition, projection)
+        else assert.equal(image.props.transition.duration, 0)
+        assert.equal(anchors.props.reducedMotion, !sharedLayoutActive)
+      }
+      assert.equal(preview.props.transition, motionPolicy.FOLDER_RESIZE_TRANSITION)
+    }
+  }
+})
+
 test('folder return destinations include their offsets in layout rather than a second transform', () => {
   for (const size of ['1x1', '1x2', '2x1', '2x2']) {
     const { body, props } = fixture(size, 6)
@@ -224,7 +249,7 @@ test('running bars share the icon flight even when the miniature has no visible 
     ['2x2', 15, false],
   ]) {
     for (const reducedMotion of [true, false]) {
-      const { buttons } = fixture(size, 16, { reducedMotion })
+      const { buttons } = fixture(size, 16, { reducedMotion, sharedLayoutActive: true })
       const child = buttons[index].props.children
       const [artwork, , mark] = child.type(child.props).props.children
       const preview = mark.type(mark.props)
@@ -241,6 +266,7 @@ test('running bars share the icon flight even when the miniature has no visible 
       assert.equal(preview.props.transition.duration, artwork.props.transition.duration)
       assert.equal(preview.props.layoutCrossfade, true)
       if (reducedMotion) assert.equal(preview.props.transition.duration, 0)
+      else assert.equal(preview.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
     }
   }
   const { buttons } = fixture('1x1', 16)
