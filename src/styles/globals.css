@@ -1083,6 +1083,10 @@ body:focus-visible {
   transform: scale(var(--launchpad-edit-grid-scale));
 }
 
+[data-icon-dragging='true'] [data-icon-selection-badge] {
+  visibility: hidden !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .launchpad-bg::before,
   .launchpad-edit-grid-motion {

@@ -684,6 +684,7 @@ export function ScrollableIconGrid({
     <LayoutGroup id="folder-shell-layout">
       <div
         data-edge-paging-viewport
+        data-icon-dragging={dragState || dockKeyboard.activeId ? 'true' : undefined}
         data-single-item-dragging={isSingleDragActive ? 'true' : 'false'}
         className={
           launchpadGridViewMode === 'scroll'

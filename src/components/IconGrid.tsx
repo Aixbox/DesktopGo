@@ -615,6 +615,7 @@ export function IconGrid({
       <div
         data-edge-paging-viewport
         aria-busy={!layoutReady}
+        data-icon-dragging={dragState || dockKeyboard.activeId ? 'true' : undefined}
         data-single-item-dragging={isSingleDragActive ? 'true' : 'false'}
         className="relative h-full w-full"
         style={

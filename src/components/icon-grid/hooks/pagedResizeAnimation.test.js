@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
+import postcss from 'postcss'
 import ts from 'typescript'
 import { getId } from '../model.ts'
 import * as types from '../../../types/index.ts'
@@ -19,6 +20,19 @@ const mocks = {
   './icon-grid/hooks/usePagedIconGridLayout': null,
   './icon-grid/hooks/useGridItemResizeController': null,
   './icon-grid/hooks/usePagedGridReorderAnimations': null,
+  './icon-grid/scroll/useScrollableIconGridLayout': null,
+  './icon-grid/scroll/useScrollableIconGridDragWorkflow': null,
+  './icon-grid/scroll/useScrollableFolderController': {
+    useScrollableFolderController: () => ({}),
+    useScrollableFolderKeyboardDismiss: noop,
+  },
+  './icon-grid/scroll/useScrollGroupController': { useScrollGroupController: () => ({}) },
+  './icon-grid/scroll/useScrollableIconGridViewModel': {
+    useScrollableIconGridViewModel: () => ({}),
+  },
+  './icon-grid/scroll/useScrollableGridReorderAnimations': {
+    useScrollableGridReorderAnimations: noop,
+  },
   './icon-grid/hooks/useIconGridDragWorkflow': {
     useIconGridDragWorkflow: () => ({
       dragState: null,
@@ -40,6 +54,7 @@ const mocks = {
 }
 for (const name of [
   'OuterGridView',
+  'ScrollableOuterGridView',
   'DragOverlays',
   'EdgePageHints',
   'FolderModalView',
@@ -70,6 +85,7 @@ async function moduleFactory(path) {
 }
 
 const loadGrid = await moduleFactory('../../IconGrid.tsx')
+const loadScrollableGrid = await moduleFactory('../../ScrollableIconGrid.tsx')
 const loadFolderMotion = await moduleFactory('./useFolderOpenMotion.ts')
 const loadResize = await moduleFactory('./useGridItemResizeController.ts')
 const loadAnimation = await moduleFactory('./usePagedGridReorderAnimations.ts')
@@ -120,11 +136,11 @@ function hooks() {
   }
 }
 
-function findGrid(tree) {
-  if (Array.isArray(tree)) return tree.map(findGrid).find(Boolean)
+function findView(tree, type) {
+  if (Array.isArray(tree)) return tree.map(child => findView(child, type)).find(Boolean)
   if (!tree?.props) return null
-  if (tree.type === 'OuterGridView') return tree.props
-  return findGrid(tree.props.children)
+  if (tree.type === type) return tree.props
+  return findView(tree.props.children, type)
 }
 
 function createLayout(kind) {
@@ -224,7 +240,8 @@ function fixture(t, kind, reduced = false) {
   const nodes = new Map(),
     animations = []
   const render = () => {
-    const props = findGrid(runtime.render(() => IconGrid({ icons: [], layoutResetToken: 0 })))
+    const tree = runtime.render(() => IconGrid({ icons: [], layoutResetToken: 0 }))
+    const props = findView(tree, 'OuterGridView')
     for (const entry of props.pageAnchorEntries) {
       if (!nodes.has(entry.id)) nodes.set(entry.id, createNode(entry.id, animations))
       const node = nodes.get(entry.id)
@@ -248,6 +265,89 @@ function fixture(t, kind, reduced = false) {
   }
   return { id, render, nodes, animations, layout, restoreSlots }
 }
+
+for (const mode of ['paged', 'scroll']) {
+  test(`${mode}: dragging hides all badges without turning off selection mode`, context => {
+    const runtime = hooks()
+    context.after(runtime.dispose)
+    const { layout } = createLayout('icon')
+    const drag = mocks['./icon-grid/hooks/useIconGridDragWorkflow'].useIconGridDragWorkflow()
+    const keyboard = { activeId: null }
+    const modules = {
+      react: runtime.react,
+      '../stores/iconStore': {
+        useIconStore: () => ({
+          iconSize: 'medium',
+          launchpadGridViewMode: mode,
+          selectedIconKeys: ['source'],
+          selectionMode: true,
+          dockEnabled: true,
+        }),
+      },
+      './icon-grid/hooks/usePagedIconGridLayout': { usePagedIconGridLayout: () => layout },
+      './icon-grid/hooks/useIconGridDragWorkflow': { useIconGridDragWorkflow: () => drag },
+      './icon-grid/hooks/useDockKeyboardReorder': { useDockKeyboardReorder: () => keyboard },
+      './icon-grid/scroll/useScrollableIconGridLayout': {
+        useScrollableIconGridLayout: () => ({ ...layout, scrollGroups: [] }),
+      },
+      './icon-grid/scroll/useScrollableIconGridDragWorkflow': {
+        useScrollableIconGridDragWorkflow: () => drag,
+      },
+    }
+    modules['./icon-grid/hooks/useFolderOpenMotion'] = loadFolderMotion(modules)
+    modules['./icon-grid/hooks/useGridItemResizeController'] = loadResize(modules)
+    modules['./icon-grid/hooks/usePagedGridReorderAnimations'] = loadAnimation(modules)
+    const Grid =
+      mode === 'paged' ? loadGrid(modules).IconGrid : loadScrollableGrid(modules).ScrollableIconGrid
+    const render = () => {
+      const tree = runtime.render(() => Grid({ icons: [], layoutResetToken: 0 }))
+      const viewport = tree.props.children
+      for (const view of [
+        mode === 'paged' ? 'OuterGridView' : 'ScrollableOuterGridView',
+        'DockBar',
+        'FolderModalView',
+      ]) {
+        const props = findView(viewport, view)
+        assert.equal(props.selectionMode, true)
+        assert.ok(props.selectedSet.has('source'))
+      }
+      return viewport.props['data-icon-dragging']
+    }
+    assert.equal(render(), undefined)
+    for (const draggingIds of [['source'], ['source', 'n1']]) {
+      for (const context of ['outer', 'folder', 'dock']) {
+        drag.dragState = {
+          context,
+          draggingIds,
+          draggingItem: layout.items.find(item => item.key === 'source'),
+          initialCenters: {},
+          workingOrder: layout.outerSlots,
+          previewSlotIndex: null,
+          folderPreviewTargetId: null,
+        }
+        assert.equal(render(), 'true')
+      }
+      drag.dragState = null
+      assert.equal(render(), undefined)
+    }
+    keyboard.activeId = 'source'
+    assert.equal(render(), 'true')
+    keyboard.activeId = null
+    assert.equal(render(), undefined)
+  })
+}
+
+test('dragging hides badges even during a shared layout projection without removing their boxes', () => {
+  const stylesheet = postcss.parse(
+    readFileSync(new URL('../../../styles/globals.css', import.meta.url), 'utf8')
+  )
+  const rule = stylesheet.nodes.find(
+    node => node.selector === "[data-icon-dragging='true'] [data-icon-selection-badge]"
+  )
+  const visibility = rule.nodes.find(node => node.prop === 'visibility')
+  assert.equal(visibility.value, 'hidden')
+  assert.ok(visibility.important)
+})
 
 for (const kind of ['icon', 'folder']) {
   test(`${kind}: layout preview cancellation animates from the current visible position back to its original slot`, t => {
