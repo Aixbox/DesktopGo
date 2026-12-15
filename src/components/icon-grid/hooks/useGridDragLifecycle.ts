@@ -129,7 +129,7 @@ export function useGridDragLifecycle({
   })
 
   const hasPendingDragOut = (pointerId: number) =>
-    pendingRef.current?.pointerId === pointerId && Boolean(pendingRef.current.dragOutOrigin)
+    pendingRef.current?.pointerId === pointerId && Boolean(pendingRef.current.activateOnMove)
   const handlers = {
     ...pointerStart,
     pendingRef,

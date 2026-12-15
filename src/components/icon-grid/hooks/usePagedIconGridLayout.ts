@@ -5,6 +5,7 @@ import { getGridItemSpan, getId } from '../model'
 import { compactEmptyPages, areSlotsEqual } from '../domain/slots'
 import { clampNumber } from '../domain/geometry'
 import {
+  buildPersistedLayout,
   hydrateDockKeys,
   hydrateLayout,
   readLayoutStrict,
@@ -50,6 +51,7 @@ interface UsePagedIconGridLayoutParams {
   icons: DesktopIcon[]
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  onPreviewChange?: (layout: PersistedLayout) => void
   importPlacementRequest?: PagedImportPlacementRequest | null
   dockEnabled: boolean
   geometryKey: string
@@ -70,6 +72,7 @@ export function usePagedIconGridLayout({
   icons,
   layoutResetToken,
   previewLayout,
+  onPreviewChange,
   importPlacementRequest,
   dockEnabled,
   geometryKey: measuredGeometryKey,
@@ -360,12 +363,28 @@ export function usePagedIconGridLayout({
     dockKeysRef.current = dockKeys
     hotseatEntriesRef.current = hotseatEntries
     if (!hydratedRef.current || !layoutBaselineRef.current || hydrationBlockedRef.current) return
-    if (!layoutReady || previewLayout) return
+    if (!layoutReady) return
 
     const layoutDimensions = layoutDimensionsTracker.read()
     if (layoutDimensions.pageSize === 1 && layoutDimensions.columns === 1) return
 
     const nextGeometryKey = lockedGeometryRef.current?.key ?? geometryKey
+    if (previewLayout) {
+      onPreviewChange?.(
+        buildPersistedLayout(
+          items,
+          outerSlots,
+          dockKeys,
+          layoutDimensions.pageSize,
+          layoutDimensions.columns,
+          nextGeometryKey,
+          persistedScrollGroupsRef.current,
+          persistedFolderProfileIdRef.current,
+          hotseatEntries
+        )
+      )
+      return
+    }
     layoutWriteQueueRef.current = layoutWriteQueueRef.current
       .then(() =>
         writeLayout(
@@ -392,6 +411,7 @@ export function usePagedIconGridLayout({
     layoutDimensionsTracker,
     layoutReady,
     outerSlots,
+    onPreviewChange,
     previewLayout,
   ])
 

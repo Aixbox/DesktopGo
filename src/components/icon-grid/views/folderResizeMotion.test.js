@@ -494,7 +494,7 @@ test('preview preserves icon keys across all sizes, disables hidden children and
         .every(node => node.props['aria-hidden'] && node.props.style.pointerEvents === 'none')
     )
   }
-  const event = { stopPropagation() {} }
+  const event = { currentTarget: { closest: () => null }, stopPropagation() {} }
   const clickCases = [
     ['1x1', 0, false, false],
     ['1x2', 0, false, true],
@@ -565,6 +565,7 @@ test('stacked preview buttons forward presses to folder dragging while retaining
           // The first two slots keep their existing direct-launch pointer behavior.
           let stopped = false
           buttons[0].props.onPointerDown({
+            currentTarget: { closest: () => null },
             stopPropagation() {
               stopped = true
             },

@@ -463,6 +463,21 @@ test('pointerup checks active item drag before the item controller finishes it',
 
 const dragOutFixture = (t, enabled) => createDragOutFixture(fixture, t, enabled)
 const drainDragOutEffects = () => new Promise(setImmediate)
+test('layout preview reorders immediately instead of paging or moving files out', async t => {
+  const h = dragOutFixture(t)
+  await drainDragOutEffects()
+  const closest = h.viewport.closest.bind(h.viewport)
+  h.viewport.closest = selector =>
+    selector === '[data-layout-preview]' ? h.viewport : closest(selector)
+  h.press()
+  h.move(100)
+  assert.equal(h.dragged.length, 1)
+  h.up(100)
+  assert.deepEqual(h.pages, [])
+  assert.deepEqual(h.commands, [])
+  assert.deepEqual(h.order, ['commit layout'])
+})
+
 test('disabled drag-out preserves ordinary gestures and cannot hand off through either route', async t => {
   const h = dragOutFixture(t, false)
   await drainDragOutEffects()

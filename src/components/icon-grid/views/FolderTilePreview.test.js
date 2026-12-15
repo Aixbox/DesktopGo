@@ -119,6 +119,7 @@ function fixture(size, count, options = {}) {
 function click(button, body) {
   let stopped = false
   const event = {
+    currentTarget: { closest: () => null },
     stopPropagation: () => {
       stopped = true
     },
@@ -127,6 +128,14 @@ function click(button, body) {
   if (!stopped) body.props.onClick(event)
   assert.equal(stopped, true, 'a preview click must not also open the parent folder')
 }
+
+test('a full shortcut in layout preview opens the folder and allows dragging the folder', () => {
+  const { buttons, props, events } = fixture('2x2', 5)
+  const currentTarget = { closest: selector => selector === '[data-layout-preview]' ? {} : null }
+  buttons[0].props.onPointerDown({ currentTarget, stopPropagation: assert.fail })
+  buttons[0].props.onClick({ currentTarget, stopPropagation() {} })
+  assert.deepEqual(events, [['folder', props.folder.id]])
+})
 
 test('folder shell keeps its shared layout source mounted before and during opening', () => {
   const closed = fixture('1x1', 6, { sharedLayoutActive: false }).body
@@ -638,6 +647,7 @@ for (const size of ['1x2', '2x1', '2x2']) {
           )
           let pressStopped = false
           button.props.onPointerDown({
+            currentTarget: { closest: () => null },
             stopPropagation: () => {
               pressStopped = true
             },

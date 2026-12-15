@@ -69,10 +69,11 @@ interface IconGridProps {
   icons: DesktopIcon[]
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  onPreviewChange?: (layout: PersistedLayout) => void
   importPlacementRequest?: PagedImportPlacementRequest | null
   /** 翻页指示器距容器底部的像素值；传 0 时按 Dock 开关用默认间距。 */
   paginationBottom?: number
-  /** 布局预览期间锁住网格：除翻页外的指针交互全部失效。 */
+  /** 布局库尚未选择版本时保护原布局。 */
   interactionLocked?: boolean
 }
 
@@ -83,6 +84,7 @@ export function IconGrid({
   icons,
   layoutResetToken,
   previewLayout,
+  onPreviewChange,
   importPlacementRequest,
   paginationBottom = 0,
   interactionLocked = false,
@@ -161,6 +163,7 @@ export function IconGrid({
     icons,
     layoutResetToken,
     previewLayout,
+    onPreviewChange,
     importPlacementRequest,
     dockEnabled,
     geometryKey,

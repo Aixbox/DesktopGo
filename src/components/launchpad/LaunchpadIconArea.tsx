@@ -1,4 +1,4 @@
-import { Suspense, lazy, type SyntheticEvent } from 'react'
+import { Suspense, lazy } from 'react'
 import { Import, Plus, RefreshCw, Wand2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import type { DesktopIcon, LaunchpadGridViewMode } from '@/types'
@@ -23,13 +23,14 @@ interface LaunchpadIconAreaProps {
   gridViewMode: LaunchpadGridViewMode
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  onPreviewChange?: (layout: PersistedLayout) => void
   sidebarCompact: boolean
   onToggleSidebarCompact: () => void
   importPlacementRequest: LaunchpadImportPlacementRequest | null
   addIconDisabled: boolean
   onAddIcon: () => void
   onQuickImport: () => void
-  /** 布局预览期间锁住网格：除翻页外的指针交互全部失效。 */
+  /** 布局库尚未选择预览版本时锁住原布局。 */
   interactionLocked?: boolean
   /** 翻页指示器要避开的底部高度（布局抽屉）。 */
   paginationBottom?: number
@@ -47,6 +48,7 @@ export function LaunchpadIconArea({
   gridViewMode,
   layoutResetToken,
   previewLayout,
+  onPreviewChange,
   sidebarCompact,
   onToggleSidebarCompact,
   importPlacementRequest,
@@ -57,20 +59,30 @@ export function LaunchpadIconArea({
   paginationBottom = 0,
 }: LaunchpadIconAreaProps) {
   const runningAppStates = useRunningAppStates(icons)
-  const readOnlyScroll = previewLayout && gridViewMode === 'scroll'
-  const blockEdit = (event: SyntheticEvent) => {
-    if (!(event.target as Element).closest('[data-scroll-group-target]')) event.stopPropagation()
-  }
   const iconArea = (
     <div
       className="relative flex h-full min-h-0 items-center justify-center"
-      onPointerDownCapture={readOnlyScroll ? event => event.stopPropagation() : undefined}
-      onClickCapture={readOnlyScroll ? blockEdit : undefined}
-      onDoubleClickCapture={readOnlyScroll ? blockEdit : undefined}
-      onKeyDownCapture={
-        readOnlyScroll
+      data-layout-preview={previewLayout ? 'true' : undefined}
+      onContextMenuCapture={
+        previewLayout
           ? event => {
-              if (event.key !== 'Escape') blockEdit(event)
+              event.preventDefault()
+              event.stopPropagation()
+            }
+          : undefined
+      }
+      onClickCapture={
+        previewLayout
+          ? event => {
+              const target = event.target as Element
+              if (
+                target.closest(
+                  'button[data-selection-key], [data-dock-item]:not([data-dock-key^="folder:"])'
+                )
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+              }
             }
           : undefined
       }
@@ -152,13 +164,14 @@ export function LaunchpadIconArea({
           <ScrollableIconGrid
             key={previewLayout ? 'preview' : 'live'}
             previewLayout={previewLayout}
+            onPreviewChange={onPreviewChange}
             onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
             sidebarCompact={sidebarCompact}
             onToggleSidebarCompact={onToggleSidebarCompact}
             importPlacementRequest={importPlacementRequest}
-            addIconDisabled={addIconDisabled}
+            addIconDisabled={addIconDisabled || Boolean(previewLayout)}
             onAddIcon={onAddIcon}
           />
         </Suspense>
@@ -173,6 +186,7 @@ export function LaunchpadIconArea({
           <IconGrid
             key={previewLayout ? 'preview' : 'live'}
             previewLayout={previewLayout}
+            onPreviewChange={onPreviewChange}
             onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
