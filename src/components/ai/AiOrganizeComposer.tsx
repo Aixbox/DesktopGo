@@ -10,6 +10,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronDown, Gauge, SendHorizontal, Sparkles, Square, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
+import { AiModelList } from './AiModelList'
 import {
   AI_REASONING_EFFORTS,
   getAiModelOptions,
@@ -184,12 +185,14 @@ export function AiOrganizeComposer({
                 type="button"
                 onClick={toggleModelMenu}
                 disabled={!canUseControls}
-                aria-haspopup="menu"
+                aria-haspopup="dialog"
                 aria-expanded={modelMenuOpen}
                 title={translate('切换模型')}
                 className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <span className="truncate">{aiConfig?.model.trim() || translate('未配置模型')}</span>
+                <span className="truncate">
+                  {aiConfig?.model.trim() || translate('未配置模型')}
+                </span>
                 <ChevronDown className="h-3 w-3 shrink-0" />
               </button>
               <AnimatePresence initial={false}>
@@ -200,30 +203,16 @@ export function AiOrganizeComposer({
                     animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
                     exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4, scale: 0.98 }}
                     transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute bottom-full left-0 z-20 mb-1.5 w-60 overflow-hidden rounded-xl border border-border/85 bg-popover p-1.5 shadow-xl"
-                    role="menu"
+                    className="absolute bottom-full left-0 z-20 mb-1.5 w-72 overflow-hidden rounded-xl border border-border/85 bg-popover p-1.5 shadow-xl"
+                    role="dialog"
+                    aria-label={translate('切换模型')}
                   >
                     {modelOptions.length > 0 ? (
-                      modelOptions.map(model => {
-                        const active = aiConfig?.model.trim() === model
-                        return (
-                          <button
-                            key={model}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={active}
-                            onClick={() => handleSelectModel(model)}
-                            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left transition-colors hover:bg-accent hover:text-foreground"
-                          >
-                            <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                              {model}
-                            </span>
-                            {active ? (
-                              <Check className="accent-foreground h-3.5 w-3.5 shrink-0" />
-                            ) : null}
-                          </button>
-                        )
-                      })
+                      <AiModelList
+                        models={modelOptions}
+                        current={aiConfig?.model.trim() ?? ''}
+                        onSelect={handleSelectModel}
+                      />
                     ) : (
                       <p className="px-2.5 py-2 text-[11px] leading-4 text-muted-foreground">
                         {translate('还没有可选模型，请先到设置页填写模型名称。')}

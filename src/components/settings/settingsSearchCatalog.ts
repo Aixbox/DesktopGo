@@ -379,7 +379,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'ai-model',
         label: '模型名称',
         englishLabel: 'Model name',
-        keywords: ['GPT', 'Claude', '模型 id'],
+        keywords: ['GPT', 'Claude', '模型 id', '获取模型', '切换模型', '添加模型', 'fetch models'],
       },
       {
         id: 'ai-custom-prompt',

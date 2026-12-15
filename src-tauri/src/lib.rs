@@ -283,6 +283,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         sync_window_persistent_state,
         get_launch_on_startup_enabled,
         update_launch_on_startup_enabled,
+        ai::list_ai_models,
         ai::pi_stream,
         agent::ai_preferences,
         agent::ai_record_draft,

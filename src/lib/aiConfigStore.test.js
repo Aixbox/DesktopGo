@@ -5,8 +5,25 @@ import {
   AI_COMPATIBLE_PROTOCOLS,
   AI_PROVIDERS,
   DEFAULT_AI_CONFIG,
+  getAiModelOptions,
+  mergeAiModels,
   normalizeAiConfig,
 } from './aiConfigStore.ts'
+
+test('one configuration keeps the whole model list across switches and normalizes IDs', () => {
+  const names = Array.from({ length: 20 }, (_, index) => `model-${index}`)
+  const fetched = mergeAiModels(DEFAULT_AI_CONFIG, [...names, ' ', ' model-3 '])
+  assert.equal(fetched.model, names[0])
+  assert.deepEqual(fetched.modelOptions, names)
+  const selected = normalizeAiConfig({ ...DEFAULT_AI_CONFIG, ...fetched, model: ' model-17 ' })
+  assert.equal(selected.model, 'model-17')
+  assert.deepEqual(getAiModelOptions(selected), names)
+  const manual = { ...selected, model: 'manual' }
+  assert.deepEqual(getAiModelOptions(manual), ['manual', ...names])
+  assert.equal(mergeAiModels(manual, ['another']).model, 'manual')
+  assert.equal(mergeAiModels(manual, ['  ']), null)
+  assert.deepEqual(manual.modelOptions, names)
+})
 
 test('normalizes the legacy OpenAI-compatible provider to canonical OpenAI', () => {
   const legacy = {

@@ -1,0 +1,128 @@
+use super::endpoint;
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::time::Duration;
+
+#[derive(Deserialize)]
+struct ModelPage {
+    data: Vec<Model>,
+    #[serde(default)]
+    has_more: bool,
+    last_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    id: String,
+}
+
+impl ModelPage {
+    fn append(self, models: &mut Vec<String>, seen: &mut HashSet<String>) -> Option<String> {
+        for model in self.data {
+            let id = model.id.trim();
+            if !id.is_empty() && seen.insert(id.to_owned()) {
+                models.push(id.to_owned());
+            }
+        }
+        self.last_id.filter(|id| self.has_more && !id.is_empty())
+    }
+}
+
+async fn fetch_page(request: reqwest::RequestBuilder) -> Result<ModelPage, String> {
+    let mut response = request
+        .send()
+        .await
+        .map_err(|_| "模型列表请求失败，请检查接口地址和网络。")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "获取模型失败（HTTP {}）",
+            response.status().as_u16()
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "读取模型列表失败。")? {
+        if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+            return Err("模型列表响应过大。".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "接口未返回有效的模型列表。".into())
+}
+
+async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    let anthropic = match provider {
+        "openai" => false,
+        "anthropic" => true,
+        _ => return Err("不支持的模型服务商。".into()),
+    };
+    let url = endpoint::models_url(base_url, anthropic)?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "无法创建模型列表请求。")?;
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    let mut cursor = None;
+    for _ in 0..20 {
+        let request = client.get(&url).header("Accept", "application/json");
+        let request = if anthropic {
+            let request = request
+                .header("x-api-key", api_key.trim())
+                .header("anthropic-version", "2023-06-01")
+                .query(&[("limit", 1000)]);
+            request.query(&[("after_id", &cursor)])
+        } else {
+            request.bearer_auth(api_key.trim())
+        };
+        let next = fetch_page(request).await?.append(&mut models, &mut seen);
+        if !anthropic || next.is_none() || next == cursor {
+            break;
+        }
+        cursor = next;
+    }
+    Ok(models)
+}
+
+#[tauri::command]
+pub async fn list_ai_models(
+    window: tauri::Window,
+    provider: String,
+    base_url: String,
+    api_key: String,
+) -> Result<Vec<String>, String> {
+    if window.label() != "settings" || api_key.trim().is_empty() {
+        return Err("请在设置中填写接口地址和 API Key。".into());
+    }
+    tokio::time::timeout(
+        Duration::from_secs(20),
+        list(&provider, &base_url, &api_key),
+    )
+    .await
+    .map_err(|_| "获取模型超时，请重试。")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_pages_keep_exact_ids_in_service_order_without_duplicates() {
+        let mut models = Vec::new();
+        let mut seen = HashSet::new();
+        let first: ModelPage = serde_json::from_str(
+            r#"{"data":[{"id":" org/model "},{"id":" "}],"has_more":true,"last_id":"next"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            first.append(&mut models, &mut seen).as_deref(),
+            Some("next")
+        );
+        let second: ModelPage = serde_json::from_str(
+            r#"{"object":"list","data":[{"id":"org/model"},{"id":"chat-v2"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(second.append(&mut models, &mut seen), None);
+        assert_eq!(models, ["org/model", "chat-v2"]);
+        assert!(serde_json::from_str::<ModelPage>(r#"{"error":"bad request"}"#).is_err());
+    }
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@/components/ui/toast'
 import { translate } from '@/lib/i18n'
-import { loadAiConfig, saveAiConfig, type AiConfig } from '@/lib/aiConfigStore'
+import { loadAiConfig, saveAiConfig, watchAiConfig, type AiConfig } from '@/lib/aiConfigStore'
 
 // 加载 AI 配置供输入框展示；切换模型/思考等级时合并补丁并持久化，下一次请求即生效。
 export function useAiOrganizeConfig(open: boolean) {
@@ -12,19 +12,20 @@ export function useAiOrganizeConfig(open: boolean) {
   useEffect(() => {
     if (!open) return
     let active = true
-    const sync = () => {
-      void loadAiConfig()
-        .then(config => {
-          if (!active) return
-          aiConfigRef.current = config
-          setAiConfig(config)
-        })
-        .catch(() => {})
+    const update = (config: AiConfig) => {
+      if (!active) return
+      aiConfigRef.current = config
+      setAiConfig(config)
     }
+    const sync = () => {
+      void loadAiConfig().then(update)
+    }
+    const unlisten = watchAiConfig(update)
     sync()
     window.addEventListener('focus', sync)
     return () => {
       active = false
+      void unlisten.then(dispose => dispose())
       window.removeEventListener('focus', sync)
       aiConfigRef.current = null
       setAiConfig(null)

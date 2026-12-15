@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CliInstallCard } from './CliInstallCard'
+import { AiModelField } from './AiModelField'
+import { useAiModelDiscovery } from './useAiModelDiscovery'
 import { ShieldCheck } from 'lucide-react'
 import { translate, useI18n } from '@/lib/i18n'
 import { createAiOrganizeId } from '@/lib/aiOrganizeSessions'
@@ -29,6 +31,10 @@ export function AiSettingsPanel() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
+  const updateModels = (selection: Pick<AiConfig, 'model' | 'modelOptions'>) => {
+    setConfig(current => ({ ...current, ...selection }))
+  }
+  const discovery = useAiModelDiscovery(config, updateModels)
 
   useEffect(() => {
     void (async () => {
@@ -52,9 +58,12 @@ export function AiSettingsPanel() {
   }
 
   const updateProvider = (provider: AiConfig['provider']) => {
+    if (provider === config.provider) return
     setConfig(current => ({
       ...current,
       provider,
+      model: '',
+      modelOptions: [],
       baseUrl:
         current.baseUrl.trim() === getDefaultAiBaseUrl(current.provider)
           ? getDefaultAiBaseUrl(provider)
@@ -72,8 +81,7 @@ export function AiSettingsPanel() {
         apiKey: config.apiKey.trim(),
         enabled: isAiConfigReady(config),
       }
-      await saveAiConfig(next)
-      setConfig(next)
+      setConfig(await saveAiConfig(next))
       toast.success(translate('AI 配置已保存。'), {
         key: 'settings-ai',
         title: translate('AI 助手'),
@@ -163,7 +171,10 @@ export function AiSettingsPanel() {
             </label>
             <Input
               value={config.baseUrl}
-              onChange={e => updateField('baseUrl', e.target.value)}
+              onChange={event => {
+                const baseUrl = event.target.value
+                setConfig(current => ({ ...current, baseUrl, modelOptions: [] }))
+              }}
               placeholder={
                 config.provider === 'anthropic'
                   ? 'https://api.anthropic.com'
@@ -236,19 +247,12 @@ export function AiSettingsPanel() {
             </p>
           </div>
 
-          <div data-setting-id="ai-model" className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground/80">
-              {translate('模型名称')}
-            </label>
-            <Input
-              value={config.model}
-              onChange={e => updateField('model', e.target.value)}
-              placeholder="gpt-4o-mini"
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="off"
-            />
-          </div>
+          <AiModelField
+            config={config}
+            disabled={saving || testing}
+            onChange={updateModels}
+            {...discovery}
+          />
 
           <div data-setting-id="ai-custom-prompt" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
@@ -264,13 +268,16 @@ export function AiSettingsPanel() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => void handleSave()} disabled={saving || testing}>
+            <Button
+              onClick={() => void handleSave()}
+              disabled={saving || testing || discovery.fetching}
+            >
               {saving ? translate('保存中...') : translate('保存配置')}
             </Button>
             <Button
               variant="outline"
               onClick={() => void handleTest()}
-              disabled={saving || testing}
+              disabled={saving || testing || discovery.fetching}
             >
               {testing ? translate('测试中...') : translate('测试连接')}
             </Button>

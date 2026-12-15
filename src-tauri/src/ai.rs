@@ -1,5 +1,7 @@
 mod endpoint;
+mod models;
 mod transport;
+pub use models::*;
 pub use transport::*;
 
 use std::collections::HashMap;

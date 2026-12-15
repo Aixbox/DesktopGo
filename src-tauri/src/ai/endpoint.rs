@@ -37,6 +37,15 @@ pub(crate) fn normalize_responses_url(base_url: &str) -> Result<String, String> 
     normalize_endpoint_url(base_url, RESPONSES_PATH)
 }
 
+pub(crate) fn models_url(base_url: &str, anthropic: bool) -> Result<String, String> {
+    if anthropic {
+        let messages = normalize_anthropic_messages_url(base_url)?;
+        Ok(format!("{}models", messages.trim_end_matches("messages")))
+    } else {
+        normalize_endpoint_url(base_url, "models")
+    }
+}
+
 pub(crate) fn normalize_anthropic_messages_url(base_url: &str) -> Result<String, String> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -57,6 +66,23 @@ pub(crate) fn normalize_anthropic_messages_url(base_url: &str) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_listing_uses_the_same_gateway_prefix_as_inference() {
+        for suffix in ["/v1/", "/v1/responses", "/v1/chat/completions/"] {
+            assert_eq!(
+                models_url(&format!("https://gateway.example/api{suffix}"), false).unwrap(),
+                "https://gateway.example/api/v1/models"
+            );
+        }
+        for suffix in ["", "/v1/", "/v1/messages"] {
+            assert_eq!(
+                models_url(&format!("https://api.anthropic.com{suffix}"), true).unwrap(),
+                "https://api.anthropic.com/v1/models"
+            );
+        }
+        assert!(models_url("file:///etc", false).is_err());
+    }
 
     #[test]
     fn normalize_chat_url_appends_path() {

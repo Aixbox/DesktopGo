@@ -49,6 +49,7 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(findSettingsSearchResults('星夜篝火', 'zh')[0]?.setting.id, 'appearance-presets')
   assert.equal(findSettingsSearchResults('presets', 'en')[0]?.setting.id, 'appearance-presets')
   assert.equal(findSettingsSearchResults('CLI', 'zh')[0]?.setting.id, 'ai-cli')
+  assert.equal(findSettingsSearchResults('获取模型', 'zh')[0]?.setting.id, 'ai-model')
 
   const catalogIds = SETTINGS_SEARCH_CATALOG.flatMap(section =>
     section.settings.map(setting => setting.id)
@@ -66,6 +67,7 @@ test('settings search returns localized labels, owning pages, and stable targets
     '../../components/search/ShortcutUsageSettings.tsx',
     './IconManagerPanel.tsx',
     './AiSettingsPanel.tsx',
+    './AiModelField.tsx',
     './CliInstallCard.tsx',
     './LayoutLibraryPanel.tsx',
     './UpdatePanel.tsx',

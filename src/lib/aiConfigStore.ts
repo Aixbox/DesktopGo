@@ -31,11 +31,8 @@ export interface AiConfig {
   compatibleProtocol: AiCompatibleProtocol
   reasoningEffort: AiReasoningEffort
   enabled: boolean
-  /** 最近使用过的模型名，供整理面板输入框快速切换。 */
   modelOptions: string[]
 }
-
-const MAX_MODEL_OPTIONS = 8
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
   provider: 'openai',
@@ -65,7 +62,6 @@ const asModelOptions = (value: unknown): string[] => {
     if (typeof item !== 'string') continue
     const model = item.trim()
     if (model) seen.add(model)
-    if (seen.size >= MAX_MODEL_OPTIONS) break
   }
   return [...seen]
 }
@@ -84,7 +80,7 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
     provider,
     baseUrl: asString(source.baseUrl, DEFAULT_AI_CONFIG.baseUrl),
     apiKey: asString(source.apiKey, DEFAULT_AI_CONFIG.apiKey),
-    model: asString(source.model, DEFAULT_AI_CONFIG.model),
+    model: asString(source.model, DEFAULT_AI_CONFIG.model).trim(),
     customPrompt: asString(source.customPrompt, DEFAULT_AI_CONFIG.customPrompt),
     compatibleProtocol: asOption(
       source.compatibleProtocol,
@@ -110,26 +106,35 @@ export async function loadAiConfig(): Promise<AiConfig> {
   }
 }
 
-export async function saveAiConfig(config: unknown): Promise<void> {
+export async function saveAiConfig(config: unknown): Promise<AiConfig> {
   const normalized = normalizeAiConfig(config)
-  // 把当前模型记入可切换列表，输入框里才能在历史模型间来回切换。
-  if (normalized.model && !normalized.modelOptions.includes(normalized.model)) {
-    normalized.modelOptions = [normalized.model, ...normalized.modelOptions].slice(
-      0,
-      MAX_MODEL_OPTIONS
-    )
-  }
+  normalized.modelOptions = getAiModelOptions(normalized)
   await store.set(KEY, normalized)
   await store.save()
+  return normalized
 }
 
-/**
- * 返回输入框模型切换菜单的可选项：历史模型 + 当前模型去重。
- */
 export function getAiModelOptions(config: AiConfig): string[] {
   const model = config.model.trim()
   if (!model || config.modelOptions.includes(model)) return config.modelOptions
-  return [model, ...config.modelOptions].slice(0, MAX_MODEL_OPTIONS)
+  return [model, ...config.modelOptions]
+}
+
+export function mergeAiModels(config: AiConfig, fetched: string[]) {
+  const models = asModelOptions(fetched)
+  if (!models.length) return null
+  const current = config.model.trim()
+  const keepCurrent =
+    current &&
+    (current !== DEFAULT_AI_CONFIG.model ||
+      config.modelOptions.length > 0 ||
+      models.includes(current))
+  const model = keepCurrent ? current : models[0]
+  return { model, modelOptions: asModelOptions([model, ...config.modelOptions, ...models]) }
+}
+
+export function watchAiConfig(update: (config: AiConfig) => void) {
+  return store.onKeyChange(KEY, value => update(normalizeAiConfig(value)))
 }
 
 /**
