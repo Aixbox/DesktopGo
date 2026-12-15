@@ -288,6 +288,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         ai::list_ai_models,
         ai::pi_stream,
         agent::ai_preferences,
+        agent::memory::ai_memory,
         agent::ai_record_draft,
         get_builtin_icon_categories,
         ai_cancel,

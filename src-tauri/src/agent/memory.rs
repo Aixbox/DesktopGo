@@ -21,6 +21,8 @@ const MAX_NAMES_PER_GROUP: usize = 6;
 pub(crate) struct AgentMemory {
     #[serde(default)]
     pub runs: Vec<AgentRunRecord>,
+    #[serde(default)]
+    pub rules: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -175,7 +177,11 @@ pub(crate) fn mark_applied(
 }
 
 pub(crate) fn build_preference_summary(memory: &AgentMemory) -> Option<String> {
-    let mut lines = Vec::new();
+    let mut lines: Vec<_> = memory
+        .rules
+        .iter()
+        .map(|rule| format!("- 用户规则：{rule}"))
+        .collect();
     let applied_runs = memory
         .runs
         .iter()
@@ -235,6 +241,50 @@ pub(crate) fn trim_memory(memory: &mut AgentMemory) {
     }
 }
 
+fn update_memory(memory: &mut AgentMemory, action: &str, value: &str) -> Result<(), String> {
+    match action {
+        "read" => (),
+        "rules" => {
+            let rules: Vec<_> = value
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if rules.len() > 20 || rules.iter().any(|s| s.chars().count() > 200) {
+                return Err("最多 20 条规则，每条不超过 200 字。".into());
+            }
+            memory.rules = rules.into_iter().map(str::to_owned).collect();
+        }
+        "forget" => memory.runs.retain(|r| r.run_id != value),
+        "clear" => *memory = AgentMemory::default(),
+        _ => return Err("Unknown memory action".into()),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ai_memory(
+    window: tauri::Window,
+    action: String,
+    value: String,
+) -> Result<serde_json::Value, String> {
+    use tauri::Manager;
+    if window.label() != "ai" {
+        return Err("Open AI first".into());
+    }
+    let app = window.app_handle();
+    let mut memory = load_memory(app)?;
+    update_memory(&mut memory, &action, &value)?;
+    if action != "read" {
+        save_memory(app, &memory)?;
+    }
+    let runs: Vec<_> = memory.runs.iter().rev().map(|run| serde_json::json!({
+        "id": run.run_id, "applied": run.status == AgentRunStatus::Applied,
+        "at": run.updated_at, "folders": run.groups.iter().map(format_group_summary_label).collect::<Vec<_>>()
+    })).collect();
+    Ok(serde_json::json!({"rules": memory.rules, "runs": runs}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,7 +303,8 @@ mod tests {
 
     #[test]
     fn preference_summary_uses_applied_runs_only() {
-        let memory = AgentMemory {
+        let mut memory = AgentMemory {
+            rules: vec![],
             runs: vec![
                 AgentRunRecord {
                     run_id: "draft".to_string(),
@@ -283,11 +334,19 @@ mod tests {
         let summary = build_preference_summary(&memory).unwrap();
         assert!(summary.contains("开发工具"));
         assert!(!summary.contains("草稿"));
+        update_memory(&mut memory, "rules", "保留 Dock").unwrap();
+        update_memory(&mut memory, "forget", "applied").unwrap();
+        let summary = build_preference_summary(&memory).unwrap();
+        assert!(summary.contains("保留 Dock") && !summary.contains("开发工具"));
+        assert!(update_memory(&mut memory, "rules", &"x".repeat(201)).is_err());
+        update_memory(&mut memory, "clear", "").unwrap();
+        assert!(build_preference_summary(&memory).is_none());
     }
 
     #[test]
     fn trim_memory_keeps_recent_records() {
         let mut memory = AgentMemory {
+            rules: vec![],
             runs: (0..25)
                 .map(|index| AgentRunRecord {
                     run_id: format!("run-{index}"),

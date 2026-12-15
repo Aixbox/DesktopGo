@@ -30,6 +30,7 @@ export const EN_LAYOUT_LIBRARY_MESSAGES: Record<string, string> = {
   '加载布局库失败，请重试。': 'Failed to load the layout library. Please try again.',
   布局已不存在: 'This layout no longer exists',
   预览布局失败: 'Failed to preview the layout',
+  应用布局失败: 'Failed to apply the layout',
   恢复原布局失败: 'Failed to restore the previous layout',
   当前布局为空: 'The current layout is empty',
   '已应用布局。': 'Layout applied.',

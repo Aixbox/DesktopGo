@@ -1,85 +1,7 @@
-import { useState, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { Check, ChevronDown, Loader2 } from 'lucide-react'
+import { Check, ChevronRight, CircleAlert, Loader2, Wrench } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import type { AiToolCallRecord } from '@/lib/aiOrganizeSessions'
-
-interface ChatToolProps {
-  /** 卡片标题，如「已生成布局预览」。 */
-  title: string
-  /** 标题后的补充信息，如「3 个分组 · 21 个图标」。 */
-  meta?: string
-  /** true = 工具仍在执行，触发器显示旋转指示。 */
-  pending?: boolean
-  defaultExpanded?: boolean
-  children: ReactNode
-}
-
-/**
- * HeroUI ChatTool 风格的可折叠工具卡片：触发器一行（状态图标 + 标题 +
- * 摘要 + 展开箭头），展开后呈现工具产物（这里是布局预览）。
- */
-export function ChatTool({
-  title,
-  meta,
-  pending = false,
-  defaultExpanded = true,
-  children,
-}: ChatToolProps) {
-  const prefersReducedMotion = useReducedMotion()
-  const [expanded, setExpanded] = useState(defaultExpanded)
-
-  return (
-    <div className="mt-2 w-full overflow-hidden rounded-xl border border-border/80 bg-muted/25">
-      <button
-        type="button"
-        onClick={() => setExpanded(current => !current)}
-        aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-accent/50"
-      >
-        {pending ? (
-          <Loader2 className="accent-foreground h-3.5 w-3.5 shrink-0 animate-spin" />
-        ) : (
-          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/15">
-            <Check className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-300" />
-          </span>
-        )}
-        <span className="min-w-0 truncate text-xs font-medium text-foreground">{title}</span>
-        {meta ? (
-          <span className="min-w-0 truncate text-[11px] text-muted-foreground">{meta}</span>
-        ) : null}
-        <motion.span
-          className="ml-auto inline-flex shrink-0 text-muted-foreground"
-          animate={{ rotate: expanded ? 180 : 0 }}
-          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <ChevronDown className="h-3.5 w-3.5" />
-        </motion.span>
-      </button>
-      <AnimatePresence initial={false}>
-        {expanded ? (
-          <motion.div
-            key="chat-tool-content"
-            initial={prefersReducedMotion ? false : { height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={prefersReducedMotion ? undefined : { height: 0, opacity: 0 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="overflow-hidden"
-          >
-            <div className="border-t border-border/60 px-3 py-3">{children}</div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-const TOOL_LABELS: Record<string, string> = {
-  list_icons: '查看图标库',
-  icons_list: '查看图标库',
-  organize_icons: '整理图标',
-  get_icon_categories: '查看图标分类',
-}
+import { TOOL_LABELS } from './toolLabels'
 
 interface ChatToolRecordProps {
   record: AiToolCallRecord
@@ -87,36 +9,86 @@ interface ChatToolRecordProps {
   pending?: boolean
 }
 
-/**
- * 多轮 agent 循环里的单次工具调用行：折叠态显示工具名与状态，
- * 展开后是调用参数与执行结果。
- */
-export function ChatToolRecord({ record, pending = false }: ChatToolRecordProps) {
-  const label = TOOL_LABELS[record.name] ?? record.name
+function ToolStatus({ record, pending }: ChatToolRecordProps) {
+  const failed = record.state === 'error'
+  const Icon = pending ? Loader2 : failed ? CircleAlert : record.resultText ? Check : Wrench
   return (
-    <ChatTool title={translate(label)} pending={pending} defaultExpanded={false}>
-      <div className="space-y-1.5 text-[11px] leading-4">
-        {record.argsText ? (
+    <>
+      <Icon
+        aria-hidden="true"
+        className={`size-3.5 shrink-0 ${pending ? 'accent-foreground motion-safe:animate-spin' : ''}`}
+      />
+      <span className="min-w-0 truncate">
+        {translate(TOOL_LABELS[record.name] ?? (record.name || '工具调用'))}
+      </span>
+      {pending || failed ? (
+        <span className="shrink-0 text-[11px]">{translate(pending ? '进行中' : '失败')}</span>
+      ) : record.resultText ? (
+        <span className="sr-only">{translate('工具调用已完成')}</span>
+      ) : null}
+    </>
+  )
+}
+
+function failureReason(result?: string) {
+  if (!result?.trim()) return translate('这条记录未保存失败原因。')
+  try {
+    const detail = JSON.parse(result)
+    if (typeof detail?.error === 'string' && detail.error.trim()) return detail.error
+    if (detail?.ok === false && Object.keys(detail).length === 1)
+      return translate('工具未返回失败原因。')
+  } catch {
+    // Older calls can contain plain text instead of a structured tool result.
+  }
+  return result
+}
+
+/** Keep failed calls inspectable even when a legacy session only retained their status. */
+export function ChatToolRecord({ record, pending = false }: ChatToolRecordProps) {
+  const failed = record.state === 'error'
+  const row = `flex min-h-6 w-fit max-w-full items-center gap-1.5 text-xs leading-5 ${failed ? 'text-destructive' : 'text-muted-foreground'}`
+  const status = <ToolStatus record={record} pending={pending && !failed} />
+  if (!failed && !record.argsText && !record.resultText) return <div className={row}>{status}</div>
+
+  return (
+    <details className="group/tool min-w-0">
+      <summary
+        className={`${row} -ml-1 cursor-pointer list-none rounded px-1 transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden`}
+      >
+        {status}
+        <ChevronRight
+          aria-hidden="true"
+          className="size-3 shrink-0 motion-safe:transition-transform group-open/tool:rotate-90"
+        />
+      </summary>
+      <dl className="ml-[7px] mt-1 select-text space-y-2 border-l border-border py-1 pl-3 text-xs leading-5">
+        {failed && (
           <div>
-            <p className="font-medium text-muted-foreground">{translate('调用参数')}</p>
-            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all text-muted-foreground/85">
+            <dt className="text-muted-foreground">
+              {translate('失败原因')} · <code>{record.name}</code>
+            </dt>
+            <dd className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-destructive">
+              {failureReason(record.resultText)}
+            </dd>
+          </div>
+        )}
+        {record.argsText && (
+          <div>
+            <dt className="text-muted-foreground">{translate('调用参数')}</dt>
+            <dd className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all text-foreground/85">
               {record.argsText}
-            </p>
+            </dd>
           </div>
-        ) : null}
-        {record.resultText ? (
+        )}
+        {!failed && record.resultText && (
           <div>
-            <p className="font-medium text-muted-foreground">{translate('执行结果')}</p>
-            <p
-              className={`max-h-32 overflow-y-auto whitespace-pre-wrap break-all ${
-                record.state === 'error' ? 'text-red-600 dark:text-red-300' : 'text-foreground/80'
-              }`}
-            >
+            <dt className="text-muted-foreground">{translate('执行结果')}</dt>
+            <dd className="max-h-32 overflow-y-auto whitespace-pre-wrap break-all text-foreground/85">
               {record.resultText}
-            </p>
+            </dd>
           </div>
-        ) : null}
-      </div>
-    </ChatTool>
+        )}
+      </dl>
+    </details>
   )
 }

@@ -4,6 +4,7 @@ import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
 import { setLayoutHistoryPaused } from '../layout-library/layoutLibrary.ts'
 import { hydrateLayout, readLayoutStrict, writeLayout } from '../icon-grid/services/layoutStore.ts'
 import { organize } from './organizeService.ts'
+import { createPiTools } from './piTools.ts'
 
 const icons = ['one', 'two', 'three', 'four'].map(id => ({
   id,
@@ -23,8 +24,23 @@ for (const scope of ['paged', 'scroll']) {
       delete globalThis.window
     })
     const db = new Map()
+    const website = {
+      id: 'web',
+      name: 'Example',
+      path: 'example.url',
+      target_path: 'https://example.org/',
+      item_type: 'website',
+    }
+    let created = false
     let writes = 0
     mockIPC((command, args) => {
+      if (command === 'extract_website_icon')
+        return { url: args.url, title: 'Example', icon_base64: '' }
+      if (command === 'create_icon_entry') {
+        created = true
+        return { imported_count: 1 }
+      }
+      if (command === 'get_icons') return { changed: [...icons, website] }
       if (command === 'get_layout_payload') return db.get(args.key) ?? null
       if (command === 'set_layout_payload') {
         writes++
@@ -38,6 +54,10 @@ for (const scope of ['paged', 'scroll']) {
     const environment = {
       current: () => current,
       showPreview: preview => previews.push(preview),
+      currentPreview: id => {
+        if (id !== String(previews.length)) throw new Error('预览已取消。')
+        return previews.at(-1)
+      },
       refresh: () => refreshes++,
       defaultScrollGroupName: index => `Grid ${index}`,
     }
@@ -79,6 +99,7 @@ for (const scope of ['paged', 'scroll']) {
       websites: [{ url: 'https://example.org', placement: 'grid', display_name: 'Example' }],
     })
     assert.equal(previews[2].icons.at(-1).name, 'Example')
+    assert.equal(created, false)
     assert.equal(current.icons.length, 4)
     assert.equal(writes, previousWrites)
     assert.deepEqual(await readLayoutStrict(scope), baseline)
@@ -99,8 +120,129 @@ for (const scope of ['paged', 'scroll']) {
     assert.equal(refreshes, 2)
     await assert.rejects(run('restore', { planId }), /expired/)
     const snapshot = await run('snapshot')
-    await run('commit', { version: snapshot.version, groups })
-    assert.equal((await run('get')).folders[0].name, '工具')
+    const agent = createPiTools({
+      signal: new AbortController().signal,
+      load: async () => snapshot,
+    })
+    const call = (name, args) => agent.tools.find(tool => tool.name === name).execute(name, args)
+    await call('organize_icons', { groups })
+    const folderId = `folder:${agent.result().draft.layout.items[0].id}`
+    await call('move_folder', { folder: folderId, page: scope === 'paged' ? 2 : 1, position: 2 })
+    await call('compact_layout', {})
+    const draft = agent.result().draft
+    await run('showPreview', { version: draft.version, layout: draft.layout })
+    const latest = previews.at(-1).layout
+    assert.equal(scope === 'scroll' ? latest.scrollGroups[0].itemIds[0] : latest.slots[0], folderId)
+    assert.deepEqual((await readLayoutStrict(scope)).items, baseline.items)
+    latest.items[0].children.reverse()
+    if (scope === 'scroll') latest.scrollGroups[0].itemIds = ['three', folderId]
+    else latest.slots = ['three', folderId, ...Array(10).fill(null)]
+    const visible = await run('snapshot', { previewId: '4' })
+    assert.deepEqual(visible.layout.items[0].children, ['one', 'two'])
+    assert.equal(visible.previewId, '4')
+    assert.deepEqual((await run('snapshot')).layout.items, baseline.items)
+    await assert.rejects(run('commit', { version: snapshot.version, previewId: '1' }), /预览已取消/)
+    assert.deepEqual((await readLayoutStrict(scope)).items, baseline.items)
+    const result = await run('commit', { version: snapshot.version, previewId: '4' })
+    assert.deepEqual(result.groups[0].icon_keys, ['one', 'two'])
+    const saved = await run('get')
+    assert.equal(saved.folders[0].name, '工具')
+    assert.deepEqual(saved.folders[0].keys, ['one', 'two'])
+    assert.deepEqual(scope === 'scroll' ? saved.grids[0].itemIds : saved.slots.slice(0, 2), [
+      'three',
+      folderId,
+    ])
     assert.equal(refreshes, 3)
+    const withSite = await run('snapshot')
+    await run('showPreview', {
+      version: withSite.version,
+      groups: [],
+      websites: [{ url: website.target_path, placement: 'grid', display_name: website.name }],
+    })
+    const { layout, icons: draftIcons } = previews.at(-1)
+    const key = draftIcons.at(-1).id
+    layout.items = layout.items.filter(item => item.key !== key)
+    layout.items[0].children.unshift(key)
+    layout.slots = layout.slots.map(item => (item === key ? null : item))
+    for (const grid of layout.scrollGroups ?? [])
+      grid.itemIds = grid.itemIds.filter(item => item !== key)
+    await run('commit', { version: withSite.version, previewId: '5' })
+    assert.equal(created, true)
+    const committed = await readLayoutStrict(scope)
+    assert.deepEqual(committed.items[0].children, ['web', 'one', 'two'])
+    assert.equal(JSON.stringify(committed).includes(key), false)
   })
 }
+
+test('both the four-zone gutters and a folder-only home survive preview, commit and reload', async context => {
+  globalThis.window = { crypto: globalThis.crypto }
+  setLayoutHistoryPaused(true)
+  context.after(() => {
+    setLayoutHistoryPaused(false)
+    clearMocks()
+    delete globalThis.window
+  })
+  const db = new Map()
+  mockIPC((command, args) => {
+    if (command === 'get_layout_payload') return db.get(args.key) ?? null
+    if (command === 'set_layout_payload') return void db.set(args.key, args.payload)
+    throw new Error(command)
+  })
+  const catalog = Array.from({ length: 31 }, (_, i) => ({
+    ...icons[0],
+    id: `key-${i}`,
+    name: `App ${i}`,
+  }))
+  const slots = Array(72).fill(null)
+  slots.splice(0, 30, ...catalog.slice(0, 30).map(icon => icon.id))
+  await writeLayout(
+    hydrateLayout(catalog, null).items,
+    slots,
+    ['key-30'],
+    72,
+    12,
+    'grid',
+    undefined,
+    'paged'
+  )
+  let preview
+  const run = (action, input = {}) =>
+    organize(
+      { action, input },
+      {
+        current: () => ({ launchpadGridViewMode: 'paged', icons: catalog, customNames: {} }),
+        showPreview: next => {
+          preview = next
+        },
+        currentPreview: () => preview,
+        refresh: () => {},
+      }
+    )
+  for (const style of ['zones', 'folders_only']) {
+    const snapshot = await run('snapshot')
+    const state = createPiTools({
+      signal: new AbortController().signal,
+      load: async () => snapshot,
+    })
+    const call = async (name, args = {}) =>
+      (await state.tools.find(t => t.name === name).execute(name, args)).details
+    if (style === 'zones')
+      await call('organize_icons', {
+        groups: Array.from({ length: 9 }, (_, i) => ({
+          folder_name: `分类${i}`,
+          icon_keys: [`i${i * 2 + 1}`, `i${i * 2 + 2}`],
+        })),
+      })
+    const result = await call('arrange_layout', { style })
+    const draft = state.result().draft
+    await run('showPreview', draft)
+    assert.deepEqual(preview.layout.slots, draft.layout.slots)
+    assert.deepEqual((await readLayoutStrict('paged')).slots, snapshot.layout.slots)
+    await run('commit', { version: draft.version, previewId: 'preview' })
+    const saved = await readLayoutStrict('paged')
+    assert.deepEqual(saved.slots, draft.layout.slots)
+    assert.deepEqual(saved.dockKeys, ['key-30'])
+    assert.equal(result.home.foldersOnly, style === 'folders_only')
+    assert.equal(result.home.icons, style === 'folders_only' ? 0 : 12)
+  }
+})

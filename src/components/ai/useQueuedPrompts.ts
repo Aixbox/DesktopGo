@@ -1,30 +1,42 @@
 import { useCallback, useRef, useState } from 'react'
 
-export function useQueuedPrompts<T>(dispatchItem: (item: T) => Promise<void>) {
+// One consumer per panel. No automatic follow-up after an interruption, and a
+// cancelled task must never drain a later conversation's queue.
+export function useQueuedPrompts<T>(dispatch: (item: T) => Promise<boolean>) {
   const [items, setItems] = useState<T[]>([])
-  const itemsRef = useRef<T[]>([])
-
-  const replace = useCallback((nextItems: T[]) => {
-    itemsRef.current = nextItems
-    setItems(nextItems)
+  const queue = useRef<T[]>([])
+  const executing = useRef(false)
+  const clear = useCallback(() => {
+    queue.current = []
+    setItems([])
   }, [])
-
+  const drain = useCallback(
+    async (initial?: () => Promise<boolean>) => {
+      if (executing.current) return
+      executing.current = true
+      try {
+        if (initial && !(await initial())) return
+        while (queue.current.length) {
+          const [next, ...rest] = queue.current
+          queue.current = rest
+          setItems(rest)
+          if (!(await dispatch(next))) return
+        }
+      } finally {
+        executing.current = false
+      }
+    },
+    [dispatch]
+  )
   const enqueue = useCallback(
     (item: T) => {
-      replace([...itemsRef.current, item])
+      if (queue.current.length >= 10) return false
+      queue.current = [...queue.current, item]
+      setItems(queue.current)
+      void drain()
+      return true
     },
-    [replace]
+    [drain]
   )
-
-  const drain = useCallback(async () => {
-    while (itemsRef.current.length > 0) {
-      const [nextItem, ...remainingItems] = itemsRef.current
-      replace(remainingItems)
-      await dispatchItem(nextItem)
-    }
-  }, [dispatchItem, replace])
-
-  const clear = useCallback(() => replace([]), [replace])
-
-  return { items, enqueue, drain, clear }
+  return { items, enqueue, clear, drain }
 }

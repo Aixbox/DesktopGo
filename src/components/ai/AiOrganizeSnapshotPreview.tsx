@@ -10,24 +10,15 @@ import {
   DESKTOP_FOLDER_SURFACE_CLASS,
   scaledRadius,
 } from '@/components/icon-grid/views/folderVisualPolicy'
-import {
-  formatSessionTime,
-  type AiOrganizePhase,
-  type EditableAiGroup,
-} from './aiOrganizePanelModel'
+import type { EditableAiGroup } from './aiOrganizePanelModel'
 
-interface AiOrganizeSnapshotPreviewProps {
+export interface AiOrganizeSnapshotPreviewProps {
   snapshot: AiOrganizeSnapshot
-  snapshotIndex: number
-  activeSnapshotId: string | null
-  editingSnapshotId: string | null
+  isActive: boolean
+  canEdit: boolean
   groups: EditableAiGroup[]
-  phase: AiOrganizePhase
   iconByKey: Map<string, DesktopIcon>
   resolveIconName: (key: string) => string
-  onPreviewSnapshot: (snapshot: AiOrganizeSnapshot) => void
-  onInsertEditCommand: (snapshot: AiOrganizeSnapshot) => void | Promise<void>
-  onExitEditSnapshot: (snapshotId: string) => void
   onRenameGroup: (groupId: string, name: string) => void
   onDropGroup: (groupId: string) => void
   onRemoveIcon: (groupId: string, key: string) => void
@@ -101,25 +92,18 @@ function AiFolderGridPreview({ group, iconByKey }: AiFolderGridPreviewProps) {
   )
 }
 
-// 整理结果在对话里的呈现：分组列表即正文，版本/时间/操作收进底部一行。
 export function AiOrganizeSnapshotPreview({
   snapshot,
-  snapshotIndex,
-  activeSnapshotId,
-  editingSnapshotId,
+  isActive,
+  canEdit,
   groups,
-  phase,
   iconByKey,
   resolveIconName,
-  onPreviewSnapshot,
-  onInsertEditCommand,
-  onExitEditSnapshot,
   onRenameGroup,
   onDropGroup,
   onRemoveIcon,
 }: AiOrganizeSnapshotPreviewProps) {
-  const isActiveSnapshot = snapshot.id === activeSnapshotId
-  const previewGroups: EditableAiGroup[] = isActiveSnapshot
+  const previewGroups: EditableAiGroup[] = isActive
     ? groups
     : snapshot.groups.map((group, index) => ({
         id: `snapshot-${snapshot.id}-${index}`,
@@ -127,11 +111,8 @@ export function AiOrganizeSnapshotPreview({
         iconKeys: group.icon_keys,
         folderSize: normalizeAiFolderSize(group.folder_size, group.icon_keys.length),
       }))
-  const previewDisabled = phase === 'loading' || phase === 'applying'
-  const isEditingSnapshot = isActiveSnapshot && editingSnapshotId === snapshot.id
-  const canEdit = isEditingSnapshot && !previewDisabled
 
-  if (previewGroups.length === 0 && !snapshot.websiteAdditions?.length) {
+  if (previewGroups.length === 0 && !snapshot.websiteAdditions?.length && !snapshot.layout) {
     return (
       <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
         {translate('这次没有生成可用分组。')}
@@ -146,6 +127,11 @@ export function AiOrganizeSnapshotPreview({
 
   return (
     <div className="w-full">
+      {snapshot.layout && previewGroups.length === 0 && !snapshot.websiteAdditions?.length && (
+        <p className="text-xs text-muted-foreground">
+          {translate('已调整图标位置，可在启动台查看。')}
+        </p>
+      )}
       {previewGroups.length > 0 && ungroupedIconCount > 0 ? (
         <p className="mb-2.5 text-[11px] text-muted-foreground">
           {translate('未整理 {count} 个图标', { count: ungroupedIconCount })}
@@ -234,50 +220,6 @@ export function AiOrganizeSnapshotPreview({
           ))}
         </div>
       ) : null}
-
-      <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-foreground">
-        <span className="min-w-0 truncate">
-          {translate('第 {index} 版', { index: snapshotIndex + 1 })} ·{' '}
-          {formatSessionTime(snapshot.createdAt)}
-        </span>
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {!isActiveSnapshot && (
-            <button
-              type="button"
-              onClick={() => onPreviewSnapshot(snapshot)}
-              disabled={previewDisabled}
-              className="rounded-button px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {translate('在启动台预览')}
-            </button>
-          )}
-          {isEditingSnapshot ? (
-            <>
-              <span className="accent-foreground rounded-button bg-primary/10 px-2.5 py-1">
-                {translate('修改中')}
-              </span>
-              <button
-                type="button"
-                onClick={() => onExitEditSnapshot(snapshot.id)}
-                disabled={previewDisabled}
-                className="rounded-button px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {translate('退出修改')}
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onInsertEditCommand(snapshot)}
-              disabled={previewDisabled}
-              title={translate('将此布局加入修改上下文')}
-              className="accent-tonal rounded-button px-2.5 py-1 font-medium transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {translate('修改布局')}
-            </button>
-          )}
-        </span>
-      </div>
     </div>
   )
 }

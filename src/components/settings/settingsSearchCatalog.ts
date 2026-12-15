@@ -385,7 +385,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'ai-custom-prompt',
         label: '自定义分类提示词',
         englishLabel: 'Custom classification prompt',
-        keywords: ['分类规则', '文件夹', '指令', 'prompt'],
+        keywords: ['分类规则', '文件夹', '指令', '系统提示词', 'system prompt'],
       },
       {
         id: 'ai-category-knowledge',
