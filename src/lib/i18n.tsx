@@ -525,6 +525,7 @@ const EN_MESSAGES: Record<string, string> = {
   把图标拖到这里导入: 'Drop icons here to import',
   '从桌面或资源管理器把应用、快捷方式或文件拖进窗口即可导入，也可以手动添加。':
     'Drag apps, shortcuts, or files from the desktop or File Explorer into the window to import them, or add them manually.',
+  '正在打开 {name}…': 'Opening {name}…',
   启动失败: 'Launch failed',
   '无法打开所选项目，请检查目标是否仍然可用。':
     'Could not open the selected item. Check that the target is still available.',

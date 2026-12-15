@@ -35,6 +35,27 @@ let libraryRevision: string | undefined
 let lastValidatedAt = 0
 const REVALIDATE_MS = 60_000
 
+type AppLaunchListener = (name: string, request: Promise<void>) => void
+const appLaunchListeners = new Set<AppLaunchListener>()
+
+export function subscribeToAppLaunch(listener: AppLaunchListener) {
+  appLaunchListeners.add(listener)
+  return () => {
+    appLaunchListeners.delete(listener)
+  }
+}
+
+async function openApp(path: string) {
+  await invoke('toggle_window')
+  try {
+    await invoke('launch_app', { path })
+  } catch (error) {
+    console.error('Failed to launch app:', error)
+    await invoke('activate_main_window').catch(() => {})
+    throw error
+  }
+}
+
 const resolveSelectableIconKeySet = (icons: DesktopIcon[]) =>
   new Set(icons.map(icon => buildIconSelectionKey(icon)))
 
@@ -185,16 +206,16 @@ export const useIconStore = create<IconStore>((set, get) => ({
       icon => icon.path.trim().toLocaleLowerCase() === normalizedPath
     )
     if (invalidIcon) throw new Error('Cannot open an invalid icon')
-    // 先收起启动台再启动：唤起已在运行的程序要等它的窗口出来，让启动台一直盖在前面会显得很慢。
-    await invoke('toggle_window')
-    try {
-      await invoke('launch_app', { path })
-    } catch (e) {
-      console.error('Failed to launch app:', e)
-      // 启动失败要让用户看到提示，把启动台拉回来。
-      await invoke('activate_main_window').catch(() => {})
-      throw e
+    const request = openApp(path)
+    if (appLaunchListeners.size) {
+      const { icons, customNames } = get()
+      const icon = icons.find(item => item.path === path)
+      if (icon) {
+        const name = customNames[icon.path] ?? icon.name
+        appLaunchListeners.forEach(listener => listener(name, request))
+      }
     }
+    return request
   },
 
   setIconSize: (size: IconSize) => {

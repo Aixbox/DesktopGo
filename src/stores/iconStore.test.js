@@ -44,7 +44,7 @@ function assertStateEqual(actual, expected) {
 
 function createStoreHarness(handlers = {}) {
   const calls = []
-  const { useIconStore: store } = loadModule({
+  const { useIconStore: store, subscribeToAppLaunch } = loadModule({
     zustand: { create },
     '@tauri-apps/api/core': {
       invoke: (command, args) => {
@@ -69,7 +69,7 @@ function createStoreHarness(handlers = {}) {
       saveCustomNames: async () => {},
     },
   })
-  return { store, calls }
+  return { store, calls, subscribeToAppLaunch }
 }
 
 function loadModule(modules) {
@@ -88,6 +88,40 @@ function loadModule(modules) {
   })
   return exports
 }
+
+test('launch feedback uses the displayed name before the window operation finishes', async () => {
+  const toggle = deferred()
+  const { store, calls, subscribeToAppLaunch } = createStoreHarness({
+    toggle_window: () => toggle.promise,
+  })
+  store.setState({ icons: [icon], customNames: { [icon.path]: '编辑器' } })
+  const events = []
+  const unsubscribe = subscribeToAppLaunch((name, request) => events.push({ name, request }))
+  const launch = store.getState().launchApp(icon.path)
+  assert.equal(events[0].name, '编辑器')
+  assert.deepEqual(
+    calls.map(call => call.command),
+    ['toggle_window']
+  )
+  toggle.resolve()
+  await Promise.all([events[0].request, launch])
+  assertStateEqual(calls[1], { command: 'launch_app', args: { path: icon.path } })
+
+  unsubscribe()
+  await store.getState().launchApp(icon.path)
+  assert.equal(events.length, 1)
+})
+
+test('invalid icons and paths outside the library do not announce an icon launch', async () => {
+  const { store, calls, subscribeToAppLaunch } = createStoreHarness()
+  store.setState({ icons: [icon], invalidIcons: { [icon.id]: invalidIcon } })
+  const names = []
+  subscribeToAppLaunch(name => names.push(name))
+  await assert.rejects(store.getState().launchApp(icon.path), /invalid icon/)
+  assert.equal(calls.length, 0)
+  await store.getState().launchApp('C:\\Documents\\report.txt')
+  assert.deepEqual(names, [])
+})
 
 test('fetch keeps the invalid snapshot visible until the successful background scan replaces it', async () => {
   const iconsRequest = deferred()

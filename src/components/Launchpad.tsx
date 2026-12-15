@@ -23,6 +23,7 @@ import {
 } from '@/components/search/searchNavigation'
 import { LaunchpadContextMenuContent } from '@/components/launchpad/LaunchpadContextMenuContent'
 import { LaunchpadIconImportLayer } from '@/components/launchpad/LaunchpadIconImportLayer'
+import { AppLaunchStatus } from '@/components/launchpad/AppLaunchStatus'
 import { LaunchpadWindowControls } from '@/components/launchpad/LaunchpadWindowControls'
 import { LaunchpadAiOrganizePane } from '@/components/launchpad/LaunchpadAiOrganizePane'
 import { LaunchpadAiOrganizeToolbar } from '@/components/launchpad/LaunchpadAiOrganizeToolbar'
@@ -729,6 +730,7 @@ export function Launchpad() {
                   : { flex: '1 1 0%' }
               }
             >
+              {desktopTileEnabled ? <AppLaunchStatus /> : null}
               <div
                 data-search-placeholder
                 className={`launchpad-search-shell absolute inset-x-0 top-6 z-40 mx-auto w-full max-w-2xl px-6 transition-opacity ${
