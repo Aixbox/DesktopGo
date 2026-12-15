@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { Crop, ImagePlus, LoaderCircle, RotateCcw, Trash2 } from 'lucide-react'
+import { Crop, ImagePlus, LoaderCircle, Monitor, Moon, RotateCcw, Sun, Trash2 } from 'lucide-react'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import {
   BACKGROUND_BLUR_MAX,
@@ -15,18 +15,23 @@ import {
   MAX_BACKGROUND_FILE_BYTES,
   THEME_ACCENT_PRESETS,
   applyAppearance,
-  backgroundBlurToPixels,
   clampCropAspect,
   clearBackgroundOriginal,
-  getSavedAppearance,
-  loadBackgroundOriginal,
   normalizeThemeAccentColor,
   prepareLaunchpadBackgroundFromBlob,
   saveBackgroundOriginal,
-  type AppearanceSettings,
   type BackgroundImageErrorCode,
   type ForegroundTone,
 } from '@/lib/appearance'
+import { matchesAppearance, type AppearanceProfile } from '@/lib/appearancePresets'
+import {
+  getCropOriginal,
+  getOriginalAppearance,
+  loadAppearanceProfile,
+  saveAppearancePreset,
+} from '@/lib/appearancePresetStore'
+import { THEME_MODE_SYNC_EVENT, applyTheme, saveTheme } from '@/lib/theme'
+import type { ThemeMode } from '@/types'
 import { getSetting, setSetting } from '@/lib/settingsStore'
 import { DEFAULT_FOLDER_MATERIAL, type FolderMaterial } from '@/lib/folderMaterialPolicy'
 import { translate } from '@/lib/i18n'
@@ -43,6 +48,7 @@ import {
 import { useToast } from '@/components/ui/toast'
 import { WallpaperGallery } from '@/components/settings/WallpaperGallery'
 import { BackgroundCropDialog } from '@/components/settings/BackgroundCropDialog'
+import { AppearanceBackdrop, AppearancePresetPicker } from './AppearancePresetPicker'
 
 const BACKGROUND_ERROR_MESSAGES: Record<BackgroundImageErrorCode, string> = {
   format: '请选择 JPG、PNG 或 WebP 图片。',
@@ -77,7 +83,9 @@ async function persistSettingWithVerify(key: ToneSettingKey, value: ForegroundTo
 }
 
 export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettingsCardsProps) {
-  const [appearance, setAppearance] = useState<AppearanceSettings>({
+  const [appearance, setAppearance] = useState<AppearanceProfile>({
+    themeMode: 'system',
+    backgroundSource: '',
     accentColor: DEFAULT_THEME_ACCENT_COLOR,
     folderMaterial: DEFAULT_FOLDER_MATERIAL,
     backgroundImage: '',
@@ -90,7 +98,10 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   const [isSavingFolderMaterial, setIsSavingFolderMaterial] = useState(false)
   const folderMaterialSaveRef = useRef(false)
   const [isProcessingBackground, setIsProcessingBackground] = useState(false)
-  const [backgroundSource, setBackgroundSource] = useState('')
+  const [original, setOriginal] = useState<AppearanceProfile | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [savingPreset, setSavingPreset] = useState(false)
   const [cropSource, setCropSource] = useState('')
   const [cropSourceKind, setCropSourceKind] = useState<'original' | 'compressed'>('original')
   const [cropAspect, setCropAspect] = useState(16 / 9)
@@ -118,17 +129,43 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   )
 
   useEffect(() => {
-    void Promise.all([getSavedAppearance(), getSetting('autoExtractThemeColor')])
-      .then(([savedAppearance, savedAutoExtract]) => {
+    let disposed = false
+    void Promise.all([loadAppearanceProfile(), getSetting('autoExtractThemeColor')])
+      .then(async ([savedAppearance, savedAutoExtract]) => {
+        if (disposed) return
         appearanceRef.current = savedAppearance
         setAppearance(savedAppearance)
         setAutoExtractThemeColor(savedAutoExtract)
+        applyTheme(savedAppearance.themeMode)
         applyAppearance(savedAppearance)
+        const savedOriginal = await getOriginalAppearance(savedAppearance)
+        if (!disposed) setOriginal(savedOriginal)
       })
-      .catch(error => console.error('Failed to load appearance settings:', error))
+      .catch(error => {
+        console.error('Failed to load appearance settings:', error)
+        if (!disposed) setLoadFailed(true)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [loadAttempt])
+
+  useEffect(() => {
+    const handleThemeModeSync = (event: Event) => {
+      const nextMode = (event as CustomEvent<{ mode?: ThemeMode }>).detail?.mode
+      if (!nextMode || nextMode === appearanceRef.current.themeMode) return
+      const next = { ...appearanceRef.current, themeMode: nextMode }
+      appearanceRef.current = next
+      setAppearance(next)
+    }
+    window.addEventListener(THEME_MODE_SYNC_EVENT, handleThemeModeSync)
+    return () => window.removeEventListener(THEME_MODE_SYNC_EVENT, handleThemeModeSync)
   }, [])
 
-  const applyLocally = (nextAppearance: AppearanceSettings) => {
+  const applyLocally = (nextAppearance: AppearanceProfile) => {
+    if (nextAppearance.themeMode !== appearanceRef.current.themeMode) {
+      applyTheme(nextAppearance.themeMode)
+    }
     appearanceRef.current = nextAppearance
     setAppearance(nextAppearance)
     applyAppearance(nextAppearance)
@@ -138,6 +175,42 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
     void Promise.resolve(onAppearanceChange()).catch(error => {
       console.error('Failed to sync main window appearance:', error)
     })
+  }
+
+  const handlePreset = async (next: AppearanceProfile) => {
+    const previous = appearanceRef.current
+    if (savingPreset || !original || matchesAppearance(previous, next)) return
+    if (tuningCommitTimerRef.current !== null) {
+      window.clearTimeout(tuningCommitTimerRef.current)
+      tuningCommitTimerRef.current = null
+    }
+    setSavingPreset(true)
+    applyLocally(next)
+    try {
+      await saveAppearancePreset(next, previous)
+    } catch (error) {
+      console.error('Failed to apply appearance preset:', error)
+      applyLocally(previous)
+      toast.error(translate('外观预设应用失败，请重试。'), { key: 'appearance-preset' })
+    } finally {
+      setSavingPreset(false)
+      syncMainWindow()
+    }
+  }
+
+  const handleThemeMode = async (themeMode: ThemeMode) => {
+    const previous = appearanceRef.current.themeMode
+    if (previous === themeMode) return
+    applyLocally({ ...appearanceRef.current, themeMode })
+    try {
+      await saveTheme(themeMode)
+      syncMainWindow()
+    } catch (error) {
+      applyLocally({ ...appearanceRef.current, themeMode: previous })
+      toast.error(translate('保存设置失败：{error}', { error: String(error) }), {
+        key: 'settings-theme-mode',
+      })
+    }
   }
 
   const handleAccentColor = (value: string) => {
@@ -241,6 +314,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
     const nextAppearance = {
       ...appearance,
       backgroundImage: prepared.dataUri,
+      backgroundSource: source,
       accentColor:
         autoExtractThemeColor && prepared.accentColor
           ? prepared.accentColor
@@ -254,7 +328,6 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
         setSetting('themeAccentColor', nextAppearance.accentColor),
         setSetting('launchpadBackgroundSource', source),
       ])
-      setBackgroundSource(source)
       syncMainWindow()
       toast.success(
         translate(
@@ -269,7 +342,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
       const rollbackResults = await Promise.allSettled([
         setSetting('launchpadBackgroundImage', previousAppearance.backgroundImage),
         setSetting('themeAccentColor', previousAppearance.accentColor),
-        setSetting('launchpadBackgroundSource', backgroundSource),
+        setSetting('launchpadBackgroundSource', previousAppearance.backgroundSource),
       ])
       if (rollbackResults.some(result => result.status === 'rejected')) {
         console.error('Failed to fully rollback appearance settings:', rollbackResults)
@@ -345,9 +418,9 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
     let source = appearance.backgroundImage
     let sourceKind: 'original' | 'compressed' = 'compressed'
     try {
-      const original = await loadBackgroundOriginal()
-      if (original) {
-        source = original
+      const cropOriginal = await getCropOriginal(source, original)
+      if (cropOriginal) {
+        source = cropOriginal
         sourceKind = 'original'
       }
     } catch (error) {
@@ -371,13 +444,16 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
     const prepared = await prepareLaunchpadBackgroundFromBlob(blob)
     await commitBackgroundUpdate(prepared, 'custom')
     // 背景落盘成功后再保存原图；保存失败只影响之后能否无损重取景，不回滚背景。
-    const original = cropOriginalRef.current
-    if (original) {
-      try {
-        await saveBackgroundOriginal(original.blob)
-      } catch (error) {
-        warnOriginalSaveFailure(error)
+    try {
+      if (cropOriginalRef.current) {
+        await saveBackgroundOriginal(cropOriginalRef.current.blob)
+      } else if (cropSourceKind === 'original' && cropSource) {
+        const response = await fetch(cropSource)
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        await saveBackgroundOriginal(await response.blob())
       }
+    } catch (error) {
+      warnOriginalSaveFailure(error)
     }
   }
 
@@ -422,14 +498,13 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   const handleRemoveBackground = () => {
     if (!appearance.backgroundImage) return
     const previousAppearance = appearance
-    const nextAppearance = { ...appearance, backgroundImage: '' }
+    const nextAppearance = { ...appearance, backgroundImage: '', backgroundSource: '' }
     applyLocally(nextAppearance)
     void Promise.all([
       setSetting('launchpadBackgroundImage', ''),
       setSetting('launchpadBackgroundSource', ''),
     ])
       .then(() => {
-        setBackgroundSource('')
         void clearBackgroundOriginal().catch(error => {
           console.error('Failed to clear background original:', error)
         })
@@ -446,7 +521,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   }
 
   // 滑杆会连续触发，本地即时预览、落盘与主窗同步做防抖。
-  const scheduleTuningCommit = (next: AppearanceSettings) => {
+  const scheduleTuningCommit = (next: AppearanceProfile) => {
     if (tuningCommitTimerRef.current !== null) window.clearTimeout(tuningCommitTimerRef.current)
     tuningCommitTimerRef.current = window.setTimeout(() => {
       tuningCommitTimerRef.current = null
@@ -488,11 +563,64 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   }
 
   // 蒙版与模糊只作用于自定义背景，没有背景图时保留控件但禁用，避免布局跳动。
-  const isTuningDisabled = !appearance.backgroundImage || isProcessingBackground
-  const previewBlurPixels = backgroundBlurToPixels(appearance.backgroundBlur)
+  const isTuningDisabled = !appearance.backgroundImage || isProcessingBackground || savingPreset
 
-  return (
-    <>
+  const presetCard = (
+    <SettingCard
+      settingId="appearance-presets"
+      label={translate('外观预设')}
+      desc={translate('选择预设即可应用。选择「原有外观」可恢复首次保存的设置。')}
+    >
+      {original ? (
+        <AppearancePresetPicker
+          original={original}
+          current={appearance}
+          disabled={isProcessingBackground || isSavingFolderMaterial || Boolean(cropSource)}
+          saving={savingPreset}
+          onSelect={handlePreset}
+        />
+      ) : loadFailed ? (
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          {translate('无法保存原有外观，暂时不能切换预设。')}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoadFailed(false)
+              setLoadAttempt(attempt => attempt + 1)
+            }}
+          >
+            {translate('重试')}
+          </Button>
+        </div>
+      ) : (
+        <LoaderCircle
+          aria-label={translate('Loading...')}
+          className="size-4 motion-safe:animate-spin"
+        />
+      )}
+    </SettingCard>
+  )
+
+  const manualSettings = (
+    <fieldset
+      disabled={savingPreset || (!original && !loadFailed)}
+      className="min-w-0 divide-y divide-border/70"
+    >
+      <SettingCard settingId="theme-mode" label={translate('主题模式')}>
+        <SegmentedControl<ThemeMode>
+          ariaLabel={translate('主题模式')}
+          options={[
+            { value: 'system', label: translate('跟随系统'), icon: <Monitor className="size-4" /> },
+            { value: 'dark', label: translate('深色模式'), icon: <Moon className="size-4" /> },
+            { value: 'light', label: translate('浅色模式'), icon: <Sun className="size-4" /> },
+          ]}
+          value={appearance.themeMode}
+          onChange={handleThemeMode}
+        />
+      </SettingCard>
+
       <SettingCard
         settingId="accent-color"
         label={translate('主题色')}
@@ -598,39 +726,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
       >
         <div className="relative aspect-video w-full max-w-sm overflow-hidden rounded-card border border-border/80 bg-muted">
           {appearance.backgroundImage ? (
-            <>
-              {/* 垫底层：出血 3 倍预览半径，垫住取景层的 blur 边缘渐隐（同主渲染），
-                  由外层 overflow-hidden 裁掉出血部分。 */}
-              <div
-                className="absolute inset-0"
-                style={{
-                  inset: `-${(previewBlurPixels / 4) * 3}px`,
-                  backgroundImage: `url("${appearance.backgroundImage}")`,
-                  backgroundPosition: 'center',
-                  backgroundSize: 'cover',
-                  filter: `blur(${previewBlurPixels / 4}px)`,
-                }}
-              />
-              {/* 取景层：尺寸不随模糊变化，预览取景与 blur=0 一致。预览宽度远小于
-                  启动台，等比缩小模糊半径才能反映真实观感。 */}
-              <div
-                className="absolute inset-0"
-                style={{
-                  backgroundImage: `url("${appearance.backgroundImage}")`,
-                  backgroundPosition: 'center',
-                  backgroundSize: 'cover',
-                  filter: `blur(${previewBlurPixels / 4}px)`,
-                }}
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  backgroundColor: `rgb(var(--launchpad-background-scrim-rgb) / ${
-                    appearance.backgroundOverlay / 100
-                  })`,
-                }}
-              />
-            </>
+            <AppearanceBackdrop profile={appearance} scale={0.25} />
           ) : (
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
               {translate('当前使用默认背景')}
@@ -640,7 +736,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
 
         <WallpaperGallery
           disabled={isProcessingBackground}
-          selectedSource={backgroundSource}
+          selectedSource={appearance.backgroundSource}
           onPick={handleGalleryPick}
         />
 
@@ -783,6 +879,13 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
           onClose={closeBackgroundCrop}
         />
       ) : null}
+    </fieldset>
+  )
+
+  return (
+    <>
+      {presetCard}
+      {manualSettings}
     </>
   )
 }

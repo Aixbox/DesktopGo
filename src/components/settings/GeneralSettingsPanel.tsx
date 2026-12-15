@@ -5,7 +5,6 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -13,14 +12,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { useIconStore } from '@/stores/iconStore'
 import { translate, useI18n } from '@/lib/i18n'
-import { THEME_MODE_SYNC_EVENT, applyTheme, saveTheme } from '@/lib/theme'
 import { DEFAULT_LAUNCHPAD_SHORTCUT, getSetting, setSetting } from '@/lib/settingsStore'
 import { DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET } from '@/lib/launchpadOpenFocus'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '@/lib/windowPersistent'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Monitor, Moon, Sun } from 'lucide-react'
 import {
   SettingGroup,
   SettingCard,
@@ -33,7 +30,6 @@ import type {
   IconSize,
   AppLanguage,
   LaunchpadOpenFocusTarget,
-  ThemeMode,
   TitleLineCount,
   WindowMode,
 } from '@/types'
@@ -70,18 +66,6 @@ const TITLE_LINE_OPTIONS: { label: string; value: TitleLineCount }[] = [
   { label: '两行标题', value: 'two' },
 ]
 
-const THEME_OPTIONS: { label: string; value: ThemeMode }[] = [
-  { label: '跟随系统', value: 'system' },
-  { label: '深色模式', value: 'dark' },
-  { label: '浅色模式', value: 'light' },
-]
-
-const THEME_MODE_ICONS: Record<ThemeMode, ReactNode> = {
-  system: <Monitor className="h-4 w-4" />,
-  dark: <Moon className="h-4 w-4" />,
-  light: <Sun className="h-4 w-4" />,
-}
-
 const LANGUAGE_OPTIONS: { label: string; value: AppLanguage }[] = [
   { label: '简体中文', value: 'zh' },
   { label: 'English', value: 'en' },
@@ -110,7 +94,6 @@ export function GeneralSettingsPanel() {
     setIconOpacity,
     setDockEnabled,
   } = useIconStore()
-  const [themeMode, setThemeMode] = useState<ThemeMode>('system')
   const [windowPersistentEnabled, setWindowPersistentEnabled] = useState(false)
   const { desktopTileEnabled, desktopTileBusy, setDesktopTileMode } = useDesktopTileMode()
   const [launchOnStartupEnabled, setLaunchOnStartupEnabled] = useState(true)
@@ -136,7 +119,6 @@ export function GeneralSettingsPanel() {
           savedWindowMode,
           savedTitleLineCount,
           savedDockEnabled,
-          savedThemeMode,
           savedWindowPersistent,
           savedLaunchOnStartup,
           savedLaunchpadShortcut,
@@ -148,7 +130,6 @@ export function GeneralSettingsPanel() {
           getSetting('windowMode'),
           getSetting('titleLineCount'),
           getSetting('dockEnabled'),
-          getSetting('themeMode'),
           getSetting('windowPersistent'),
           getSetting('launchOnStartup'),
           getSetting('launchpadShortcut'),
@@ -174,7 +155,6 @@ export function GeneralSettingsPanel() {
           titleLineCount: savedTitleLineCount,
           dockEnabled: savedDockEnabled,
         })
-        setThemeMode(savedThemeMode)
         setWindowPersistentEnabled(savedWindowPersistent)
         setLaunchOnStartupEnabled(resolvedLaunchOnStartup)
         setLaunchpadShortcut(savedLaunchpadShortcut)
@@ -298,31 +278,6 @@ export function GeneralSettingsPanel() {
     setIconOpacity(value)
     void syncMainWindowAppearance({ iconOpacity: value })
   }
-
-  const handleThemeMode = async (value: ThemeMode) => {
-    setThemeMode(value)
-    applyTheme(value)
-
-    try {
-      await saveTheme(value)
-      void syncMainWindowAppearance()
-    } catch (e) {
-      console.error('Failed to save theme mode:', e)
-    }
-  }
-
-  useEffect(() => {
-    const handleThemeModeSync = (event: Event) => {
-      const nextMode = (event as CustomEvent<{ mode?: ThemeMode }>).detail?.mode
-      if (!nextMode) return
-      setThemeMode(nextMode)
-    }
-
-    window.addEventListener(THEME_MODE_SYNC_EVENT, handleThemeModeSync)
-    return () => {
-      window.removeEventListener(THEME_MODE_SYNC_EVENT, handleThemeModeSync)
-    }
-  }, [])
 
   const handleLaunchOnStartup = async (value: boolean) => {
     if (isSavingLaunchOnStartup) {
@@ -543,19 +498,6 @@ export function GeneralSettingsPanel() {
               }))}
               value={language}
               onChange={value => void setLanguage(value)}
-            />
-          </SettingCard>
-
-          <SettingCard settingId="theme-mode" label={translate('主题模式')}>
-            <SegmentedControl
-              ariaLabel={translate('主题模式')}
-              options={THEME_OPTIONS.map(option => ({
-                ...option,
-                icon: THEME_MODE_ICONS[option.value],
-                label: translate(option.label),
-              }))}
-              value={themeMode}
-              onChange={handleThemeMode}
             />
           </SettingCard>
 

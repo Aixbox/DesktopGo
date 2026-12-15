@@ -340,6 +340,11 @@ export async function setSetting<K extends ExtendedSettingKey>(
   await store.set(key, value)
 }
 
+export async function saveSettings(): Promise<void> {
+  await ensureStoreReady()
+  await store.save()
+}
+
 export async function onSettingChange<K extends ExtendedSettingKey>(
   key: K,
   listener: (value: SettingValueMap[K]) => void

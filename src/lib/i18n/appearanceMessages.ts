@@ -1,4 +1,18 @@
 export const EN_APPEARANCE_MESSAGES: Record<string, string> = {
+  外观预设: 'Appearance presets',
+  原有外观: 'Original',
+  纯净浅色: 'Minimal light',
+  纯净深色: 'Minimal dark',
+  青苹果: 'Green apple',
+  海岸薄雾: 'Coastal mist',
+  星夜篝火: 'Starlit campfire',
+  无背景图: 'No wallpaper',
+  '蒙版 {overlay}% · 模糊 {blur}%': 'Overlay {overlay}% · Blur {blur}%',
+  '选择预设即可应用。选择「原有外观」可恢复首次保存的设置。':
+    'Select a preset to apply it. Choose Original to restore your first saved appearance.',
+  '无法保存原有外观，暂时不能切换预设。':
+    'Could not save your original appearance. Presets are unavailable until it is saved.',
+  '外观预设应用失败，请重试。': 'Could not apply the preset. Please try again.',
   主题色: 'Accent color',
   自定义背景: 'Custom background',
   启动台材质: 'Launchpad material',

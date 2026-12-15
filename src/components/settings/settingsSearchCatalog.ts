@@ -37,6 +37,21 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         keywords: ['中文', 'English', '系统', '语言', 'locale'],
       },
       {
+        id: 'appearance-presets',
+        label: '外观预设',
+        englishLabel: 'Appearance presets',
+        keywords: [
+          '原有外观',
+          '纯净浅色',
+          '纯净深色',
+          '青苹果',
+          '海岸薄雾',
+          '星夜篝火',
+          '主题预设',
+          'themes',
+        ],
+      },
+      {
         id: 'theme-mode',
         label: '主题模式',
         englishLabel: 'Theme',
