@@ -8,6 +8,8 @@ const Settings = lazy(() =>
   import('./components/Settings').then(module => ({ default: module.Settings }))
 )
 
+const AiOrganizeWindow = lazy(() => import('./components/ai/AiOrganizeWindow'))
+
 const WallpaperViewer = lazy(() =>
   import('./components/viewer/WallpaperViewer').then(module => ({
     default: module.WallpaperViewer,
@@ -41,6 +43,10 @@ function App() {
           {page === 'wallpaper-viewer' ? (
             <Suspense fallback={<div className="h-full w-full bg-black" />}>
               <WallpaperViewer />
+            </Suspense>
+          ) : page === 'ai' ? (
+            <Suspense fallback={<div className="h-full bg-background" />}>
+              <AiOrganizeWindow />
             </Suspense>
           ) : page === 'settings' ? (
             <Suspense fallback={<div className="settings-shell h-full w-full bg-background" />}>

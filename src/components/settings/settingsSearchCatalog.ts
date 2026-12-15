@@ -339,6 +339,12 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
     englishLabel: 'AI Assistant',
     settings: [
       {
+        id: 'ai-cli',
+        label: '安装 CLI',
+        englishLabel: 'Install DesktopGo CLI',
+        keywords: ['命令行', '终端', 'Agent', 'PATH', 'desktopgo-cli'],
+      },
+      {
         id: 'ai-provider',
         fallbackId: 'ai-provider-control',
         label: '模型接入配置',

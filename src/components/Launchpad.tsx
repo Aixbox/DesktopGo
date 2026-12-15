@@ -25,8 +25,8 @@ import { LaunchpadContextMenuContent } from '@/components/launchpad/LaunchpadCon
 import { LaunchpadIconImportLayer } from '@/components/launchpad/LaunchpadIconImportLayer'
 import { AppLaunchStatus } from '@/components/launchpad/AppLaunchStatus'
 import { LaunchpadWindowControls } from '@/components/launchpad/LaunchpadWindowControls'
-import { LaunchpadAiOrganizePane } from '@/components/launchpad/LaunchpadAiOrganizePane'
-import { LaunchpadAiOrganizeToolbar } from '@/components/launchpad/LaunchpadAiOrganizeToolbar'
+import { useLayoutRequests } from '@/components/launchpad/useLayoutRequests'
+import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
 import { LaunchpadIconArea } from '@/components/launchpad/LaunchpadIconArea'
 import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
 import { LaunchpadSearchBar } from '@/components/launchpad/LaunchpadSearchBar'
@@ -46,7 +46,6 @@ import { useLayoutLibraryController } from '@/components/layout-library/useLayou
 import { useSearch } from '@/lib/search/useSearch'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { useIconStore } from '@/stores/iconStore'
-import type { AiOrganizePanelHandle, AiOrganizePanelRunState } from './ai/AiOrganizePanel'
 
 const SearchPanel = lazy(() =>
   import('./search/SearchPanel').then(module => ({ default: module.SearchPanel }))
@@ -96,15 +95,7 @@ export function Launchpad() {
     root.style.setProperty('--launchpad-icon-opacity', `${iconOpacity / 100}`)
   }, [iconCornerRadius, iconOpacity])
 
-  const [isAiOrganizeMode, setIsAiOrganizeMode] = useState(false)
-  const [isAiOrganizeSidebarOpen, setIsAiOrganizeSidebarOpen] = useState(false)
   const [isScrollSidebarCompact, setIsScrollSidebarCompact] = useState(false)
-  const aiOrganizePanelRef = useRef<AiOrganizePanelHandle>(null)
-  const [aiOrganizeRunState, setAiOrganizeRunState] = useState<AiOrganizePanelRunState>({
-    canApply: false,
-    applying: false,
-    hasPreview: false,
-  })
 
   const [searchSource, setSearchSource] = useState<SearchSource>('all')
 
@@ -205,7 +196,6 @@ export function Launchpad() {
     gridViewMode: launchpadGridViewMode,
     fetchIcons,
     bumpLayoutToken,
-    isAiOrganizeMode,
     onBeforeOpen: handleBeforeLayoutLibraryOpen,
   })
   const {
@@ -223,6 +213,7 @@ export function Launchpad() {
     deleteLayoutVersion,
     closeLayoutNameDialog,
   } = layoutLibrary
+  useLayoutRequests(isLayoutLibraryOpen || selectionMode || loading, bumpLayoutToken)
   const [layoutDrawerCollapsed, setLayoutDrawerCollapsed] = useState(false)
   const windowController = useLaunchpadWindowController({
     fetchIcons,
@@ -232,7 +223,6 @@ export function Launchpad() {
     setLayoutResetToken,
     preloadGridView,
     onNewIconsImported: iconImport.requestImportPlacement,
-    aiOrganizeSidebarOpen: isAiOrganizeSidebarOpen,
   })
   const {
     handleMinimizeWindow,
@@ -245,61 +235,21 @@ export function Launchpad() {
     mainWindowAlwaysOnTopEnabled,
     desktopTileEnabled,
     desktopTileBusy,
-    aiOrganizeSidebarReady,
-    aiOrganizeMainWindowWidth,
     openSettings,
     requestCloseLaunchpad,
     windowPersistentEnabled,
   } = windowController
-  const aiOrganizeLayoutOpen = isAiOrganizeSidebarOpen || aiOrganizeSidebarReady
-  const aiOrganizeUiActive = isAiOrganizeMode || aiOrganizeSidebarReady
   // 布局抽屉展开时翻页指示器要抬到抽屉上方，折叠后按折叠高度算。
   const paginationBottom = isLayoutLibraryOpen
     ? (layoutDrawerCollapsed ? LAYOUT_DRAWER_COLLAPSED_HEIGHT : LAYOUT_DRAWER_HEIGHT) + 16
     : 0
-  const resetAiOrganizeRunState = useCallback(() => {
-    setAiOrganizeRunState({
-      canApply: false,
-      applying: false,
-      hasPreview: false,
-    })
-  }, [])
-
-  const handleAiOrganizePreviewed = useCallback(async () => {
-    setLayoutResetToken(current => current + 1)
-    await fetchIcons()
-  }, [fetchIcons, setLayoutResetToken])
-
-  const handleAiOrganizeApplied = useCallback(async () => {
-    setLayoutResetToken(current => current + 1)
-    await fetchIcons()
-  }, [fetchIcons, setLayoutResetToken])
-
+  const openAi = useOpenAiWindow()
   const enterAiOrganizeMode = useCallback(() => {
     clearSelection()
     setIsSearchPanelOpen(false)
     setIsFilterMenuOpen(false)
-    // 布局库开着时进 AI 会同时挂两个侧栏，先把预览回滚再收起。
-    if (isLayoutLibraryOpen) void cancelLayoutPreview()
-    setIsAiOrganizeMode(true)
-    setIsAiOrganizeSidebarOpen(true)
-  }, [cancelLayoutPreview, clearSelection, isLayoutLibraryOpen])
-
-  const toggleAiOrganizeSidebar = useCallback(() => {
-    if (!isAiOrganizeMode) {
-      resetAiOrganizeRunState()
-      enterAiOrganizeMode()
-      return
-    }
-    setIsAiOrganizeSidebarOpen(open => !open)
-  }, [enterAiOrganizeMode, isAiOrganizeMode, resetAiOrganizeRunState])
-
-  const exitAiOrganizeMode = useCallback(() => {
-    setIsAiOrganizeSidebarOpen(false)
-    setIsAiOrganizeMode(false)
-    setIsFilterMenuOpen(false)
-    resetAiOrganizeRunState()
-  }, [resetAiOrganizeRunState])
+    void openAi()
+  }, [clearSelection, openAi])
 
   const handleEnterSelectionMode = useCallback(
     (initialKey?: string) => {
@@ -314,7 +264,7 @@ export function Launchpad() {
     return getSearchFilterOptions()
   }, [language])
   const hasSearchKeyword = keyword.trim().length > 0
-  const isSearchPanelVisible = isSearchPanelOpen && !aiOrganizeUiActive && !selectionMode
+  const isSearchPanelVisible = isSearchPanelOpen && !selectionMode
 
   const { results: iconSearchResults, recordLaunch: recordShortcutLaunch } =
     useShortcutSearchResults(
@@ -332,7 +282,7 @@ export function Launchpad() {
     setSelectedIconKeys,
     clearSelection,
     enterSelectionMode: handleEnterSelectionMode,
-    isInteractionLocked: aiOrganizeUiActive || isLayoutLibraryOpen,
+    isInteractionLocked: isLayoutLibraryOpen,
     hasSearchKeyword,
     isSearchPanelOpen: isSearchPanelVisible,
     closeSearchPanel: () => setIsSearchPanelOpen(false),
@@ -604,38 +554,9 @@ export function Launchpad() {
   return (
     <ContextMenu>
       {/* 自定义背景图层：位于启动台之前，因此模糊只作用于图片本身 */}
-      <div
-        className="launchpad-background-fill"
-        aria-hidden="true"
-        style={
-          aiOrganizeLayoutOpen && aiOrganizeMainWindowWidth !== null
-            ? { width: `${aiOrganizeMainWindowWidth}px`, right: 'auto' }
-            : undefined
-        }
-      />
-      {/* 出血垫底层：垫住取景层模糊的边缘渐隐（见 globals.css）；AI 侧栏停靠时
-          补回左侧出血量，右缘与取景层一同停在主区边界。 */}
-      <div
-        className="launchpad-background-bleed"
-        aria-hidden="true"
-        style={
-          aiOrganizeLayoutOpen && aiOrganizeMainWindowWidth !== null
-            ? {
-                width: `calc(${aiOrganizeMainWindowWidth}px + var(--launchpad-background-blur, 0px) * 3)`,
-                right: 'auto',
-              }
-            : undefined
-        }
-      />
-      <div
-        className="launchpad-background-layer"
-        aria-hidden="true"
-        style={
-          aiOrganizeLayoutOpen && aiOrganizeMainWindowWidth !== null
-            ? { width: `${aiOrganizeMainWindowWidth}px`, right: 'auto' }
-            : undefined
-        }
-      />
+      <div className="launchpad-background-fill" aria-hidden="true" />
+      <div className="launchpad-background-bleed" aria-hidden="true" />
+      <div className="launchpad-background-layer" aria-hidden="true" />
       <ContextMenuTrigger asChild>
         <div
           ref={launchpadSurfaceRef}
@@ -648,7 +569,6 @@ export function Launchpad() {
             launchpadGridViewMode === 'scroll' && isScrollSidebarCompact
               ? 'launchpad-scroll-sidebar-compact'
               : '',
-            aiOrganizeLayoutOpen ? 'launchpad-ai-organize-open' : '',
           ].join(' ')}
           onPointerDownCapture={handleSurfacePointerDownCapture}
           onPointerDown={handleBackgroundPointerDown}
@@ -660,14 +580,11 @@ export function Launchpad() {
           onClick={handleBackgroundClick}
         >
           <LaunchpadWindowControls
-            aiOrganizeMode={aiOrganizeUiActive}
-            aiSidebarOpen={aiOrganizeLayoutOpen}
-            mainWindowWidth={aiOrganizeMainWindowWidth}
             windowPersistentEnabled={windowPersistentEnabled}
             alwaysOnTopEnabled={mainWindowAlwaysOnTopEnabled}
             desktopTileEnabled={desktopTileEnabled}
             desktopTileBusy={desktopTileBusy}
-            onToggleAi={toggleAiOrganizeSidebar}
+            onToggleAi={enterAiOrganizeMode}
             onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
             onToggleDesktopTile={handleToggleDesktopTile}
             onCenterDesktopTile={handleCenterDesktopTile}
@@ -683,14 +600,7 @@ export function Launchpad() {
           ) : null}
 
           <div className="flex min-h-0 w-full flex-1 items-center justify-start">
-            <div
-              className="relative h-full min-h-0 min-w-0 shrink-0 rounded-r-2xl"
-              style={
-                aiOrganizeLayoutOpen && aiOrganizeMainWindowWidth !== null
-                  ? { width: `${aiOrganizeMainWindowWidth}px` }
-                  : { flex: '1 1 0%' }
-              }
-            >
+            <div className="relative h-full min-h-0 min-w-0 flex-1 rounded-r-2xl">
               {desktopTileEnabled ? <AppLaunchStatus /> : null}
               <div
                 data-search-placeholder
@@ -699,18 +609,7 @@ export function Launchpad() {
                 }`}
               >
                 <div className="relative min-w-0">
-                  {aiOrganizeUiActive ? (
-                    <LaunchpadAiOrganizeToolbar
-                      sidebarOpen={isAiOrganizeSidebarOpen}
-                      runState={aiOrganizeRunState}
-                      onToggleSidebar={toggleAiOrganizeSidebar}
-                      onApplyPreview={() => {
-                        setIsAiOrganizeSidebarOpen(true)
-                        aiOrganizePanelRef.current?.applyPreview()
-                      }}
-                      onExit={exitAiOrganizeMode}
-                    />
-                  ) : selectionMode ? (
+                  {selectionMode ? (
                     <LaunchpadSelectionToolbar
                       count={selectedIconKeys.length}
                       onHide={handleHideSelected}
@@ -748,7 +647,7 @@ export function Launchpad() {
                 </div>
               </div>
 
-              {searchPanelSession !== null && !aiOrganizeUiActive && !selectionMode ? (
+              {searchPanelSession !== null && !selectionMode ? (
                 <Suspense fallback={null}>
                   <SearchPanel
                     session={searchPanelSession}
@@ -864,22 +763,6 @@ export function Launchpad() {
                 paginationBottom={paginationBottom}
               />
             </div>
-
-            {aiOrganizeUiActive ? (
-              <LaunchpadAiOrganizePane
-                reserved={aiOrganizeSidebarReady}
-                open={isAiOrganizeSidebarOpen && aiOrganizeSidebarReady}
-                panelRef={aiOrganizePanelRef}
-                layoutViewMode={launchpadGridViewMode}
-                icons={icons}
-                customNames={customNames}
-                onRunStateChange={setAiOrganizeRunState}
-                onCollapse={() => setIsAiOrganizeSidebarOpen(false)}
-                onClose={exitAiOrganizeMode}
-                onPreviewed={handleAiOrganizePreviewed}
-                onApplied={handleAiOrganizeApplied}
-              />
-            ) : null}
 
             {isLayoutLibraryOpen ? (
               <LayoutLibraryDrawer

@@ -665,14 +665,22 @@ const buildPersistedLayout = (
 const writePersistedLayoutSnapshot = (
   layout: PersistedLayout,
   scope: LaunchpadLayoutScope,
-  recordSnapshot: boolean
+  recordSnapshot: boolean,
+  expectedRevision?: number
 ): Promise<void> =>
-  enqueueLayoutWrite(getLayoutKey(scope), () => commitLayoutSnapshot(layout, scope, recordSnapshot))
+  enqueueLayoutWrite(getLayoutKey(scope), async () => {
+    if (expectedRevision !== undefined) {
+      const current = await readLayoutStrict(scope)
+      if ((current?.revision ?? 0) !== expectedRevision) throw new Error('布局已更改，请重新预览。')
+    }
+    await commitLayoutSnapshot(layout, scope, recordSnapshot, expectedRevision)
+  })
 
 async function commitLayoutSnapshot(
   layout: PersistedLayout,
   scope: LaunchpadLayoutScope,
-  recordSnapshot: boolean
+  recordSnapshot: boolean,
+  expectedRevision?: number
 ): Promise<void> {
   const key = getLayoutKey(scope)
   // Grid effects can still have a write queued with the pre-drag catalog.
@@ -700,7 +708,7 @@ async function commitLayoutSnapshot(
         `Refusing to persist invalid layout: ${formatLayoutValidationIssues(validation.issues)}`
       )
     }
-    await invoke('set_layout_payload', { key, payload: serialized })
+    await invoke('set_layout_payload', { key, payload: serialized, expectedRevision })
   } catch (error) {
     lastWrittenPayloadByKey.delete(key)
     const previousFailure = writeDiagnosticsByKey.get(key)
@@ -745,7 +753,8 @@ export const writeLayout = async (
   scrollGroups?: ScrollGroupMeta[],
   scope: LaunchpadLayoutScope = 'paged',
   folderProfileId?: FolderLayoutProfileId,
-  hotseatEntries?: HotseatEntry[]
+  hotseatEntries?: HotseatEntry[],
+  expectedRevision?: number
 ) => {
   const layout = buildPersistedLayout(
     items,
@@ -758,7 +767,7 @@ export const writeLayout = async (
     folderProfileId,
     hotseatEntries
   )
-  return writePersistedLayoutSnapshot(layout, scope, true)
+  return writePersistedLayoutSnapshot(layout, scope, true, expectedRevision)
 }
 
 /** 读取当前布局的原始 payload，供恢复预览和诊断使用。 */
@@ -783,14 +792,11 @@ export const applyLayoutPayload = async (
 
 export const writePersistedLayout = async (
   layout: PersistedLayout | null,
-  scope: LaunchpadLayoutScope = 'paged'
+  scope: LaunchpadLayoutScope = 'paged',
+  expectedRevision?: number
 ) => {
-  if (!layout) {
-    await writeLayout([], [], [], undefined, undefined, undefined, undefined, scope)
-    return
-  }
-
-  return writePersistedLayoutSnapshot(layout, scope, false)
+  const restored = layout ?? { items: [], slots: [], dockKeys: [] }
+  return writePersistedLayoutSnapshot(restored, scope, !layout, expectedRevision)
 }
 
 export const resetLaunchpadLayout = async () => {

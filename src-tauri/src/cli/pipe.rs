@@ -1,0 +1,160 @@
+use serde_json::Value;
+use std::io;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+fn parse(data: &[u8]) -> Result<(&str, Value), String> {
+    let (action, json) = std::str::from_utf8(data)
+        .ok()
+        .and_then(|text| text.split_once('\n'))
+        .ok_or("Invalid command")?;
+    if !matches!(
+        action,
+        "list" | "get" | "preview" | "validate" | "apply" | "restore"
+    ) {
+        return Err("Unsupported CLI command".into());
+    }
+    let input = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    Ok((action, input))
+}
+
+async fn receive(client: &mut NamedPipeServer) -> io::Result<Vec<u8>> {
+    let size = client.read_u32_le().await? as usize;
+    if size > 1024 * 1024 + 16 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut data = vec![0; size];
+    client.read_exact(&mut data).await?;
+    Ok(data)
+}
+
+async fn handle(app: tauri::AppHandle, mut client: NamedPipeServer) -> io::Result<()> {
+    let data = receive(&mut client).await?;
+    let result = match parse(&data) {
+        Ok((action, input)) => super::dispatch(&app, action, input).await,
+        Err(error) => Err(error),
+    };
+    respond(client, result).await
+}
+
+async fn respond(mut client: NamedPipeServer, result: super::Reply) -> io::Result<()> {
+    let (status, text) = match result {
+        Ok(output) => (1, output.to_string()),
+        Err(error) => (0, error),
+    };
+    client.write_u32_le((text.len() + 1) as u32).await?;
+    client.write_u8(status).await?;
+    client.write_all(text.as_bytes()).await?;
+    let _ = client.read_u8().await;
+    Ok(())
+}
+
+pub(super) async fn serve(app: &tauri::AppHandle) -> io::Result<()> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let address = format!(r"\\.\pipe\DesktopGo-{id}");
+    let mut options = ServerOptions::new();
+    options.reject_remote_clients(true);
+    let mut server = options.first_pipe_instance(true).create(&address)?;
+    std::fs::write(super::install::executable()?.with_file_name("cli.pipe"), id)?;
+    let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
+    loop {
+        let slot = slots.clone().acquire_owned().await.unwrap();
+        server.connect().await?;
+        let client = server;
+        server = options.first_pipe_instance(false).create(&address)?;
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _slot = slot;
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(100), handle(app, client))
+                .await;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    #[test]
+    fn cli_only_accepts_public_commands_and_json() {
+        assert!(parse(b"commit\n{}").is_err());
+        assert!(parse(b"snapshot\n{}").is_err());
+        assert!(parse(b"preview\ninvalid").is_err());
+        let (action, input) = parse(b"list\n{\"limit\": 20}").unwrap();
+        assert_eq!(action, "list");
+        assert_eq!(input["limit"], 20);
+    }
+
+    #[test]
+    fn embedded_cli_exchanges_utf8_json_and_returns_a_failure_exit_code() {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = std::env::temp_dir().join(format!("desktopgo-cli-test-{id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let binary = dir.join("desktopgo-cli.exe");
+        let discovery = dir.join("cli.pipe");
+        std::fs::write(
+            &binary,
+            include_bytes!(concat!(env!("OUT_DIR"), "/desktopgo-cli.exe")),
+        )
+        .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for success in [true, false] {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            std::fs::write(&discovery, &id).unwrap();
+            let exchange = async {
+                let mut pipe = ServerOptions::new()
+                    .first_pipe_instance(true)
+                    .reject_remote_clients(true)
+                    .create(format!(r"\\.\pipe\DesktopGo-{id}"))
+                    .expect("create test pipe");
+                let mut child = Command::new(&binary)
+                    .args(["layout", "preview", "--file", "-"])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("start CLI");
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all("{\"folder_name\":\"工具\"}".as_bytes())
+                    .unwrap();
+                pipe.connect().await.unwrap();
+                let request = receive(&mut pipe).await.unwrap();
+                let (action, input) = parse(&request).unwrap();
+                assert_eq!(action, "preview");
+                assert_eq!(input["folder_name"], "工具");
+                let result = if success {
+                    Ok(input)
+                } else {
+                    Err("过期".into())
+                };
+                respond(pipe, result).await.unwrap();
+                child.wait_with_output()
+            };
+            let output = runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(10), exchange)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            });
+            assert_eq!(output.status.success(), success);
+            if success {
+                let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(json["folder_name"], "工具");
+            } else {
+                assert!(output.stdout.is_empty());
+                assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), "过期");
+            }
+        }
+        std::fs::remove_file(discovery).unwrap();
+        std::fs::remove_file(binary).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+}

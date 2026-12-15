@@ -1,8 +1,14 @@
-use crate::agent::event::unix_timestamp_secs;
 use crate::ai::{AiClassifyResult, AiGroup, AiIconInput};
 use crate::layout_db;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+fn unix_timestamp_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
 
 const MEMORY_KEY: &str = "desktopgo.ai.agent.memory.v1";
 const MAX_MEMORY_RUNS: usize = 20;

@@ -137,6 +137,44 @@ pub fn set_layout_payload(
     Ok(())
 }
 
+pub(crate) fn write_if_current(
+    connection: &mut Connection,
+    key: &str,
+    payload: &str,
+    expected_revision: u64,
+) -> Result<(), String> {
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    let revision = transaction
+        .query_row(
+            "SELECT COALESCE(json_extract(value, '$.revision'), 0) FROM kv_store WHERE key = ?1",
+            [key],
+            |row| row.get::<_, u64>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    if revision != expected_revision {
+        return Err("布局已更改，请重新预览。".into());
+    }
+    transaction
+        .execute(UPSERT_KV_SQL, params![key, payload])
+        .map_err(|error| error.to_string())?;
+    transaction.commit().map_err(|error| error.to_string())
+}
+
+#[test]
+fn stale_organize_requests_cannot_replace_newer_layouts() {
+    let mut connection = Connection::open_in_memory().unwrap();
+    connection.execute(CREATE_KV_TABLE_SQL, []).unwrap();
+    write_if_current(&mut connection, "paged", r#"{"revision":1}"#, 0).unwrap();
+    write_if_current(&mut connection, "paged", r#"{"revision":2}"#, 1).unwrap();
+    assert!(write_if_current(&mut connection, "paged", "{}", 1).is_err());
+    write_if_current(&mut connection, "paged", r#"{"revision":3}"#, 2).unwrap();
+    assert!(write_if_current(&mut connection, "scroll", "{}", 2).is_err());
+}
+
 pub fn set_layout_payloads(
     app_handle: &tauri::AppHandle,
     entries: &[LayoutPayloadEntry],

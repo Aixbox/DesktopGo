@@ -1,0 +1,209 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { createRequire } from 'node:module'
+import ts from 'typescript'
+
+const require = createRequire(import.meta.url)
+
+function renderModule(file, modules, globals = {}) {
+  const exports = {}
+  const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  })
+  const dependencies = {
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    '@/lib/i18n': { translate: text => text },
+    ...modules,
+  }
+  runInNewContext(code.outputText, { exports, require: name => dependencies[name], ...globals })
+  return exports
+}
+
+test('AI opens once in an independent webview and then restores the same window', async () => {
+  const calls = []
+  let instance
+  class WebviewWindow {
+    static async getByLabel(label) {
+      assert.equal(label, 'ai')
+      return instance
+    }
+    unminimize() {
+      calls.push('restore')
+    }
+    show() {
+      calls.push('show')
+    }
+  }
+  const { useOpenAiWindow } = renderModule('./useOpenAiWindow.ts', {
+    react: { useCallback: callback => callback, useRef: current => ({ current }) },
+    '../ui/toast': { useToast: () => ({ error: assert.fail }) },
+    '@tauri-apps/api/webviewWindow': { WebviewWindow },
+    '@tauri-apps/api/core': {
+      invoke(command, args) {
+        if (command === 'create_ai_window') instance = new WebviewWindow()
+        calls.push([command, args.title ?? args.label])
+      },
+    },
+  })
+  const open = useOpenAiWindow()
+  await Promise.all([open(), open()])
+  await open()
+  assert.deepEqual(calls, [
+    ['create_ai_window', 'DesktopGo · AI 智能整理'],
+    'restore',
+    'show',
+    ['activate_window', 'ai'],
+  ])
+})
+
+test('AI shows its hidden window with the shared frame even before icons are ready', async () => {
+  const calls = []
+  const chat = {
+    label: 'ai',
+    show: async () => calls.push('show'),
+    onFocusChanged: async () => () => {},
+  }
+  const frame = { isMaximized: false }
+  const { default: AiOrganizeWindow } = renderModule('./AiOrganizeWindow.tsx', {
+    react: {
+      useEffect: effect => effect(),
+      useRef: current => ({ current }),
+      useState: initial => [initial, () => {}],
+    },
+    '@tauri-apps/api/window': { getCurrentWindow: () => chat },
+    '@tauri-apps/api/core': { invoke: (command, args) => calls.push([command, args.label]) },
+    '@/lib/i18n': { translate: text => text, useI18n() {} },
+    '@/stores/iconStore': {
+      useIconStore: () => ({ hydrateSettings: async () => {}, fetchIcons: async () => {} }),
+    },
+    '../ui/useWindowFrame': { useWindowFrame: () => frame },
+    '../ui/WindowTitlebar': { WindowTitlebar: 'header' },
+  })
+  const tree = AiOrganizeWindow()
+  assert.equal(tree.props['data-window-expanded'], false)
+  assert.ok(tree.props.className.includes('settings-shell'))
+  assert.equal(tree.props.children[0].props.children.type, 'header')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['show', ['activate_window', 'ai']])
+  frame.isMaximized = true
+  assert.equal(AiOrganizeWindow().props['data-window-expanded'], true)
+})
+
+test('custom titlebar handles window actions without dragging buttons or menus', async () => {
+  const calls = []
+  let maximized = false
+  let resized
+  let cleanup
+  class Element {
+    constructor(selector) {
+      this.selector = selector
+    }
+    closest(selectors) {
+      return selectors.includes(this.selector) ? this : null
+    }
+  }
+  const chat = {
+    isMaximized: async () => maximized,
+    onResized: async callback => {
+      resized = callback
+      return () => calls.push('unsubscribe')
+    },
+    toggleMaximize: async () => {
+      maximized = !maximized
+      calls.push('toggle')
+    },
+    startDragging: async () => calls.push('drag'),
+    minimize: async () => calls.push('minimize'),
+    close: async () => calls.push('close'),
+  }
+  let expanded = false
+  const { useWindowFrame } = renderModule(
+    '../ui/useWindowFrame.ts',
+    {
+      react: {
+        useCallback: callback => callback,
+        useState: () => [expanded, value => (expanded = value)],
+        useEffect: effect => (cleanup = effect()),
+      },
+      '@tauri-apps/api/window': { getCurrentWindow: () => chat },
+    },
+    { Element }
+  )
+  const { WindowTitlebar } = renderModule('../ui/WindowTitlebar.tsx', {
+    'lucide-react': { Copy: 'restore', Minus: 'minimize', Square: 'maximize', X: 'close' },
+  })
+  const frame = useWindowFrame()
+  const header = WindowTitlebar({ frame })
+  const buttons = header.props.children[1].props.children.map(item => item.type(item.props))
+  assert.deepEqual(
+    Array.from(buttons, button => button.props.title),
+    ['最小化', '最大化', '关闭']
+  )
+  for (const selector of ['button', '[data-no-window-drag="true"]']) {
+    header.props.onPointerDown({ button: 0, target: new Element(selector) })
+    header.props.onDoubleClick({ target: new Element(selector) })
+  }
+  const target = new Element('header')
+  header.props.onPointerDown({ button: 2, target })
+  header.props.onPointerDown({ button: 0, target })
+  header.props.onDoubleClick({ target })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(expanded, true)
+  const restored = WindowTitlebar({ frame: { ...frame, isMaximized: expanded } })
+  assert.equal(restored.props.children[1].props.children[1].props.label, '还原窗口')
+  maximized = false
+  resized()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(expanded, false)
+  for (const button of buttons) button.props.onClick()
+  cleanup()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['drag', 'toggle', 'minimize', 'toggle', 'close', 'unsubscribe'])
+})
+
+test('settings only requests CLI installation on an explicit click', async () => {
+  const calls = []
+  const state = []
+  let cursor = 0
+  let mounted = false
+  const { CliInstallCard } = renderModule('../settings/CliInstallCard.tsx', {
+    react: {
+      useState: initial => {
+        const index = cursor++
+        if (state.length <= index) state.push(initial)
+        return [state[index], value => (state[index] = value)]
+      },
+      useEffect: effect => {
+        if (!mounted) effect()
+        mounted = true
+      },
+    },
+    '@tauri-apps/api/core': {
+      invoke: async (command, { install }) => {
+        calls.push([command, install])
+        return { installed: install, current: install, path: 'bin/desktopgo-cli.exe' }
+      },
+    },
+    'lucide-react': { Terminal: 'terminal' },
+    '../ui/button': { Button: 'button' },
+    '../ui/setting-components': { SettingCard: 'card' },
+  })
+  const button = () => {
+    cursor = 0
+    return CliInstallCard().props.children.props.children[1].props
+  }
+  assert.ok(button().disabled)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [['cli_status', false]])
+  assert.equal(button().children[1], '安装 CLI')
+  await button().onClick()
+  assert.deepEqual(calls[1], ['cli_status', true])
+  assert.ok(button().disabled)
+  assert.equal(button().children[1], 'CLI 已安装')
+})

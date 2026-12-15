@@ -98,11 +98,42 @@ DesktopGo 是一个使用 Tauri 2 + React 19 + Rust 构建的 Windows 桌面启�
 
 ### 🤖 AI 智能整理
 
-- 内置对话式 AI 整理面板，接入 OpenAI（Responses / Chat Completions 协议）与 Anthropic，或任意 OpenAI 兼容接口（自定义 Base URL、模型与推理力度）
-- 流式输出，可查看模型思考过程并随时停止生成
-- AI 自动分析图标用途并生成分组方案，网格预览确认后一键应用；滚动分组布局同样支持智能整理
+- AI 整理使用独立窗口，重复点击会激活已有窗口，不改变启动台尺寸
+- 使用 Pi Agent Core 和 Pi AI，支持 OpenAI Responses、Chat Completions、Anthropic Messages 及支持工具调用的兼容网关
+- 流式回复，可查看工具调用并停止生成。分组和网页快捷方式先在对话中生成草稿，确认「应用布局」后才写入当前分页或滚动布局
 - 内置“图标分类知识库”，分类条目可编辑，内置条目支持删除与恢复
 - 支持会话与快照保留，面板切换间不丢上下文
+
+### DesktopGo CLI
+
+在 **设置 → AI 助手 → 安装 CLI** 安装到 `%LOCALAPPDATA%\DesktopGo\bin`，仅添加到当前用户的 PATH。保持 DesktopGo 运行，在新终端中使用。外部 Agent 无需配置内置模型、Node.js 或其他服务。CLI 通过本机命名管道请求启动台处理布局，不直接操作数据库。
+
+```powershell
+desktopgo-cli --help
+desktopgo-cli icons list --cursor 0 --limit 100
+desktopgo-cli layout get
+```
+
+列表中的 `nextCursor` 不为空时继续翻页。使用同一 `version` 下的真实 `key` 创建 UTF-8 文件 `plan.json`，每个图标只能出现一次，每个文件夹至少两个图标。`folder_size` 可省略或指定 `1x1`、`1x2`、`2x1`、`2x2`。
+
+```json
+{
+  "version": "替换为列表返回的 version",
+  "groups": [{ "folder_name": "开发工具", "icon_keys": ["第一个 key", "第二个 key"] }]
+}
+```
+
+```powershell
+desktopgo-cli layout validate --file plan.json
+$preview = desktopgo-cli layout preview --file plan.json | ConvertFrom-Json
+$preview.groups | Format-List
+# 用户确认后再执行
+desktopgo-cli layout apply --plan-id $preview.planId
+# 如需撤销，使用同一个 planId
+desktopgo-cli layout restore --plan-id $preview.planId
+```
+
+`--file -` 从标准输入读取 JSON。成功时结果写入标准输出，失败时错误写入标准错误并返回非零退出码。预览不会写入布局。应用时会将所选图标从原位置移入新文件夹并重新排布。方案仅保存在当前启动台会话中，有效期 15 分钟。切换视图、修改图标或布局后，过期的操作会被拒绝，请重新读取并预览。
 
 ### 🔎 全局搜索
 

@@ -62,13 +62,10 @@ function WindowControlButton({
 }
 
 interface LaunchpadWindowControlsProps {
-  aiOrganizeMode: boolean
-  aiSidebarOpen: boolean
   windowPersistentEnabled: boolean
   alwaysOnTopEnabled: boolean
   desktopTileEnabled: boolean
   desktopTileBusy: boolean
-  mainWindowWidth: number | null
   onToggleAi: () => void
   onToggleAlwaysOnTop: () => void
   onToggleDesktopTile: () => void
@@ -78,13 +75,10 @@ interface LaunchpadWindowControlsProps {
 }
 
 export function LaunchpadWindowControls({
-  aiOrganizeMode,
-  aiSidebarOpen,
   windowPersistentEnabled,
   alwaysOnTopEnabled,
   desktopTileEnabled,
   desktopTileBusy,
-  mainWindowWidth,
   onToggleAi,
   onToggleAlwaysOnTop,
   onToggleDesktopTile,
@@ -96,12 +90,7 @@ export function LaunchpadWindowControls({
     <div
       ref={reserveControlsWidth}
       data-no-window-drag="true"
-      className="absolute top-5 z-40 flex items-center gap-2"
-      style={
-        aiSidebarOpen && mainWindowWidth !== null
-          ? { right: `calc(100% - ${mainWindowWidth}px + 20px)` }
-          : { right: '20px' }
-      }
+      className="absolute right-5 top-5 z-40 flex items-center gap-2"
     >
       <LaunchpadUpdateButton />
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
@@ -120,13 +109,7 @@ export function LaunchpadWindowControls({
         ) : null}
       </div>
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
-        <WindowControlButton
-          label={
-            aiOrganizeMode && aiSidebarOpen ? translate('收起 AI 整理') : translate('打开 AI 整理')
-          }
-          active={aiOrganizeMode}
-          onClick={onToggleAi}
-        >
+        <WindowControlButton label={translate('打开 AI 整理')} onClick={onToggleAi}>
           <Bot className="h-4 w-4" />
         </WindowControlButton>
       </div>

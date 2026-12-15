@@ -1,11 +1,6 @@
 import { translate } from '@/lib/i18n'
-import type { AiConfig } from '@/lib/aiConfigStore'
-import { normalizeAiFolderSize, type AiClassifyResult, type AiGroup } from '@/lib/aiOrganize'
-import {
-  createAiOrganizeId,
-  type AiOrganizeSession,
-  type AiWebsiteAddition,
-} from '@/lib/aiOrganizeSessions'
+import { normalizeAiFolderSize, type AiGroup } from '@/lib/aiOrganize'
+import { createAiOrganizeId, type AiOrganizeSession } from '@/lib/aiOrganizeSessions'
 import type { FolderSize } from '@/components/icon-grid/model'
 
 export type AiOrganizePhase = 'idle' | 'loading' | 'preview' | 'applying'
@@ -18,7 +13,6 @@ export type AiOrganizeRunStatus =
   | 'empty'
   | 'applying'
 
-export const AI_ORGANIZE_AGENT_EVENT = 'ai-organize:agent-event'
 export const MAX_AGENT_EVENTS = 80
 export const MAX_CONVERSATION_CONTEXT_MESSAGES = 8
 
@@ -74,19 +68,6 @@ export interface AiComposerCommand {
   snapshotId?: string
 }
 
-export interface AiAgentRunResult extends AiClassifyResult {
-  run_id: string
-}
-
-export interface AiChatResult {
-  content: string
-  /** 对话中通过 organize_icons 工具生成分组时返回，驱动前端创建布局预览。 */
-  groups?: AiGroup[]
-  leftover?: string[]
-  run_id?: string
-  website_additions?: AiWebsiteAddition[]
-}
-
 export interface AiAgentEvent {
   runId: string
   phase: string
@@ -102,16 +83,6 @@ export interface AiAgentEvent {
   }
   at: number
 }
-
-export const buildAiConfigPayload = (config: AiConfig, customPromptOverride?: string) => ({
-  provider: config.provider,
-  base_url: config.baseUrl,
-  api_key: config.apiKey,
-  model: config.model,
-  custom_prompt: customPromptOverride ?? config.customPrompt,
-  compatible_protocol: config.compatibleProtocol,
-  reasoning_effort: config.reasoningEffort,
-})
 
 export const toEditableGroups = (aiGroups: AiGroup[]): EditableAiGroup[] =>
   aiGroups.map((group, index) => ({

@@ -27,18 +27,6 @@ export const resolveAiOrganizeComposerKeyAction = ({
   return 'default'
 }
 
-export interface AiOrganizePreviewVisibility {
-  open: boolean
-  visible: boolean
-  hasOnCollapse: boolean
-}
-
-export const shouldRestoreAiOrganizeLayoutPreview = ({
-  open,
-  visible,
-  hasOnCollapse,
-}: AiOrganizePreviewVisibility) => !open || (!visible && !hasOnCollapse)
-
 // 重新生成时定位该条回复对应的上一条用户消息。
 export const findAiRegenerateSourcePrompt = (
   messages: AiOrganizeMessage[],

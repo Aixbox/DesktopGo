@@ -1,13 +1,11 @@
 mod endpoint;
-pub(crate) mod models;
-mod operation;
-mod policy;
-mod stream;
+mod transport;
+pub use transport::*;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 /// 用户主动停止生成时返回给前端的哨兵错误信息。
@@ -75,23 +73,23 @@ pub fn ai_cancel(
     Ok(())
 }
 
-pub use models::{
-    AiChatMessageInput, AiChatResult, AiClassifyResult, AiCompatibleProtocol, AiConfig, AiGroup,
-    AiIconInput, AiProvider,
-};
+#[derive(Deserialize)]
+pub struct AiIconInput {
+    pub key: String,
+    pub name: String,
+}
 
-pub(crate) use endpoint::{
-    normalize_anthropic_messages_url, normalize_chat_completions_url, normalize_responses_url,
-    validate_base_url, DEFAULT_REQUEST_TIMEOUT_SECS,
-};
-pub(crate) use policy::{build_system_prompt, parse_model_payload, sanitize_groups};
+#[derive(Deserialize)]
+pub struct AiGroup {
+    pub folder_name: String,
+    pub icon_keys: Vec<String>,
+    pub folder_size: Option<String>,
+}
 
-#[tauri::command]
-pub async fn ai_classify_icons(
-    config: AiConfig,
-    icons: Vec<AiIconInput>,
-) -> Result<AiClassifyResult, String> {
-    operation::classify_icons(config, icons).await
+#[derive(Deserialize)]
+pub struct AiClassifyResult {
+    pub groups: Vec<AiGroup>,
+    pub leftover: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -106,16 +104,4 @@ pub fn get_builtin_icon_categories() -> AiIconCategoryList {
     AiIconCategoryList {
         entries: crate::agent::icon_categories::builtin_icon_categories(),
     }
-}
-
-#[tauri::command]
-pub async fn ai_chat(
-    window: tauri::Window,
-    registry: tauri::State<'_, AiRunRegistry>,
-    request_id: String,
-    config: AiConfig,
-    messages: Vec<AiChatMessageInput>,
-) -> Result<AiChatResult, String> {
-    let guard = registry.register(request_id);
-    operation::chat(&window, guard.token(), config, messages).await
 }

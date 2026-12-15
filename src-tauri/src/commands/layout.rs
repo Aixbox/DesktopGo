@@ -63,7 +63,12 @@ pub fn set_layout_payload(
     app_handle: tauri::AppHandle,
     key: String,
     payload: String,
+    expected_revision: Option<u64>,
 ) -> Result<(), String> {
+    if let Some(revision) = expected_revision {
+        let mut connection = layout_db::open_db(&app_handle)?;
+        return layout_db::write_if_current(&mut connection, &key, &payload, revision);
+    }
     layout_db::set_layout_payload(&app_handle, &key, &payload)
 }
 

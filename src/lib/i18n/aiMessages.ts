@@ -1,5 +1,16 @@
 /** AI 整理会话与 agent 相关的英文文案。 */
 export const EN_AI_MESSAGES: Record<string, string> = {
+  '安装 CLI': 'Install CLI',
+  '更新 CLI': 'Update CLI',
+  'CLI 已安装': 'CLI installed',
+  '请稍候…': 'Please wait…',
+  '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。':
+    'Let terminals and external agents list icons, preview and apply layouts. Installation adds the CLI directory to your user PATH.',
+  '保持 DesktopGo 运行，在新终端中执行': 'Keep DesktopGo running and run this in a new terminal',
+  '仅预览，应用后才会修改启动台。': 'Preview only. Apply to update the launchpad.',
+  应用布局: 'Apply layout',
+  '无法打开 AI 对话窗口，请重试。': 'Could not open AI chat. Please try again.',
+  '该方案没有布局版本，请重新生成。': 'This draft has no layout version. Generate a new one.',
   'AI Agent 已完成分析': 'AI Agent finished analysis',
   失败: 'Failed',
   成功: 'Succeeded',
@@ -30,7 +41,7 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   添加分类条目: 'Add entry',
   重命名分类: 'Rename category',
   删除分类: 'Delete category',
-  '再次点击确认删除': 'Click again to confirm',
+  再次点击确认删除: 'Click again to confirm',
   恢复默认: 'Reset to defaults',
   '确认清空？': 'Confirm clear?',
   内置: 'Built-in',
@@ -49,7 +60,8 @@ export const EN_AI_MESSAGES: Record<string, string> = {
     'The name is the match key and cannot be edited; change its category, or delete it and add a new entry.',
   '已删除内置条目「{name}」（可恢复）': 'Deleted built-in entry "{name}" (recoverable)',
   '已删除「{name}」': 'Deleted "{name}"',
-  '已删除分类「{name}」（内置条目可恢复）': 'Deleted category "{name}" (built-in entries recoverable)',
+  '已删除分类「{name}」（内置条目可恢复）':
+    'Deleted category "{name}" (built-in entries recoverable)',
   '已恢复内置条目「{name}」': 'Restored built-in entry "{name}"',
   已恢复内置分类: 'Restored built-in category',
   '分类已重命名为「{name}」': 'Category renamed to "{name}"',

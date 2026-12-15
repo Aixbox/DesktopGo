@@ -1,0 +1,105 @@
+use super::{endpoint, AiRunRegistry, AI_RUN_CANCELLED_MESSAGE};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tauri::ipc::Channel;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiRequest {
+    api: String,
+    base_url: String,
+    api_key: String,
+    body: String,
+    anthropic_beta: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PiChunk {
+    Head { status: u16, mime: String },
+    Data { bytes: Vec<u8> },
+    End,
+}
+
+impl PiRequest {
+    fn build(&self) -> Result<reqwest::RequestBuilder, String> {
+        let url = match self.api.as_str() {
+            "openai-completions" => endpoint::normalize_chat_completions_url(&self.base_url),
+            "openai-responses" => endpoint::normalize_responses_url(&self.base_url),
+            "anthropic-messages" => endpoint::normalize_anthropic_messages_url(&self.base_url),
+            _ => return Err("Unsupported Pi protocol".into()),
+        }?;
+        let timeout = Duration::from_secs(endpoint::DEFAULT_REQUEST_TIMEOUT_SECS);
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(timeout)
+            .read_timeout(timeout)
+            .timeout(Duration::from_secs(300))
+            .build()
+            .map_err(|error| error.to_string())?;
+        let mut post = client
+            .post(url)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream");
+        if self.api == "anthropic-messages" {
+            post = post
+                .header("x-api-key", self.api_key.trim())
+                .header("anthropic-version", "2023-06-01");
+            if let Some(beta) = &self.anthropic_beta {
+                post = post.header("anthropic-beta", beta);
+            }
+        } else {
+            post = post.bearer_auth(self.api_key.trim());
+        }
+        Ok(post)
+    }
+}
+
+async fn stream(request: PiRequest, channel: Channel<PiChunk>) -> Result<(), String> {
+    let mut response = request
+        .build()?
+        .body(request.body)
+        .send()
+        .await
+        .map_err(|error| error.without_url().to_string())?;
+    let mime = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("text/event-stream")
+        .to_owned();
+    let send = |data| channel.send(data).map_err(|error| error.to_string());
+    send(PiChunk::Head {
+        status: response.status().as_u16(),
+        mime,
+    })?;
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|error| error.without_url().to_string())?
+    {
+        send(PiChunk::Data {
+            bytes: bytes.to_vec(),
+        })?;
+    }
+    send(PiChunk::End)
+}
+
+#[tauri::command]
+pub async fn pi_stream(
+    window: tauri::Window,
+    registry: tauri::State<'_, AiRunRegistry>,
+    request_id: String,
+    request: PiRequest,
+    channel: Channel<PiChunk>,
+) -> Result<(), String> {
+    if !matches!(window.label(), "ai" | "settings") {
+        return Err("Open AI or Settings first".into());
+    }
+    let guard = registry.register(request_id);
+    let token = guard.token();
+    tokio::select! {
+        result = stream(request, channel) => result,
+        _ = token.cancelled() => Err(AI_RUN_CANCELLED_MESSAGE.into()),
+    }
+}

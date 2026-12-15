@@ -4,14 +4,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { filterIconManagerItems, getPathLeaf, type IconVisibilityFilter } from '@/lib/iconManager'
 import { cn } from '@/lib/utils'
-import { loadCustomNames } from '@/lib/customNamesStore'
 import { translate, useI18n } from '@/lib/i18n'
 import { getSetting, setSetting } from '@/lib/settingsStore'
 import {
   LAUNCHPAD_LAYOUT_RESET_EVENT,
   resetLaunchpadLayout,
 } from '@/components/icon-grid/services/layoutStore'
-import { AiOrganizePanel } from '@/components/ai/AiOrganizePanel'
+import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
 import { AddIconDialog } from '@/components/icons/AddIconDialog'
 import { InvalidIconScanDialog } from '@/components/settings/InvalidIconScanDialog'
 import { QuickImportDialog } from '@/components/quick-import/QuickImportDialog'
@@ -27,12 +26,7 @@ import {
   ToggleRow,
 } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
-import type {
-  IconManagerItem,
-  IconManagerViewMode,
-  IconMutationTarget,
-  LaunchpadGridViewMode,
-} from '@/types'
+import type { IconManagerItem, IconManagerViewMode, IconMutationTarget } from '@/types'
 import {
   RefreshCw,
   Bot,
@@ -80,10 +74,7 @@ export function IconManagerPanel() {
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
   const [visibilityFilter, setVisibilityFilter] = useState<IconVisibilityFilter>('all')
-  const [aiOrganizeOpen, setAiOrganizeOpen] = useState(false)
-  const [aiOrganizeLayoutViewMode, setAiOrganizeLayoutViewMode] =
-    useState<LaunchpadGridViewMode | null>(null)
-  const [customNames, setCustomNames] = useState<Record<string, string>>({})
+  const handleOpenAiOrganize = useOpenAiWindow()
   const [selectedIconIds, setSelectedIconIds] = useState<string[]>([])
   const [deleteSourceFile, setDeleteSourceFile] = useState(false)
   const [deleteNewFileSource, setDeleteNewFileSource] = useState(false)
@@ -111,9 +102,6 @@ export function IconManagerPanel() {
     void getSetting('iconManagerViewMode')
       .then(setViewMode)
       .catch(e => console.error('Failed to load icon manager view mode:', e))
-    void getSetting('launchpadGridViewMode')
-      .then(setAiOrganizeLayoutViewMode)
-      .catch(e => console.error('Failed to load launchpad grid view mode:', e))
     void invoke<IconManagerItem[]>('get_icon_manager_items', { iconSize: 48 })
       .then(setAllIcons)
       .catch(e => {
@@ -124,9 +112,6 @@ export function IconManagerPanel() {
         })
       })
       .finally(() => setListLoading(false))
-    void loadCustomNames()
-      .then(setCustomNames)
-      .catch(e => console.error('Failed to load custom names:', e))
     void getSetting('deleteNewFileSource')
       .then(setDeleteNewFileSource)
       .catch(e => console.error('Failed to load delete new file source setting:', e))
@@ -282,21 +267,6 @@ export function IconManagerPanel() {
   const handleIconCreated = async () => {
     await refreshIconManagerList()
     await notifyMainWindow(true)
-  }
-
-  const handleOpenAiOrganize = () => {
-    void getSetting('launchpadGridViewMode')
-      .then(layoutViewMode => {
-        setAiOrganizeLayoutViewMode(layoutViewMode)
-        setAiOrganizeOpen(true)
-      })
-      .catch(error => {
-        console.error('Failed to load launchpad grid view mode:', error)
-        toast.error(translate('无法读取启动台布局模式，请稍后重试。'), {
-          key: 'ai-organize-layout-mode',
-          title: translate('AI 智能整理'),
-        })
-      })
   }
 
   const undoVisibilityMutation = async (
@@ -883,18 +853,6 @@ export function IconManagerPanel() {
             </div>
           </div>
         </div>
-      ) : null}
-
-      {aiOrganizeLayoutViewMode ? (
-        <AiOrganizePanel
-          open={aiOrganizeOpen}
-          layoutViewMode={aiOrganizeLayoutViewMode}
-          icons={allIcons.filter(icon => !icon.hidden)}
-          customNames={customNames}
-          onClose={() => setAiOrganizeOpen(false)}
-          onPreviewed={notifyMainWindow}
-          onApplied={notifyMainWindow}
-        />
       ) : null}
     </>
   )

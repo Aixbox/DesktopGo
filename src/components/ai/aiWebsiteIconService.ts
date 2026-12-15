@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { deriveWebsiteName, normalizeWebsiteUrl } from '@/lib/websiteIcon'
+import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import type { DesktopIcon } from '@/types'
 

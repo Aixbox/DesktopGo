@@ -209,8 +209,8 @@ test('the last-column folder first mounts at the incoming page offset and keeps 
 
 test('paged workspace leaves clipping to the fixed window surface, outside all page layers', () => {
   const launchpad = readFileSync(new URL('../../Launchpad.tsx', import.meta.url), 'utf8')
-  assert.match(launchpad, /className="relative h-full min-h-0 min-w-0 shrink-0 rounded-r-2xl"/)
-  assert.doesNotMatch(launchpad, /aiOrganizeLayoutOpen \? ' overflow-x-clip'/)
+  assert.match(launchpad, /className="relative h-full min-h-0 min-w-0 flex-1 rounded-r-2xl"/)
+  assert.doesNotMatch(launchpad, /aiOrganizeLayoutOpen|LaunchpadAiOrganizePane/)
   assert.match(launchpad, /'launchpad-bg [^']*\boverflow-hidden\b/)
 })
 

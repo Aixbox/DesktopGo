@@ -12,15 +12,20 @@ export function useAiOrganizeConfig(open: boolean) {
   useEffect(() => {
     if (!open) return
     let active = true
-    void loadAiConfig()
-      .then(config => {
-        if (!active) return
-        aiConfigRef.current = config
-        setAiConfig(config)
-      })
-      .catch(() => {})
+    const sync = () => {
+      void loadAiConfig()
+        .then(config => {
+          if (!active) return
+          aiConfigRef.current = config
+          setAiConfig(config)
+        })
+        .catch(() => {})
+    }
+    sync()
+    window.addEventListener('focus', sync)
     return () => {
       active = false
+      window.removeEventListener('focus', sync)
       aiConfigRef.current = null
       setAiConfig(null)
     }

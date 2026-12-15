@@ -54,10 +54,6 @@ pub(crate) fn normalize_anthropic_messages_url(base_url: &str) -> Result<String,
     }
 }
 
-pub(crate) fn validate_base_url(base_url: &str) -> Result<(), String> {
-    normalize_endpoint_url(base_url, RESPONSES_PATH).map(|_| ())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

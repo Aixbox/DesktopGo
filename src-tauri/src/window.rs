@@ -29,10 +29,12 @@ use crate::window_style::{
 };
 
 mod activation;
+mod panel;
 #[cfg(windows)]
 pub(crate) mod resources;
 use crate::{DisplayLayout, MainWindowState};
 pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
+pub(crate) use panel::create_ai_window;
 
 const MAIN_WINDOW_FOCUS_RETRY_DELAY_MS: u64 = 40;
 const MAIN_WINDOW_BLUR_GUARD_MS: u64 = 1200;
@@ -550,67 +552,23 @@ pub(crate) fn create_settings_window(
         return show_settings_window(app);
     }
 
-    let bootstrap_script = build_window_bootstrap_script(app, false);
-    let window_icon = crate::native_icon::from_ico(crate::window_icon::MAX_WINDOW_ICON_SIZE)
-        .map_err(|error| format!("Failed to load settings window icon: {error}"))?;
     let url = match (return_to_main, tab) {
         (true, Some(tab)) => format!("index.html?page=settings&returnToMain=1&tab={}", tab),
         (true, None) => "index.html?page=settings&returnToMain=1".to_string(),
         (false, Some(tab)) => format!("index.html?page=settings&tab={}", tab),
         (false, None) => "index.html?page=settings".to_string(),
     };
-    let builder = tauri::WebviewWindowBuilder::new(
+    let size = (SETTINGS_WINDOW_WIDTH, SETTINGS_WINDOW_HEIGHT);
+    panel::build(
         app,
-        "settings",
-        tauri::WebviewUrl::App(url.as_str().into()),
+        panel::Options {
+            label: "settings",
+            url: &url,
+            title: settings_window_title(app),
+            size,
+            minimum: size,
+        },
     )
-    .title(settings_window_title(app))
-    .icon(window_icon)
-    .map_err(|error| format!("Failed to configure settings window icon: {error}"))?
-    .on_page_load(|window, payload| {
-        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-            if let Err(error) = crate::window_icon::refresh(&window) {
-                eprintln!(
-                    "Warning: Failed to refresh settings window icon after page load: {error}"
-                );
-            }
-            if let Err(error) = window.set_skip_taskbar(false) {
-                eprintln!(
-                    "Warning: Failed to add settings window to taskbar after page load: {error}"
-                );
-            }
-        }
-    });
-    let (width, height) = window_size_with_shadow(SETTINGS_WINDOW_WIDTH, SETTINGS_WINDOW_HEIGHT);
-    builder
-        .inner_size(width, height)
-        .min_inner_size(width, height)
-        .background_color(tauri::utils::config::Color(0, 0, 0, 0))
-        .transparent(true)
-        .center()
-        .resizable(true)
-        .decorations(false)
-        .shadow(false)
-        .skip_taskbar(true)
-        .visible(false)
-        .initialization_script(bootstrap_script)
-        .build()
-        .map_err(|error| format!("Failed to create settings window: {error}"))
-        .and_then(|window| {
-            crate::window_icon::install(&window)
-                .map_err(|error| format!("Failed to install settings window icon: {error}"))?;
-            #[cfg(windows)]
-            {
-                if let Err(error) = crate::window_style::disable_window_corner_preference(&window) {
-                    eprintln!("Warning: {error}");
-                }
-                if let Err(error) = crate::window_style::remove_native_window_border(&window) {
-                    eprintln!("Warning: {error}");
-                }
-            }
-            Ok(window)
-        })
-        .map(|_| ())
 }
 
 /// 打开设置窗口时是否要隐藏启动台。

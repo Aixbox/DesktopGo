@@ -8,11 +8,10 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react'
-import { invoke } from '@tauri-apps/api/core'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { cancelPi, listenPi, runPi } from './piRuntime'
 import { translate } from '@/lib/i18n'
 import { isAiConfigReady, loadAiConfig } from '@/lib/aiConfigStore'
-import { buildAiIconInputs, type AiGroup } from '@/lib/aiOrganize'
+import { buildAiIconInputs } from '@/lib/aiOrganize'
 import {
   createAiOrganizeId,
   createAiOrganizeSession,
@@ -27,24 +26,20 @@ import {
 import type { DesktopIcon } from '@/types'
 import { findAiRegenerateSourcePrompt } from './aiOrganizePanelInteraction'
 import {
-  AI_ORGANIZE_AGENT_EVENT,
   AI_RUN_CANCELLED,
   MAX_AGENT_EVENTS,
   MAX_CONVERSATION_CONTEXT_MESSAGES,
-  buildAiConfigPayload,
   buildConversationPrompt,
   createAssistantMessageContent,
   getAgentEventLabel,
   isStreamPhase,
   summarizeGroups,
+  toAiGroups,
   type AiAgentEvent,
-  type AiAgentRunResult,
-  type AiChatResult,
   type AiOrganizePhase,
   type AiOrganizeRunStatus,
   type EditableAiGroup,
 } from './aiOrganizePanelModel'
-import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 
 const STREAM_FLUSH_INTERVAL_MS = 48
 const STREAM_FLUSH_SOFT_CHARS = 56
@@ -66,7 +61,6 @@ interface UseAiOrganizeExecutionParams {
   commitSession: (session: AiOrganizeSession) => Promise<void>
   updateMessageContent: (messageId: string, content: string) => void
   activateSnapshot: (session: AiOrganizeSession, snapshot?: AiOrganizeSnapshot) => void
-  applyLayoutPreview: (groups: AiGroup[], websites?: AiWebsiteAddition[]) => Promise<void>
   setPhase: Dispatch<SetStateAction<AiOrganizePhase>>
   setError: Dispatch<SetStateAction<string | null>>
   setNotConfigured: Dispatch<SetStateAction<boolean>>
@@ -88,7 +82,6 @@ export function useAiOrganizeExecution({
   commitSession,
   updateMessageContent,
   activateSnapshot,
-  applyLayoutPreview,
   setPhase,
   setError,
   setNotConfigured,
@@ -373,7 +366,7 @@ export function useAiOrganizeExecution({
   const stopRun = useCallback(() => {
     const requestId = activeRequestIdRef.current
     if (!requestId) return
-    void invoke('ai_cancel', { requestId }).catch(() => {})
+    cancelPi(requestId)
   }, [])
 
   const runChat = useCallback(
@@ -454,15 +447,15 @@ export function useAiOrganizeExecution({
           .filter(message => message.id !== runningMessage.id && message.status !== 'running')
           .slice(-MAX_CONVERSATION_CONTEXT_MESSAGES)
           .map(message => ({ role: message.role, content: message.content }))
-        const result = await invoke<AiChatResult>('ai_chat', {
-          config: buildAiConfigPayload(config),
+        const result = await runPi({
+          config,
           messages,
+          currentGroups: toAiGroups(groupsRef.current),
           requestId,
         })
         if (!isCurrentRun()) return
 
         flushChatAnswerBuffer()
-        // 对话中调用了 organize_icons 工具：为本次回复创建布局快照并应用预览。
         const organizeGroups = result.groups ?? []
         const websiteAdditions = result.website_additions ?? []
         const snapshot: AiOrganizeSnapshot | null =
@@ -476,6 +469,7 @@ export function useAiOrganizeExecution({
                 groups: organizeGroups,
                 leftover: result.leftover ?? [],
                 runId: result.run_id ?? requestId,
+                layoutVersion: result.layoutVersion,
                 summary: summarizeGroups(organizeGroups),
                 websiteAdditions,
               }
@@ -504,9 +498,6 @@ export function useAiOrganizeExecution({
         if (snapshot) {
           setRunId(result.run_id ?? requestId)
           activateSnapshot(successSession, snapshot)
-          if (organizeGroups.length > 0 || websiteAdditions.length > 0) {
-            await applyLayoutPreview(organizeGroups, websiteAdditions)
-          }
         } else {
           setPhase(groupsRef.current.length > 0 ? 'preview' : 'idle')
         }
@@ -555,7 +546,6 @@ export function useAiOrganizeExecution({
     [
       activeSessionIdRef,
       activateSnapshot,
-      applyLayoutPreview,
       beginRun,
       commitSession,
       finalizeRun,
@@ -682,9 +672,10 @@ export function useAiOrganizeExecution({
           session: runningSession,
           currentGroups: groupsRef.current,
         })
-        const result = await invoke<AiAgentRunResult>('ai_organize_icons_agent', {
-          config: buildAiConfigPayload(config, prompt),
-          icons: inputs,
+        const result = await runPi({
+          config,
+          messages: [{ role: 'user', content: prompt }],
+          requireGroups: true,
           requestId,
         })
         if (!isCurrentRun()) return
@@ -696,6 +687,8 @@ export function useAiOrganizeExecution({
           groups: result.groups,
           leftover: result.leftover,
           runId: result.run_id,
+          layoutVersion: result.layoutVersion,
+          websiteAdditions: result.website_additions,
           summary: summarizeGroups(result.groups),
         }
         const successSession: AiOrganizeSession = {
@@ -720,7 +713,6 @@ export function useAiOrganizeExecution({
         setRunId(result.run_id)
         activateSnapshot(successSession, snapshot)
         setEditingSnapshotId(snapshot.id)
-        if (result.groups.length > 0) await applyLayoutPreview(result.groups)
       } catch (caughtError) {
         if (!isCurrentRun()) return
         const message = String(caughtError)
@@ -765,7 +757,6 @@ export function useAiOrganizeExecution({
     [
       activeSessionIdRef,
       activateSnapshot,
-      applyLayoutPreview,
       beginRun,
       commitSession,
       customNames,
@@ -803,54 +794,38 @@ export function useAiOrganizeExecution({
 
   useEffect(() => {
     if (!open) return
-    let active = true
-    let unlisten: (() => void) | null = null
-
-    void getCurrentWindow()
-      .listen<AiAgentEvent>(AI_ORGANIZE_AGENT_EVENT, event => {
-        if (!active) return
-        const payload = event.payload
-        setRunId(current => current ?? payload.runId)
-        if (payload.phase === 'reasoningToken') {
-          if (payload.token) appendReasoningDelta(payload.token)
-          return
+    const unlisten = listenPi(payload => {
+      if (payload.runId !== activeRequestIdRef.current) return
+      setRunId(current => current ?? payload.runId)
+      if (payload.phase === 'reasoningToken') {
+        if (payload.token) appendReasoningDelta(payload.token)
+        return
+      }
+      if (payload.phase === 'token') {
+        if (runKindRef.current === 'chat') {
+          if (payload.token) appendChatAnswerDelta(payload.token)
+        } else {
+          markReasoningEnded()
         }
-        if (payload.phase === 'token') {
-          if (runKindRef.current === 'chat') {
-            if (payload.token) appendChatAnswerDelta(payload.token)
-          } else {
-            // 整理路径：正文 JSON 开始输出即视为思考结束。
-            markReasoningEnded()
-          }
-          return
-        }
-        if (payload.phase === 'toolCall') {
-          // 多轮循环的边界：封存当前思考段、登记工具调用、清空工具请求 JSON 的正文占位。
-          sealReasoningSegment()
-          recordToolCall(payload.toolName ?? '', payload.detail ?? '')
-          if (runKindRef.current === 'chat') resetChatAnswerForTool()
-          return
-        }
-        if (payload.phase === 'toolResult') {
-          attachToolResult(payload.detail ?? '')
-          return
-        }
-        setAgentEvents(current => [...current, payload].slice(-MAX_AGENT_EVENTS))
-      })
-      .then(fn => {
-        if (!active) fn()
-        else unlisten = fn
-      })
-      .catch(caughtError => {
-        if (!active) return
-        setError(String(caughtError))
-        setPhase('idle')
-      })
+        return
+      }
+      if (payload.phase === 'toolCall') {
+        sealReasoningSegment()
+        recordToolCall(payload.toolName ?? '', payload.detail ?? '')
+        if (runKindRef.current === 'chat') resetChatAnswerForTool()
+        return
+      }
+      if (payload.phase === 'toolResult') {
+        attachToolResult(payload.detail ?? '')
+        return
+      }
+      setAgentEvents(current => [...current, payload].slice(-MAX_AGENT_EVENTS))
+    })
 
     return () => {
-      active = false
       runSeqRef.current += 1
-      unlisten?.()
+      unlisten()
+      if (activeRequestIdRef.current) cancelPi(activeRequestIdRef.current)
       resetExecution()
       activeRequestIdRef.current = null
       runKindRef.current = null

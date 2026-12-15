@@ -8,16 +8,11 @@ import {
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import {
-  currentMonitor,
-  getCurrentWindow,
-  PhysicalPosition,
-  PhysicalSize,
-} from '@tauri-apps/api/window'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { translate } from '@/lib/i18n'
 import { getSetting } from '@/lib/settingsStore'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
-import { getDesktopTileEnabled, setMainWindowPosition } from '@/lib/desktopTile'
+import { getDesktopTileEnabled } from '@/lib/desktopTile'
 import { applyTheme, getSavedTheme } from '@/lib/theme'
 import {
   LAUNCHPAD_SHOWN_EVENT,
@@ -49,7 +44,6 @@ if (replacementMode) {
   window.history.replaceState(window.history.state, '', launchUrl)
 }
 const EXTERNAL_SHOW_CLICK_GUARD_MS = 350
-export const AI_ORGANIZE_PANEL_WIDTH = 460
 
 async function waitForSettingsWindowDisposed() {
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -66,7 +60,6 @@ interface UseLaunchpadWindowControllerParams {
   setLayoutResetToken: (update: (current: number) => number) => void
   preloadGridView: (mode: 'paged' | 'scroll') => Promise<unknown>
   onNewIconsImported: (iconKeys: string[]) => void
-  aiOrganizeSidebarOpen: boolean
 }
 
 export function useLaunchpadWindowController({
@@ -77,22 +70,14 @@ export function useLaunchpadWindowController({
   setLayoutResetToken,
   preloadGridView,
   onNewIconsImported,
-  aiOrganizeSidebarOpen,
 }: UseLaunchpadWindowControllerParams) {
   const toast = useToast()
   const launchpadSurfaceRef = useRef<HTMLDivElement | null>(null)
   const bypassNextFocusGuardRef = useRef(false)
   const suppressBackgroundClickUntilRef = useRef(0)
-  const aiOrganizeWindowSnapshotRef = useRef<{
-    size: PhysicalSize
-    position: PhysicalPosition
-  } | null>(null)
-  const aiOrganizeResizeOperationRef = useRef<Promise<void>>(Promise.resolve())
   const [windowPersistentEnabled, setWindowPersistentEnabled] = useState(false)
   const { desktopTileEnabled, desktopTileBusy, setDesktopTileMode } = useDesktopTileMode()
   const [mainWindowAlwaysOnTopEnabled, setMainWindowAlwaysOnTopEnabled] = useState(false)
-  const [aiOrganizeSidebarReady, setAiOrganizeSidebarReady] = useState(false)
-  const [aiOrganizeMainWindowWidth, setAiOrganizeMainWindowWidth] = useState<number | null>(null)
   const [initialized, setInitialized] = useState(false)
   const [gridReady, setGridReady] = useState(false)
   const notifiedReady = useRef(false)
@@ -126,78 +111,6 @@ export function useLaunchpadWindowController({
       stops.forEach(stop => stop())
     }
   }, [])
-
-  useEffect(() => {
-    const window = getCurrentWindow()
-    aiOrganizeResizeOperationRef.current = aiOrganizeResizeOperationRef.current
-      .then(async () => {
-        if (aiOrganizeSidebarOpen) {
-          if (aiOrganizeWindowSnapshotRef.current) return
-
-          const [innerSize, outerSize, outerPosition, monitor] = await Promise.all([
-            window.innerSize(),
-            window.outerSize(),
-            window.outerPosition(),
-            currentMonitor(),
-          ])
-          const scaleFactor = monitor?.scaleFactor ?? (await window.scaleFactor())
-          const panelWidth = Math.round(AI_ORGANIZE_PANEL_WIDTH * scaleFactor)
-          const mainWindowWidth =
-            launchpadSurfaceRef.current?.getBoundingClientRect().width ??
-            innerSize.width / scaleFactor
-          setAiOrganizeMainWindowWidth(mainWindowWidth)
-
-          let nextX = outerPosition.x
-          if (monitor) {
-            const workAreaLeft = monitor.workArea.position.x
-            const workAreaRight = workAreaLeft + monitor.workArea.size.width
-            const desiredRight = outerPosition.x + outerSize.width + panelWidth
-            if (desiredRight > workAreaRight) {
-              nextX = Math.max(workAreaLeft, workAreaRight - outerSize.width - panelWidth)
-            }
-          }
-
-          await window.setSize(new PhysicalSize(innerSize.width + panelWidth, innerSize.height))
-          await setMainWindowPosition({ x: nextX, y: outerPosition.y })
-          await waitForWindowGeometrySync()
-          await setMainWindowPosition({ x: nextX, y: outerPosition.y })
-          const resizedSize = await window.innerSize()
-          if (resizedSize.width < innerSize.width + panelWidth - 2) {
-            throw new Error(
-              `AI organize window resize was clamped at ${resizedSize.width}px instead of ${innerSize.width + panelWidth}px`
-            )
-          }
-
-          aiOrganizeWindowSnapshotRef.current = {
-            size: innerSize,
-            position: outerPosition,
-          }
-          setAiOrganizeSidebarReady(true)
-          return
-        }
-
-        const snapshot = aiOrganizeWindowSnapshotRef.current
-        if (!snapshot) {
-          setAiOrganizeSidebarReady(false)
-          setAiOrganizeMainWindowWidth(null)
-          return
-        }
-        aiOrganizeWindowSnapshotRef.current = null
-        await window.setSize(snapshot.size)
-        await setMainWindowPosition(snapshot.position)
-        setAiOrganizeSidebarReady(false)
-        setAiOrganizeMainWindowWidth(null)
-      })
-      .catch(error => {
-        setAiOrganizeSidebarReady(false)
-        setAiOrganizeMainWindowWidth(null)
-        console.error('Failed to resize launchpad for AI organize panel:', error)
-        toast.error(translate('无法展开 AI 整理面板，请重试。'), {
-          key: 'ai-organize-window-resize',
-          title: translate('AI 智能整理'),
-        })
-      })
-  }, [aiOrganizeSidebarOpen, toast])
 
   const syncMainWindowAlwaysOnTopState = useCallback(async () => {
     try {
@@ -543,7 +456,5 @@ export function useLaunchpadWindowController({
     openSettings,
     requestCloseLaunchpad,
     windowPersistentEnabled,
-    aiOrganizeSidebarReady,
-    aiOrganizeMainWindowWidth,
   }
 }

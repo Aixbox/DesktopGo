@@ -3,6 +3,7 @@ mod ai;
 mod app_state;
 #[cfg(windows)]
 mod autostart;
+mod cli;
 mod commands;
 mod console_exit;
 mod desktop_tile;
@@ -44,8 +45,7 @@ mod windows_drag_drop;
 mod windows_drag_out;
 mod windows_file_name;
 
-use agent::icon_agent::{ai_organize_icons_agent, ai_organize_record_apply};
-use ai::{ai_cancel, ai_chat, ai_classify_icons, get_builtin_icon_categories};
+use ai::{ai_cancel, get_builtin_icon_categories};
 use commands::{
     activate_main_window, activate_settings_window, activate_window, apply_window_style,
     center_desktop_tile, check_for_app_update, check_persisted_update, clear_background_original,
@@ -115,6 +115,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     tray::install(app)?;
     console_exit::install(app.handle());
+    #[cfg(windows)]
+    cli::start(app.handle());
     Ok(())
 }
 
@@ -127,6 +129,7 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         .manage(launchpad_shortcut::LaunchpadShortcutState::default())
         .manage(TrayState::default())
         .manage(ai::AiRunRegistry::default())
+        .manage(cli::LayoutBridge::default())
 }
 
 /// 诊断日志：文件（应用日志目录）+ stdout，Info 级。
@@ -201,9 +204,13 @@ fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
 )]
 fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
+        cli::cli_status,
+        cli::complete_layout_request,
+        cli::ai_layout_request,
         toggle_window,
         activate_main_window,
         activate_window,
+        commands::create_ai_window,
         create_settings_window,
         activate_settings_window,
         get_icons,
@@ -276,12 +283,12 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         sync_window_persistent_state,
         get_launch_on_startup_enabled,
         update_launch_on_startup_enabled,
-        ai_classify_icons,
-        ai_chat,
+        ai::pi_stream,
+        agent::ai_preferences,
+        agent::ai_record_draft,
         get_builtin_icon_categories,
         ai_cancel,
-        ai_organize_icons_agent,
-        ai_organize_record_apply,
+        agent::ai_organize_record_apply,
         fetch_wallpaper_feed,
         fetch_wallpaper_image,
         save_background_original,

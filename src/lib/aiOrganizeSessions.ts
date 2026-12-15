@@ -58,6 +58,7 @@ export interface AiOrganizeMessage {
 
 export interface AiOrganizeSnapshot {
   id: string
+  layoutVersion?: string
   createdAt: number
   prompt: string
   groups: AiGroup[]
@@ -254,6 +255,7 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
 
   return {
     id: asString(value.id, createAiOrganizeId('ai-snapshot')),
+    layoutVersion: asString(value.layoutVersion) || undefined,
     createdAt: asNumber(value.createdAt),
     prompt: asString(value.prompt),
     groups,

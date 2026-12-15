@@ -1,10 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import {
-  resolveAiOrganizeComposerKeyAction,
-  shouldRestoreAiOrganizeLayoutPreview,
-} from './aiOrganizePanelInteraction.ts'
+import { resolveAiOrganizeComposerKeyAction } from './aiOrganizePanelInteraction.ts'
 
 const keyInput = overrides => ({
   key: 'Enter',
@@ -33,24 +30,5 @@ test('removes an empty composer command on Backspace', () => {
       keyInput({ key: 'Backspace', composerValue: '', hasComposerCommand: true })
     ),
     'remove-command'
-  )
-})
-
-test('only restores previews for terminating visibility changes', () => {
-  assert.equal(
-    shouldRestoreAiOrganizeLayoutPreview({ open: true, visible: true, hasOnCollapse: true }),
-    false
-  )
-  assert.equal(
-    shouldRestoreAiOrganizeLayoutPreview({ open: true, visible: false, hasOnCollapse: true }),
-    false
-  )
-  assert.equal(
-    shouldRestoreAiOrganizeLayoutPreview({ open: false, visible: true, hasOnCollapse: true }),
-    true
-  )
-  assert.equal(
-    shouldRestoreAiOrganizeLayoutPreview({ open: true, visible: false, hasOnCollapse: false }),
-    true
   )
 })

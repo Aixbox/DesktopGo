@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { CliInstallCard } from './CliInstallCard'
 import { ShieldCheck } from 'lucide-react'
 import { translate, useI18n } from '@/lib/i18n'
 import { createAiOrganizeId } from '@/lib/aiOrganizeSessions'
@@ -98,17 +98,11 @@ export function AiSettingsPanel() {
     }
     setTesting(true)
     try {
-      await invoke('ai_chat', {
+      const { runPi } = await import('../ai/piRuntime')
+      await runPi({
         requestId: createAiOrganizeId('ai-test'),
-        config: {
-          provider: config.provider,
-          base_url: config.baseUrl.trim(),
-          api_key: config.apiKey.trim(),
-          model: config.model.trim(),
-          custom_prompt: config.customPrompt,
-          compatible_protocol: config.compatibleProtocol,
-          reasoning_effort: config.reasoningEffort,
-        },
+        config,
+        test: true,
         messages: [{ role: 'user', content: '请简短回复：连接成功' }],
       })
       toast.success(translate('连接成功，AI 配置可用。'), {
@@ -140,6 +134,7 @@ export function AiSettingsPanel() {
         </p>
       </div>
 
+      <CliInstallCard />
       <SettingCard
         settingId="ai-model-connection"
         label={translate('模型接入配置')}

@@ -5,6 +5,9 @@ import {
   type ScrollGroupMeta,
 } from '../icon-grid/model'
 import { normalizeScrollGroups } from '../icon-grid/scroll/scrollGroupLayout'
+import { normalizeDockKeys } from '../icon-grid/domain/dock'
+import { hydrateHotseatEntries } from '../icon-grid/domain/hotseatLayout'
+import { prepareMeasuredPagedLayout } from '../icon-grid/domain/pagedLayoutHydration'
 import type { LaunchpadLayoutScope } from '../icon-grid/services/layoutStore'
 import type { LaunchpadGridViewMode } from '../../types'
 
@@ -13,19 +16,6 @@ type LayoutStore = typeof import('../icon-grid/services/layoutStore')
 export const resolveAiOrganizeLayoutScope = (
   viewMode: LaunchpadGridViewMode
 ): LaunchpadLayoutScope => (viewMode === 'scroll' ? 'scroll' : 'paged')
-
-export const readAiOrganizeLayout = (viewMode: LaunchpadGridViewMode) =>
-  import('../icon-grid/services/layoutStore').then(({ readLayoutStrict }) =>
-    readLayoutStrict(resolveAiOrganizeLayoutScope(viewMode))
-  )
-
-export const restoreAiOrganizeLayout = (
-  viewMode: LaunchpadGridViewMode,
-  layout: PersistedLayout | null
-) =>
-  import('../icon-grid/services/layoutStore').then(({ writePersistedLayout }) =>
-    writePersistedLayout(layout, resolveAiOrganizeLayoutScope(viewMode))
-  )
 
 interface BuildAiOrganizeLayoutWriteOptions {
   viewMode: LaunchpadGridViewMode
@@ -40,7 +30,6 @@ export interface AiOrganizeLayoutWrite {
 }
 
 interface WriteAiOrganizeLayoutStateOptions extends BuildAiOrganizeLayoutWriteOptions {
-  slots?: Array<string | null>
   dockKeys?: Array<string | null>
 }
 
@@ -102,51 +91,60 @@ const prependNewAiFoldersToFirstScrollGroup = (
   return stripped
 }
 
-export const writeAiOrganizeLayout = async ({
+export const prepareOrganizedLayout = ({
   viewMode,
   items,
   baselineLayout,
   defaultScrollGroupName,
-}: BuildAiOrganizeLayoutWriteOptions) => {
-  await writeAiOrganizeLayoutState({
-    viewMode,
-    items,
-    baselineLayout,
-    defaultScrollGroupName,
-  })
-}
-
-export const writeAiOrganizeLayoutState = async ({
-  viewMode,
-  items,
-  baselineLayout,
-  defaultScrollGroupName,
-  slots,
   dockKeys,
 }: WriteAiOrganizeLayoutStateOptions) => {
-  const { writeLayout }: Pick<LayoutStore, 'writeLayout'> =
-    await import('../icon-grid/services/layoutStore')
+  const ids = items.map(getId)
+  const dock = normalizeDockKeys(dockKeys ?? baselineLayout?.dockKeys, ids)
   const { scope, scrollGroups } = buildAiOrganizeLayoutWrite({
     viewMode,
-    items,
+    items: items.filter(item => !dock.includes(getId(item))),
     baselineLayout,
     defaultScrollGroupName,
   })
-  await writeLayout(
-    items,
-    // 分页模式刻意传空槽位：整理结果（新文件夹在前、未分组图标按原相对顺序在后）
-    // 需要按 items 顺序重新铺页，与「重置布局」的水合路径一致。若回填旧槽位，
-    // 新文件夹 id 不在旧槽位里会被追加到最后一页，被抽走图标的位置留下空洞，
-    // 部分清空的旧文件夹也散在前面页——正是整理后布局凌乱的根源。
-    // 滚动模式的槽位仅作 legacy 拖拽预览数据，保留基线值，分组的真实结构在
-    // scrollGroups 里（新文件夹已前置到第一个网格）。
-    slots ?? (scope === 'paged' ? [] : (baselineLayout?.slots ?? [])),
-    dockKeys ?? baselineLayout?.dockKeys ?? [],
-    undefined,
-    undefined,
-    undefined,
-    scrollGroups,
+  const { pageSize, columns, geometryKey } = baselineLayout ?? {}
+  const prepared =
+    pageSize && columns
+      ? prepareMeasuredPagedLayout({
+          layout: null,
+          items,
+          dockKeys: dock,
+          slots: [],
+          geometry: { key: geometryKey ?? '', columns, rows: Math.ceil(pageSize / columns) },
+        })
+      : null
+  return {
     scope,
-    baselineLayout?.folderProfileId
+    items,
+    scrollGroups,
+    slots: prepared?.slots ?? [],
+    pageSize: prepared ? prepared.columns * prepared.rows : undefined,
+    columns: prepared?.columns,
+    geometryKey,
+    dock,
+    hotseat: hydrateHotseatEntries(baselineLayout?.hotseatEntries, dock, ids),
+  }
+}
+
+export const writeAiOrganizeLayoutState = async (options: WriteAiOrganizeLayoutStateOptions) => {
+  const { writeLayout }: Pick<LayoutStore, 'writeLayout'> =
+    await import('../icon-grid/services/layoutStore')
+  const prepared = prepareOrganizedLayout(options)
+  await writeLayout(
+    prepared.items,
+    prepared.slots,
+    prepared.dock,
+    prepared.pageSize,
+    prepared.columns,
+    prepared.geometryKey,
+    prepared.scrollGroups,
+    prepared.scope,
+    options.baselineLayout?.folderProfileId,
+    prepared.hotseat,
+    options.baselineLayout?.revision ?? 0
   )
 }

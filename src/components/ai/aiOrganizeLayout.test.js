@@ -1,14 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildAiOrganizeLayoutWrite, resolveAiOrganizeLayoutScope } from './aiOrganizeLayout.ts'
 import {
-  AiOrganizePreviewRefreshError,
-  clearAiOrganizePreviewSessionState,
-  isAiOrganizePreviewRefreshError,
-  markAiOrganizePreviewLayoutWritten,
-  resolveAiOrganizePreviewViewMode,
-} from './useAiOrganizeLayoutPreview.helpers.ts'
+  buildAiOrganizeLayoutWrite,
+  prepareOrganizedLayout,
+  resolveAiOrganizeLayoutScope,
+} from './aiOrganizeLayout.ts'
+import { prepareMeasuredPagedLayout } from '../icon-grid/domain/pagedLayoutHydration.ts'
 
 const defaultName = index => `Group ${index + 1}`
 const icon = key => ({ kind: 'icon', key })
@@ -37,52 +35,26 @@ test('maps paged mode to paged scope without creating scroll groups', () => {
   )
 })
 
-test('keeps the captured preview scope when the current view mode changes', () => {
-  assert.equal(resolveAiOrganizePreviewViewMode('scroll', 'paged'), 'scroll')
-  assert.equal(resolveAiOrganizePreviewViewMode(undefined, 'paged'), 'paged')
-})
-
-test('clears baseline and dirty flags when an AI preview session is reset', () => {
-  const state = clearAiOrganizePreviewSessionState({
-    baseline: { viewMode: 'scroll' },
-    baselineCaptured: true,
-    dirty: true,
-    applied: true,
+test('organized folders survive measured layout hydration without another reflow', () => {
+  const items = [{ ...folder('new'), size: '2x2' }, icon('dock'), icon('b')]
+  const baselineLayout = { ...layout({ pageSize: 12 }), columns: 4, dockKeys: ['dock', 'gone'] }
+  const prepared = prepareOrganizedLayout({
+    items,
+    viewMode: 'paged',
+    baselineLayout,
+    defaultScrollGroupName: defaultName,
   })
-
-  assert.deepEqual(state, {
-    baseline: null,
-    baselineCaptured: false,
-    dirty: false,
-    applied: false,
+  assert.deepEqual(prepared.dock, ['dock'])
+  assert.equal(prepared.slots[0], 'folder:new')
+  assert.ok(!prepared.slots.includes('dock'))
+  const hydrated = prepareMeasuredPagedLayout({
+    layout: baselineLayout,
+    items,
+    dockKeys: prepared.dock,
+    slots: prepared.slots,
+    geometry: { key: 'grid', columns: 4, rows: 3 },
   })
-})
-
-test('keeps the preview baseline after a written layout cannot refresh', () => {
-  const baseline = { viewMode: 'scroll' }
-  const state = markAiOrganizePreviewLayoutWritten({
-    baseline,
-    baselineCaptured: true,
-    dirty: false,
-    applied: false,
-  })
-
-  assert.deepEqual(state, {
-    baseline,
-    baselineCaptured: true,
-    dirty: true,
-    applied: false,
-  })
-  assert.equal(state.baseline, baseline)
-})
-
-test('classifies a post-write preview refresh failure without losing its cause', () => {
-  const cause = new Error('refresh rejected')
-  const error = new AiOrganizePreviewRefreshError(cause)
-
-  assert.equal(isAiOrganizePreviewRefreshError(error), true)
-  assert.equal(error.cause, cause)
-  assert.equal(isAiOrganizePreviewRefreshError(cause), false)
+  assert.deepEqual(hydrated.slots, prepared.slots)
 })
 
 test('prepends newly created AI folders to the first scroll group', () => {

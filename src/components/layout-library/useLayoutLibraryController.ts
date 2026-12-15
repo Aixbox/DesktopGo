@@ -24,24 +24,18 @@ interface UseLayoutLibraryControllerOptions {
   gridViewMode: 'paged' | 'scroll'
   fetchIcons: () => Promise<void>
   bumpLayoutToken: () => void
-  /** AI 整理模式开着时不让进：它的预览要靠面板自身的关闭流程回滚。 */
-  isAiOrganizeMode: boolean
   /** 打开抽屉前收尾：清空选择、关掉搜索面板。 */
   onBeforeOpen: () => void
 }
 
 /**
  * 布局抽屉的预览会话：打开时记下当前布局原串，应用就保留预览结果，取消则写回原串。
- *
- * 预览走"先写库再重新水合"的路子，和 AI 整理的预览一致：网格只认持久化数据，
- * 另开一条内存通道会让两套状态打架。
  */
 export function useLayoutLibraryController({
   currentGeometryKey,
   gridViewMode,
   fetchIcons,
   bumpLayoutToken,
-  isAiOrganizeMode,
   onBeforeOpen,
 }: UseLayoutLibraryControllerOptions) {
   const toast = useToast()
@@ -62,7 +56,6 @@ export function useLayoutLibraryController({
     [toast]
   )
 
-  /** 入口统一走这里：非分页网格与 AI 整理模式都不放行。 */
   const canEnter = useCallback(() => {
     if (gridViewMode !== 'paged') {
       toast.info(translate('布局库只支持分页网格。'), {
@@ -71,16 +64,8 @@ export function useLayoutLibraryController({
       })
       return false
     }
-    if (isAiOrganizeMode) {
-      // AI 面板的预览要由它自己的关闭流程回滚，这里强行收起会把预览留在库里。
-      toast.info(translate('请先退出 AI 整理，再打开布局库。'), {
-        key: 'layout-library',
-        title: translate('布局'),
-      })
-      return false
-    }
     return true
-  }, [gridViewMode, isAiOrganizeMode, toast])
+  }, [gridViewMode, toast])
 
   const openLibrary = useCallback(async () => {
     if (!canEnter()) return

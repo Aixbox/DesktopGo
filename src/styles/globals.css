@@ -1161,23 +1161,6 @@ body:focus-visible {
 }
 
 /*
- * AI 侧栏的底衬要和主窗口圆角处透出的底色读成同一张底：那里是
- * .launchpad-background-fill（--muted）再被 .launchpad-bg 的蒙版压一层。侧栏自己画
- * 的 --muted 会盖住父级蒙版，所以这里补同一道蒙版，两侧才不会一亮一暗。
- * 底衬只有 5px，AiOrganizePanel 内嵌时同样不投影，否则阴影会把下沿压暗、上沿留白。
- */
-.launchpad-ai-organize-pane {
-  background-color: var(--muted);
-}
-
-[data-launchpad-background='custom'] .launchpad-ai-organize-pane {
-  background-image: linear-gradient(
-    rgb(var(--launchpad-background-scrim-rgb) / var(--launchpad-background-overlay, 0.2)),
-    rgb(var(--launchpad-background-scrim-rgb) / var(--launchpad-background-overlay, 0.2))
-  );
-}
-
-/*
  * 布局抽屉从窗口底部滑上来。抽屉是浮层不是布局的一部分：它不改网格高度，
  * 不然一打开抽屉分页行列就会重算，预览的布局跟缩略图就对不上了。
  */

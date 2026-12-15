@@ -34,9 +34,6 @@ runInNewContext(
 function buttons(tile, busy = false) {
   const noop = () => {}
   const tree = exports.LaunchpadWindowControls({
-    aiOrganizeMode: false,
-    aiSidebarOpen: false,
-    mainWindowWidth: null,
     windowPersistentEnabled: true,
     alwaysOnTopEnabled: false,
     desktopTileEnabled: tile,

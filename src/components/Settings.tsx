@@ -1,18 +1,11 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { translate, useI18n } from '@/lib/i18n'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
+import { WindowTitlebar } from '@/components/ui/WindowTitlebar'
+import { useWindowFrame } from '@/components/ui/useWindowFrame'
 import { UpdatePanel } from '@/components/settings/UpdatePanel'
 import { Logo } from '@/components/Logo'
 import { SettingsSearch } from '@/components/settings/SettingsSearch'
@@ -29,11 +22,7 @@ import {
   Images,
   LayoutTemplate,
   Search,
-  Minus,
-  Square,
   Bot,
-  Copy,
-  X,
 } from 'lucide-react'
 import { AboutPanel } from '@/components/settings/AboutPanel'
 import { AiSettingsPanel } from '@/components/settings/AiSettingsPanel'
@@ -65,37 +54,6 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   about: 'max-w-[1360px]',
 }
 
-function WindowControlButton({
-  label,
-  onClick,
-  tone = 'default',
-  children,
-}: {
-  label: string
-  onClick: () => void
-  tone?: 'default' | 'danger'
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      data-no-window-drag="true"
-      onPointerDown={event => event.stopPropagation()}
-      onDoubleClick={event => event.stopPropagation()}
-      onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-button border border-transparent text-sm transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-        tone === 'danger'
-          ? 'text-muted-foreground hover:bg-red-500/12 hover:text-red-500 dark:hover:text-red-300'
-          : 'text-muted-foreground hover:bg-accent hover:text-foreground'
-      }`}
-    >
-      <span className="flex h-4 w-4 items-center justify-center">{children}</span>
-    </button>
-  )
-}
-
 export function Settings() {
   const { language } = useI18n()
   const initialTab = useMemo(() => {
@@ -111,7 +69,7 @@ export function Settings() {
     setActiveNav(key)
   }, [])
   const openIconManager = useCallback(() => navigate('iconManager'), [navigate])
-  const [isMaximized, setIsMaximized] = useState(false)
+  const frame = useWindowFrame()
   const isClosingRef = useRef(false)
   const shouldReturnToMainOnClose = useMemo(() => {
     const params = new URLSearchParams(window.location.search)
@@ -135,14 +93,6 @@ export function Settings() {
     }
   }, [activeNav, selectedSetting])
 
-  const syncWindowState = useCallback(async () => {
-    try {
-      setIsMaximized(await getCurrentWindow().isMaximized())
-    } catch (e) {
-      console.error('Failed to sync settings window state:', e)
-    }
-  }, [])
-
   const closeSettingsWindow = useCallback(async () => {
     if (isClosingRef.current) return
 
@@ -161,29 +111,7 @@ export function Settings() {
 
   useEffect(() => {
     let disposed = false
-    let unlistenResize: (() => void) | null = null
     let unlistenClose: (() => void) | null = null
-
-    void getCurrentWindow()
-      .isMaximized()
-      .then(maximized => {
-        if (!disposed) {
-          setIsMaximized(maximized)
-        }
-      })
-      .catch(e => console.error('Failed to sync settings window state:', e))
-
-    void getCurrentWindow()
-      .onResized(() => {
-        void syncWindowState()
-      })
-      .then(fn => {
-        if (disposed) {
-          fn()
-          return
-        }
-        unlistenResize = fn
-      })
 
     void getCurrentWindow()
       .onCloseRequested(event => {
@@ -201,57 +129,18 @@ export function Settings() {
 
     return () => {
       disposed = true
-      unlistenResize?.()
       unlistenClose?.()
     }
-  }, [closeSettingsWindow, syncWindowState])
-
-  const isTitlebarInteractiveTarget = (target: EventTarget | null) => {
-    const element =
-      target instanceof Element ? target : target instanceof Node ? target.parentElement : null
-
-    return Boolean(
-      element?.closest(
-        'button, a, input, textarea, select, [role="button"], [data-no-window-drag="true"]'
-      )
-    )
-  }
-
-  const handleWindowDragStart = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return
-    if (isTitlebarInteractiveTarget(event.target)) return
-    void getCurrentWindow()
-      .startDragging()
-      .catch(e => console.error('Failed to start dragging settings window:', e))
-  }
-
-  const handleTitlebarDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
-    if (isTitlebarInteractiveTarget(event.target)) return
-    handleToggleMaximizeWindow()
-  }
-
-  const handleMinimizeWindow = () => {
-    void getCurrentWindow()
-      .minimize()
-      .catch(e => console.error('Failed to minimize settings window:', e))
-  }
-
-  const handleToggleMaximizeWindow = () => {
-    void getCurrentWindow()
-      .toggleMaximize()
-      .then(() => syncWindowState())
-      .catch(e => console.error('Failed to toggle settings window size:', e))
-  }
+  }, [closeSettingsWindow])
 
   return (
     <div
-      data-window-expanded={isMaximized}
+      data-window-expanded={frame.isMaximized}
       className="settings-shell flex h-full w-full overflow-hidden text-foreground"
     >
       <aside className="settings-sidebar-surface flex w-48 shrink-0 flex-col">
         <div
-          onPointerDown={handleWindowDragStart}
-          onDoubleClick={handleTitlebarDoubleClick}
+          {...frame.dragRegion}
           className="flex h-12 shrink-0 cursor-grab items-center px-4 active:cursor-grabbing"
         >
           <Logo iconSize={20} textSize="sm" className="shrink-0" />
@@ -287,34 +176,11 @@ export function Settings() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header
-          onPointerDown={handleWindowDragStart}
-          onDoubleClick={handleTitlebarDoubleClick}
-          className="settings-titlebar-surface flex h-12 shrink-0 cursor-grab items-center gap-3 px-4 active:cursor-grabbing"
-        >
+        <WindowTitlebar frame={frame} onClose={closeSettingsWindow}>
           <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
             {translate('设置 / {label}', { label: activeNavItem.label })}
           </p>
-
-          <div data-no-window-drag="true" className="flex items-center gap-1">
-            <WindowControlButton label={translate('最小化')} onClick={handleMinimizeWindow}>
-              <Minus className="h-4 w-4" />
-            </WindowControlButton>
-            <WindowControlButton
-              label={isMaximized ? translate('还原窗口') : translate('最大化')}
-              onClick={handleToggleMaximizeWindow}
-            >
-              {isMaximized ? <Copy className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
-            </WindowControlButton>
-            <WindowControlButton
-              label={translate('关闭')}
-              tone="danger"
-              onClick={() => void closeSettingsWindow()}
-            >
-              <X className="h-4 w-4" />
-            </WindowControlButton>
-          </div>
-        </header>
+        </WindowTitlebar>
 
         <NativeScrollArea asChild>
           <main

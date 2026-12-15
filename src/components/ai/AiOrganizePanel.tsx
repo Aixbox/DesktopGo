@@ -10,8 +10,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { motion, useReducedMotion } from 'framer-motion'
+import { useReducedMotion } from 'framer-motion'
 import { Bot } from 'lucide-react'
+import { WindowTitlebar } from '../ui/WindowTitlebar'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
@@ -53,31 +54,15 @@ import { useAiOrganizeMenuDismiss } from './useAiOrganizeMenuDismiss'
 import { useQueuedPrompts } from './useQueuedPrompts'
 import type { AiOrganizePanelHandle, AiOrganizePanelProps } from './aiOrganizePanelTypes'
 import { useAiOrganizeRunState } from './useAiOrganizeRunState'
-import { useAiOrganizeLayoutPreview } from './useAiOrganizeLayoutPreview'
 import { useAiIconNameResolver } from './useAiIconNameResolver'
-import { isAiOrganizePreviewRefreshError } from './useAiOrganizeLayoutPreview.helpers'
-import {
-  resolveAiOrganizeComposerKeyAction,
-  shouldRestoreAiOrganizeLayoutPreview,
-} from './aiOrganizePanelInteraction'
+import { resolveAiOrganizeComposerKeyAction } from './aiOrganizePanelInteraction'
 
 export type { AiOrganizePanelHandle } from './aiOrganizePanelTypes'
 export type { AiOrganizePanelRunState } from './useAiOrganizeRunState'
 
 export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanelProps>(
   function AiOrganizePanel(
-    {
-      open = true,
-      visible = open,
-      layoutViewMode,
-      icons,
-      customNames,
-      onRunStateChange,
-      onCollapse,
-      onClose,
-      onPreviewed,
-      onApplied,
-    },
+    { frame, open = true, visible = open, icons, customNames, onRunStateChange, onApplied },
     ref
   ) {
     const toast = useToast()
@@ -100,7 +85,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const [sessionSaveError, setSessionSaveError] = useState<string | null>(null)
     const [historyExpanded, setHistoryExpanded] = useState(false)
     const [presetsExpanded, setPresetsExpanded] = useState(false)
-    const [isExpanded, setIsExpanded] = useState(false)
     const [showScrollToBottom, setShowScrollToBottom] = useState(false)
     const sessionsRef = useRef<AiOrganizeSession[]>([])
     const groupsRef = useRef<EditableGroup[]>([])
@@ -113,8 +97,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const historyMenuRef = useRef<HTMLDivElement | null>(null)
     const presetsButtonRef = useRef<HTMLButtonElement | null>(null)
     const presetsMenuRef = useRef<HTMLDivElement | null>(null)
-    const { applyAiChanges, applyLayoutPreview, restoreLayoutPreview, markApplied } =
-      useAiOrganizeLayoutPreview({ icons, layoutViewMode, onPreviewed })
 
     const { aiConfig, updateAiConfig } = useAiOrganizeConfig(open)
 
@@ -343,36 +325,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       [activeSession, activateSnapshot, commitSession]
     )
 
-    const handleLayoutPreview = useCallback(
-      (aiGroups: AiGroup[], websites = activeSnapshotId ? (websiteAdditions ?? []) : []) => {
-        void applyLayoutPreview(aiGroups, websites).catch(error => {
-          if (isAiOrganizePreviewRefreshError(error)) {
-            console.error('Failed to refresh AI organize layout preview:', error.cause)
-            toast.error(translate('预览已写入但刷新失败，可关闭以恢复布局。'), {
-              key: 'ai-organize-layout-preview-refresh',
-              title: translate('AI 智能整理'),
-            })
-            return
-          }
-
-          console.error('Failed to create AI organize layout preview:', error)
-          toast.error(translate('无法创建布局预览，请重试。'), {
-            key: 'ai-organize-layout-preview-write',
-            title: translate('AI 智能整理'),
-          })
-        })
-      },
-      [activeSnapshotId, applyLayoutPreview, toast, websiteAdditions]
-    )
-
-    const handlePreviewSnapshot = useCallback(
-      (snapshot: AiOrganizeSnapshot) => {
-        handleSelectSnapshot(snapshot)
-        handleLayoutPreview(snapshot.groups, snapshot.websiteAdditions ?? [])
-      },
-      [handleLayoutPreview, handleSelectSnapshot]
-    )
-
     const insertComposerCommand = useCallback(
       (command: ComposerCommand, fallbackInstruction: string) => {
         setComposerCommand(command)
@@ -469,7 +421,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       commitSession,
       updateMessageContent: patchMessageContent,
       activateSnapshot,
-      applyLayoutPreview,
       setPhase,
       setError,
       setNotConfigured,
@@ -517,25 +468,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setHistoryExpanded(false)
     }, [resetExecution])
 
-    const restoreLayoutPreviewAfterClose = useCallback(() => {
-      void restoreLayoutPreview().catch(error => {
-        console.error('Failed to restore AI organize layout preview:', error)
-        toast.error(translate('无法恢复 AI 整理预览，布局未被重置。'), {
-          key: 'ai-organize-layout-restore',
-          title: translate('AI 智能整理'),
-        })
-      })
-    }, [restoreLayoutPreview, toast])
-
-    useEffect(() => {
-      if (
-        !shouldRestoreAiOrganizeLayoutPreview({ open, visible, hasOnCollapse: Boolean(onCollapse) })
-      ) {
-        return
-      }
-      restoreLayoutPreviewAfterClose()
-    }, [onCollapse, open, restoreLayoutPreviewAfterClose, visible])
-
     useEffect(() => {
       if (!open) return
 
@@ -567,7 +499,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
       return () => {
         active = false
-        restoreLayoutPreviewAfterClose()
         setGroups([])
         setWebsiteAdditions([])
         sessionsRef.current = []
@@ -583,7 +514,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setComposerCommand(null)
         setPresetsExpanded(false)
       }
-    }, [activateSessionOnly, open, restoreLayoutPreviewAfterClose])
+    }, [activateSessionOnly, open])
 
     const handleRenameGroup = (id: string, name: string) => {
       const nextGroups = groups.map(group =>
@@ -591,9 +522,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       )
       setGroups(nextGroups)
       persistCurrentPreview(nextGroups)
-      if (phase === 'preview') {
-        handleLayoutPreview(toAiGroups(nextGroups))
-      }
     }
 
     const handleRemoveIcon = (groupId: string, key: string) => {
@@ -602,18 +530,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       )
       setGroups(nextGroups)
       persistCurrentPreview(nextGroups)
-      if (phase === 'preview') {
-        handleLayoutPreview(toAiGroups(nextGroups))
-      }
     }
 
     const handleDropGroup = (groupId: string) => {
       const nextGroups = groups.filter(group => group.id !== groupId)
       setGroups(nextGroups)
       persistCurrentPreview(nextGroups)
-      if (phase === 'preview') {
-        handleLayoutPreview(toAiGroups(nextGroups))
-      }
     }
 
     const applicableGroups = useMemo(
@@ -720,9 +642,15 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           icon_keys: group.iconKeys,
           folder_size: group.folderSize,
         }))
-        await applyAiChanges(aiGroups, websiteAdditions ?? [])
-        markApplied()
-        if (runId) {
+        const version = activeSession?.snapshots.find(
+          item => item.id === activeSnapshotId
+        )?.layoutVersion
+        if (!version) throw new Error(translate('该方案没有布局版本，请重新生成。'))
+        await invoke('ai_layout_request', {
+          action: 'commit',
+          input: { groups: aiGroups, websites: websiteAdditions ?? [], version },
+        })
+        if (runId && aiGroups.length) {
           await invoke('ai_organize_record_apply', { runId, groups: aiGroups }).catch(e => {
             console.warn('Failed to record AI organize apply:', e)
           })
@@ -738,17 +666,18 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
             title: translate('AI 智能整理'),
           }
         )
-        onClose()
+        setPhase('idle')
+        setError(null)
       } catch (e) {
         setError(String(e))
+        toast.error(String(e), { title: translate('AI 智能整理') })
         setPhase('preview')
       }
     }, [
       applicableGroups,
-      applyAiChanges,
-      markApplied,
+      activeSession,
+      activeSnapshotId,
       onApplied,
-      onClose,
       runId,
       toast,
       websiteAdditions,
@@ -763,58 +692,28 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     )
 
     if (!open || !visible) return null
-    const collapseOrClose = onCollapse ?? onClose
-    const panelShellClassName = isExpanded
-      ? 'fixed inset-0 z-[60] flex justify-end bg-black/[0.08] p-[5px] backdrop-blur-[1px] dark:bg-black/20'
-      : 'relative h-full w-full'
     return (
-      <div
-        data-ai-organize-sidebar="true"
-        data-no-window-drag="true"
-        className={panelShellClassName}
-        onPointerDown={event => event.stopPropagation()}
-        onClick={event => {
-          event.stopPropagation()
-          if (event.target !== event.currentTarget || phase === 'applying') return
-          collapseOrClose()
-        }}
-      >
-        <motion.aside
-          role="complementary"
+      <div className="relative h-full w-full">
+        <section
           aria-label={translate('AI 智能整理')}
-          initial={prefersReducedMotion ? false : { x: 28, opacity: 0 }}
-          animate={prefersReducedMotion ? undefined : { x: 0, opacity: 1 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className={`flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border/85 bg-card/95 backdrop-blur-xl ${isExpanded ? 'shadow-2xl' : 'shadow-none'}`}
-          onClick={event => event.stopPropagation()}
+          className="flex h-full w-full flex-col overflow-hidden"
         >
-          <div className="relative flex items-center justify-between border-b border-border/80 px-4 py-3.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <div className="accent-tonal flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border">
-                <Bot className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-foreground">
-                  {translate('AI 智能整理')}
-                </h3>
-                <p className="truncate text-xs text-muted-foreground">{statusTitle}</p>
-              </div>
+          <WindowTitlebar frame={frame}>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Bot aria-hidden="true" className="accent-foreground size-5 shrink-0" />
+              <h1 className="shrink-0 text-sm font-medium">{translate('AI 智能整理')}</h1>
+              <span className="truncate text-xs text-muted-foreground" title={statusTitle}>
+                {statusTitle}
+              </span>
             </div>
             <AiOrganizePanelHeaderActions
               historyButtonRef={historyButtonRef}
               historyExpanded={historyExpanded}
               isBusy={isBusy}
-              isExpanded={isExpanded}
-              closeDisabled={phase === 'applying'}
               historyLabel={translate('会话历史')}
               newChatLabel={translate('新对话')}
-              expandLabel={translate('展开至窗口')}
-              restoreLabel={translate('恢复侧栏大小')}
-              closeLabel={translate(onCollapse ? '收起侧栏' : '关闭')}
               onToggleHistory={() => setHistoryExpanded(expanded => !expanded)}
               onNewSession={handleNewSession}
-              onToggleExpanded={() => setIsExpanded(expanded => !expanded)}
-              onClose={collapseOrClose}
             />
             <AiOrganizeHistoryMenu
               expanded={historyExpanded}
@@ -828,9 +727,9 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
               onSelectSession={handleSelectSession}
               onDeleteSession={handleDeleteSession}
             />
-          </div>
+          </WindowTitlebar>
 
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-hidden border-t border-border/80 bg-card">
             <div className="relative flex h-full min-h-0 flex-col px-4">
               {sessionSaveError ? (
                 <div className="shrink-0 py-2">
@@ -944,7 +843,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                                 phase={phase}
                                 iconByKey={iconByKey}
                                 resolveIconName={resolveIconName}
-                                onPreviewSnapshot={handlePreviewSnapshot}
+                                onPreviewSnapshot={handleSelectSnapshot}
                                 onInsertEditCommand={handleInsertEditCommand}
                                 onExitEditSnapshot={handleExitEditSnapshot}
                                 onRenameGroup={handleRenameGroup}
@@ -993,7 +892,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
               </div>
             </div>
           </div>
-        </motion.aside>
+        </section>
       </div>
     )
   }

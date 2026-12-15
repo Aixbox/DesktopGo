@@ -153,6 +153,15 @@ pub fn update_launch_on_startup_enabled(
     crate::set_launch_on_startup_enabled(&app_handle, enabled)
 }
 
+#[tauri::command]
+pub async fn create_ai_window(app_handle: tauri::AppHandle, title: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::window::create_ai_window(&app_handle, &title)
+    })
+    .await
+    .map_err(|error| format!("Failed to create AI window: {error}"))?
+}
+
 /// 创建设置窗口。必须保持 async：它跑在工作线程上，`build()` 只是把建窗排队给主线程；
 /// 改成同步命令会在主线程内联建窗并嵌套消息泵，主窗口可见时直接死锁。
 #[tauri::command]
