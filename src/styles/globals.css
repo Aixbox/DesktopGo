@@ -1233,8 +1233,6 @@ body:focus-visible {
   visibility: hidden !important;
 }
 
-/* A dissolved or unmounted target has no material to lend. Otherwise only the
- * original material paints; never composite the modal glass beneath it. */
 .folder-return-material:has(> [data-folder-tile-material]) > .launchpad-material-surface {
   display: none;
 }

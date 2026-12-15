@@ -315,6 +315,8 @@ test('exiting folder immediately releases mouse and keyboard input and can rever
       const modal = nodes(View(folderModalProps())).find(node => node.props['data-folder-modal'])
       assert.equal(modal.props.inert, !present)
       assert.equal(modal.props.style.pointerEvents, present ? 'auto' : 'none')
+      assert.equal(modal.props.animate?.opacity, undefined)
+      assert.equal(modal.props.exit?.opacity, undefined)
       const content = nodes(modal).find(node => node.props['data-folder-exit-content'])
       assert.equal(
         content.props.style.opacity,
@@ -402,7 +404,7 @@ test('closing folders paint the material and clip tall content to the same proje
     }
     const tileStyle = properties()
     const dialogStyle = properties()
-    const material = { parentNode: null }
+    const material = { cloneNode: () => ({ remove: noop }) }
     const materialHost = {
       style: {},
       appendChild(node) {
@@ -412,9 +414,6 @@ test('closing folders paint the material and clip tall content to the same proje
     surface.props.children[0].props.ref.current = materialHost
     const destination = {
       querySelector: () => material,
-      insertBefore(node) {
-        node.parentNode = this
-      },
       dataset: { folderReturnShell: panel.props.layoutId },
       isConnected: true,
       parentElement: { style: tileStyle },
@@ -451,7 +450,7 @@ test('closing folders paint the material and clip tall content to the same proje
     content.props.ref.current = layer
     const cleanup = layoutEffect()
     assert.equal(style.height, '472px')
-    assert.equal(tileStyle.values.get('--folder-return-tile-opacity'), '0')
+    assert.equal(tileStyle.values.get('--folder-return-visibility'), 'hidden')
     for (const [left, width, top, height] of [
       [140, 380, 150, 260],
       [30, 64, 190, 64],
@@ -468,7 +467,7 @@ test('closing folders paint the material and clip tall content to the same proje
           : undefined
       )
     }
-    assert.equal(tileStyle.values.get('--folder-return-tile-opacity'), '1')
+    assert.equal(tileStyle.values.has('--folder-return-visibility'), false)
     assert.equal(dialogStyle.values.get('opacity'), '0')
     cleanup()
     assert.equal(tileStyle.values.size, 0)

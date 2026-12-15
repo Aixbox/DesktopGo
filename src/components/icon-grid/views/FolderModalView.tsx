@@ -462,10 +462,6 @@ export function FolderModalView({
             key={openFolder.id}
             data-folder-modal="true"
             className="absolute inset-0 z-[45] flex items-center justify-center"
-            initial={false}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 1 }}
-            transition={backdropTransition}
             onPointerDown={onBackdropClose}
             onClick={event => {
               event.stopPropagation()

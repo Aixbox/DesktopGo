@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as hotseat from '../domain/hotseatLayout.ts'
 import * as metrics from './iconTileMetrics.ts'
+import * as folderVisualPolicy from './folderVisualPolicy.ts'
 import { DOCK_GAP, getDockButtonSize } from '../domain/dock.ts'
 
 const require = createRequire(import.meta.url)
@@ -30,7 +31,7 @@ function loadDock() {
     '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
     './DockFolderContextMenu': { DockFolderContextMenu: 'folder-menu' },
     '../domain/dock': { DOCK_GAP, getDockButtonSize },
-    './folderVisualPolicy': { getDesktopSingleSlotFolderMetrics: () => ({}), scaledRadius: x => x },
+    './folderVisualPolicy': folderVisualPolicy,
     './FolderVisuals': { FolderIconVisual: 'folder' },
     './DockFolderCreatePreview': { DockFolderCreatePreview: 'preview' },
     './iconTileMetrics': metrics,
@@ -72,6 +73,28 @@ function find(node, predicate, found = []) {
   find(node.props?.children, predicate, found)
   return found
 }
+test('Dock folder glass returns without a crossfade or a translucent parent', () => {
+  const { DockBar } = loadDock()
+  const folder = { kind: 'folder', id: 'tools', name: 'Tools', children: [] }
+  const tree = DockBar({
+    displaySlots: ['folder:tools'],
+    itemById: new Map([['folder:tools', folder]]),
+    activeFolderSharedLayoutIds: new Set([folder.id]),
+    openFolderId: null,
+    iconImageSize: 48,
+    iconTileWidth: 100,
+    iconTileHeight: 120,
+    dragPointerRef: { current: null },
+  })
+  const [wrapper] = find(tree, node =>
+    node.props?.className?.includes('--folder-return-visibility')
+  )
+  assert.equal(wrapper.props.style.opacity, undefined)
+  const [shell] = find(wrapper, node => node.props?.['data-folder-return-shell'])
+  assert.equal(shell.props.layoutCrossfade, false)
+  assert.equal(find(shell, node => node.props?.['data-folder-tile-material']).length, 1)
+})
+
 test('Dock folder hover keeps the insertion slot and item keys while hiding only the empty-slot indicator', () => {
   const { DockBar: Dock, DockAppButton, IconSelectionBadge } = loadDock()
   const items = ['a', 'b', 'c'].map(id => ({

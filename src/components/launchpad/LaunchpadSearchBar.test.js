@@ -57,14 +57,39 @@ test('all search sources use one material container with a transparent input', (
     assert.equal(input.props.ref, baseProps.inputRef)
     assert.match(input.props.className, /appearance-none/)
     assert.match(input.props.className, /bg-transparent/)
+    assert.match(input.props.className, /min-w-0 flex-1/)
     assert.doesNotMatch(input.props.className, /launchpad-glass-panel|launchpad-material-surface/)
     const buttons = collect(tree, node => node.props.className?.includes('launchpad-search-filter'))
     assert.equal(buttons.length, searchSource === 'icons' ? 0 : 1)
     if (buttons.length) {
-      assert.match(buttons[0].props.className, /focus-visible:outline/)
-      assert.match(buttons[0].props.className, /launchpad-glass-button/)
-      assert.doesNotMatch(buttons[0].props.className, /bg-transparent|launchpad-material-surface/)
+      const button = buttons[0].props
+      assert.equal(button['aria-expanded'], false)
+      assert.equal(button['aria-label'], '文件类型 · 全部类型')
+      assert.match(button.className, /focus-visible:underline/)
+      assert.match(button.className, /before:border-l/)
+      assert.match(button.className, /text-sm font-normal/)
+      assert.match(button.className, /bg-transparent/)
+      assert.doesNotMatch(
+        button.className,
+        /rounded-|launchpad-glass-button|launchpad-material-surface/
+      )
     }
+  }
+})
+
+test('the inline filter shows only the selected type and exposes the full label on hover', () => {
+  for (const searchSource of ['all', 'everything']) {
+    const tree = exports.LaunchpadSearchBar({
+      ...baseProps,
+      searchSource,
+      filter: 'documents',
+      selectedFilterLabel: '文档',
+    })
+    const [trigger] = collect(tree, node => node.props.ref === baseProps.filterButtonRef)
+    const [label] = collect(trigger, node => node.type === 'span')
+    assert.equal(label.props.children, '文档')
+    assert.equal(trigger.props.title, '文件类型 · 文档')
+    assert.equal(trigger.props['aria-label'], trigger.props.title)
   }
 })
 
@@ -74,7 +99,10 @@ test('input and filter actions remain attached when the background moves to thei
     ...baseProps,
     keyword: 'existing',
     isFilterMenuOpen: true,
-    filterOptions: [{ value: 'documents', label: '文档' }],
+    filterOptions: [
+      { value: 'all', label: '全部' },
+      { value: 'documents', label: '文档' },
+    ],
     onKeywordChange: value => events.push(value),
     onInputFocus: () => events.push('focus'),
     onInputKeyDown: event => events.push(event.key),
@@ -88,11 +116,16 @@ test('input and filter actions remain attached when the background moves to thei
   input.props.onFocus()
   input.props.onKeyDown({ key: 'Enter' })
   const [filter] = collect(tree, node => node.props.className?.includes('launchpad-search-filter'))
+  assert.equal(filter.props['aria-expanded'], true)
   filter.props.onClick()
   const [menu] = collect(tree, node => node.type === 'SearchFloatingMenu')
   assert.equal(menu.props.open, true)
+  assert.equal(menu.props.align, 'end')
   assert.equal(menu.props.triggerRef, baseProps.filterButtonRef)
   assert.equal(menu.props.menuRef, baseProps.filterMenuRef)
-  collect(menu, node => node.type === 'button')[0].props.onClick()
+  const [current, documents] = collect(menu, node => node.type === 'button')
+  assert.equal(current.props['aria-pressed'], true)
+  assert.equal(documents.props['aria-pressed'], false)
+  documents.props.onClick()
   assert.deepEqual(events, ['query', 'focus', 'Enter', 'toggle', 'documents'])
 })

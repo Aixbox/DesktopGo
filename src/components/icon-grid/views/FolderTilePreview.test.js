@@ -137,8 +137,8 @@ test('folder shell keeps its shared layout source mounted before and during open
   const sharedLayoutId = visualPolicy.getFolderSharedLayoutId('folder-test')
   assert.equal(closedShell.props.layoutId, sharedLayoutId)
   assert.equal(openedShell.props.layoutId, sharedLayoutId)
-  assert.equal(closedShell.props.layoutCrossfade, true)
-  assert.equal(openedShell.props.layoutCrossfade, true)
+  assert.equal(closedShell.props.layoutCrossfade, false)
+  assert.equal(openedShell.props.layoutCrossfade, false)
   assert.equal(closedShell.props.layout, undefined)
   assert.equal(openedShell.props.layout, undefined)
 })
@@ -210,11 +210,25 @@ test('Motion finds the shell snapshot on first open and returns to the same shel
     assert.equal(panel.animationValues.opacity, 1, 'live blur must never gain an opacity root')
     assert.equal(panel.animationValues.opacityExit, undefined)
   }
+  panel.snapshot = {
+    layoutBox: expanded,
+    measuredBox: expanded,
+    latestValues: {},
+    source: panel.id,
+  }
   panel.isPresent = false
   assert.equal(panel.relegate(), true)
   assert.equal(root.sharedNodes.get(layoutId).lead, source)
   assert.equal(source.isVisible, true)
-  assert.equal(panel.isVisible, true, 'the modal shell must follow the shrinking return bounds')
+  assert.equal(panel.isVisible, false, 'the independent return surface owns the closing flight')
+  source.layout = { layoutBox: box, source: source.id }
+  calcBoxDelta(delta, box, expanded)
+  source.setAnimationOrigin(delta)
+  for (const progress of [0, 250, 500, 950, 999, 1000]) {
+    source.mixTargetDelta(progress)
+    assert.equal(source.animationValues.opacity ?? 1, 1)
+    assert.equal(source.animationValues.opacityExit, undefined)
+  }
 })
 
 test('drag replicas cannot take over the shell or artwork return destinations', () => {
@@ -360,10 +374,9 @@ test('the modal artwork remains projectable while the measured desktop destinati
     assert.equal(modal.isVisible, true, 'Motion must continue updating the modal artwork on exit')
     for (const active of [true, false]) {
       const { body } = fixture(size, 6, { folderOpen: false, sharedLayoutActive: active })
-      assert.equal(
-        body.props.children[0].props.style.opacity,
-        visualPolicy.folderTileOpacity(false, active)
-      )
+      const wrapper = body.props.children[0].props
+      assert.equal(wrapper.style?.opacity, undefined)
+      assert.equal(wrapper.className.includes('--folder-return-visibility'), active)
     }
     assert.equal(source.snapshot.layoutBox, expanded)
 
@@ -511,7 +524,7 @@ test('header keeps a fixed shape while traveling from the folder label', () => {
       node => typeof node.type === 'function' && node.props.name === '工具'
     )[0]
     const hiddenTileLayer = body.props.children[0]
-    assert.equal(hiddenTileLayer.props.style.opacity, 0)
+    assert.match(hiddenTileLayer.props.className, /\binvisible\b/)
     assert.ok(body.props.children.includes(title), 'shared title stays outside the tile layer')
     assert.equal(
       collect(hiddenTileLayer, node => node === title).length,

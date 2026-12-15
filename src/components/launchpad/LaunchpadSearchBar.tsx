@@ -43,8 +43,11 @@ export function LaunchpadSearchBar({
   selectedFilterLabel,
   onFilterSelect,
 }: LaunchpadSearchBarProps) {
+  const filterLabel = filter === 'all' ? translate('全部类型') : selectedFilterLabel
+  const filterDescription = `${translate('文件类型')} · ${filterLabel}`
+
   return (
-    <div className="launchpad-search-bar launchpad-glass-panel launchpad-material-surface relative h-11 w-full rounded-full text-foreground/90">
+    <div className="launchpad-search-bar launchpad-glass-panel launchpad-material-surface relative flex h-11 w-full items-center overflow-hidden rounded-full text-foreground/90">
       <input
         ref={inputRef}
         data-search-placeholder
@@ -67,26 +70,26 @@ export function LaunchpadSearchBar({
               ? translate('搜索文件')
               : translate('搜索快捷入口')
         }
-        className={`launchpad-search-input h-full w-full appearance-none rounded-full border-0 bg-transparent px-4 text-sm text-inherit shadow-none outline-none placeholder:text-muted-foreground ${
-          searchSource !== 'icons' ? 'pr-36' : ''
-        }`}
+        className="launchpad-search-input h-full min-w-0 flex-1 appearance-none border-0 bg-transparent px-4 text-sm text-inherit shadow-none outline-none placeholder:text-current/75"
       />
 
       {searchSource !== 'icons' ? (
-        <div className="absolute right-2 top-1/2 -translate-y-1/2">
+        <>
           <button
             ref={filterButtonRef}
             data-search-placeholder
             type="button"
-            className="launchpad-search-filter launchpad-glass-button inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            aria-label={filterDescription}
+            aria-expanded={isFilterMenuOpen}
+            title={filterDescription}
+            className="launchpad-search-filter group relative inline-flex h-full max-w-[45%] shrink-0 cursor-pointer items-center gap-1.5 bg-transparent pl-3.5 pr-4 text-sm font-normal text-inherit transition-colors before:absolute before:left-0 before:h-4 before:border-l before:border-current/25 hover:bg-current/5 focus-visible:outline-none focus-visible:underline focus-visible:underline-offset-4 aria-expanded:bg-current/10"
             onClick={onFilterToggle}
           >
-            <span className="truncate">
-              {searchSource === 'all'
-                ? `${translate('文件')} · ${selectedFilterLabel}`
-                : selectedFilterLabel}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5" />
+            <span className="truncate">{filterLabel}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className="size-3.5 shrink-0 group-aria-expanded:rotate-180 motion-safe:transition-transform"
+            />
           </button>
 
           <SearchFloatingMenu
@@ -94,7 +97,7 @@ export function LaunchpadSearchBar({
             triggerRef={filterButtonRef}
             menuRef={filterMenuRef}
             width={192}
-            align="start"
+            align="end"
             className="launchpad-glass-panel-strong overflow-hidden rounded-xl shadow-xl"
             contentClassName="p-1.5"
           >
@@ -102,6 +105,7 @@ export function LaunchpadSearchBar({
               <button
                 key={entry.value}
                 type="button"
+                aria-pressed={filter === entry.value}
                 className={`flex w-full items-center justify-between rounded-sm px-3 py-2 text-sm transition ${
                   filter === entry.value
                     ? 'bg-accent text-foreground'
@@ -114,7 +118,7 @@ export function LaunchpadSearchBar({
               </button>
             ))}
           </SearchFloatingMenu>
-        </div>
+        </>
       ) : null}
     </div>
   )

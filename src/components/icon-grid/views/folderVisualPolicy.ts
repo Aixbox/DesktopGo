@@ -14,8 +14,8 @@ export const FOLDER_PREVIEW_EASING = MOTION_SPRING_EASING
 export const FOLDER_PREVIEW_TOP_OFFSET = 12
 export const FOLDER_MODAL_MAX_WIDTH = 620
 export const FOLDER_MODAL_MAX_HEIGHT = 480
-export const folderTileOpacity = (open: boolean, active: boolean) =>
-  open ? 0 : active ? 'var(--folder-return-tile-opacity, 1)' : 1
+export const folderTileVisibilityClass = (open: boolean, active: boolean) =>
+  open ? 'invisible' : active ? '[visibility:var(--folder-return-visibility,inherit)]' : ''
 export const FOLDER_MODAL_TRANSITION_EASING = [0.22, 1, 0.36, 1] as const
 // Shared layout elements need one visual duration. A physics-only spring settles
 // large panel bounds later than small artwork bounds, leaving the frame and icons

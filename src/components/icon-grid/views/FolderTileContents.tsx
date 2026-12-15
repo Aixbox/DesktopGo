@@ -11,7 +11,7 @@ import type { TitleLineCount } from '../../../types'
 import { useFolderResizeMotion } from '../hooks/useFolderResizeMotion'
 import {
   DESKTOP_FOLDER_SURFACE_CLASS,
-  folderTileOpacity,
+  folderTileVisibilityClass,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderCloseSharedLayoutId,
   getFolderSharedLayoutId,
@@ -80,10 +80,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
       }}
     >
       <div
-        className="absolute inset-0 isolate"
-        style={{
-          opacity: sharedLayoutSource ? folderTileOpacity(folderOpen, props.sharedLayoutActive) : 1,
-        }}
+        className={`absolute inset-0 isolate ${sharedLayoutSource ? folderTileVisibilityClass(folderOpen, props.sharedLayoutActive) : ''}`}
       >
         <FolderDropReceiver display={display} active={folderPreview} />
         <motion.div
@@ -93,7 +90,7 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           }
           // Motion registers shared destinations on mount, before a folder is clicked.
           layoutId={sharedLayoutSource ? getFolderSharedLayoutId(folder.id) : undefined}
-          layoutCrossfade
+          layoutCrossfade={false}
           transition={projection}
           className="absolute left-0 top-0 z-10"
           // Keep the resting offset in layout coordinates, not in the transform
@@ -123,7 +120,6 @@ export function FolderTileContents(props: FolderTileContentsProps) {
           onLaunchIcon={props.onLaunchIcon}
         />
       </div>
-      {/* Keep shared text/anchors outside the tile opacity layer so they can fly. */}
       <FolderTileTitle
         display={display}
         layoutId={sharedLayoutSource ? getFolderHeaderSharedLayoutId(folder.id) : undefined}

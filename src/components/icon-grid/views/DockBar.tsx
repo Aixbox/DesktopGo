@@ -22,7 +22,7 @@ import { DOCK_GAP, getDockButtonSize } from '../domain/dock'
 import {
   DOCK_FOLDER_SURFACE_ACTIVE_CLASS,
   DOCK_FOLDER_SURFACE_CLASS,
-  folderTileOpacity,
+  folderTileVisibilityClass,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getDesktopSingleSlotFolderMetrics,
   getFolderSharedLayoutId,
@@ -813,13 +813,13 @@ export function DockBar({
                             }}
                           >
                             <div
-                              className="relative flex items-center justify-center"
-                              style={{ width: dockButtonSize, height: dockButtonSize, opacity: folderTileOpacity(folderOpen, activeFolderSharedLayoutIds.has(item.id)) }}
+                              className={`relative flex items-center justify-center ${folderTileVisibilityClass(folderOpen, activeFolderSharedLayoutIds.has(item.id))}`}
+                              style={{ width: dockButtonSize, height: dockButtonSize }}
                             >
                               <motion.div data-item-focus-visual
                                 data-folder-return-shell={getFolderSharedLayoutId(item.id)}
                                 layoutId={getFolderSharedLayoutId(item.id)}
-                                layoutCrossfade
+                                layoutCrossfade={false}
                                 transition={prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION}
                                 className="relative flex items-center justify-center overflow-hidden"
                                 style={{

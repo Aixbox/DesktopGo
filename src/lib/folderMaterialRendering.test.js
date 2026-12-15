@@ -11,6 +11,8 @@ const globals = postcss.parse(
 )
 const surfaceSelector =
   "[data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface)"
+const glassSearchSelector = "[data-folder-material='glass'] .launchpad-search-bar"
+const glassFolderSelector = "[data-folder-material='glass'] [data-folder-tile-material]"
 const surface = material.nodes.find(node => node.selector === surfaceSelector)
 const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)
 
@@ -61,7 +63,43 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   material.walkDecls('backdrop-filter', decl => {
     if (decl.value !== 'none') optIns.push(decl.parent.selector)
   })
-  assert.deepEqual(optIns, [surfaceSelector])
+  assert.deepEqual(optIns, [surfaceSelector, glassFolderSelector, glassSearchSelector])
+})
+
+test('default folder glass uses the same blur utility on the tile and its return surface', () => {
+  const glass = material.nodes.find(node => node.selector === glassFolderSelector)
+  for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
+    const blur = declaration(glass, property)
+    assert.equal(blur.important, true)
+    assert.equal(blur.value, 'var(--tw-backdrop-blur, blur(16px))')
+  }
+  const fallback = globals.nodes.find(
+    node =>
+      node.selector ===
+      '.folder-return-material:has(> [data-folder-tile-material]) > .launchpad-material-surface'
+  )
+  assert.equal(declaration(fallback, 'display').value, 'none')
+})
+
+test('default search glass restores the shared panel blur on the outer surface alone', () => {
+  const glass = material.nodes.find(node => node.selector === glassSearchSelector)
+  const panel = globals.nodes.find(node => node.selector === '.launchpad-glass-panel')
+  assert.match(declaration(glass, 'background-color').value, /transparent/)
+  for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
+    const blur = declaration(glass, property)
+    assert.match(blur.value, /blur\([1-9]\d*px\)/)
+    assert.equal(blur.value, declaration(panel, property).value)
+    assert.equal(blur.important, true)
+  }
+})
+
+test('standard backdrop declarations follow their prefixed fallback for production CSS', () => {
+  material.walkDecls('-webkit-backdrop-filter', prefixed => {
+    const standard = prefixed.next()
+    assert.equal(standard?.prop, 'backdrop-filter')
+    assert.equal(standard.value, prefixed.value)
+    assert.equal(standard.important, prefixed.important)
+  })
 })
 
 test('both themes keep translucent tint colors while allowing visual tuning', () => {
@@ -84,7 +122,9 @@ test('both themes keep translucent tint colors while allowing visual tuning', ()
 for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colors: active)']) {
   test(`${condition} turns off both blur and brightness and uses an opaque background`, () => {
     const media = material.nodes.find(node => node.type === 'atrule' && node.params === condition)
-    const accessible = media.nodes.find(node => node.selector === surfaceSelector)
+    const accessible = media.nodes.find(node => node.selectors?.includes(surfaceSelector))
+    assert.ok(accessible.selectors.includes(glassSearchSelector))
+    assert.ok(accessible.selectors.includes(glassFolderSelector))
     assert.equal(declaration(accessible, 'filter')?.value, 'none')
     for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
       assert.equal(declaration(accessible, property)?.value, 'none')
@@ -106,18 +146,14 @@ test('search focus and filter-button states remain available with the new surfac
   assert.equal(declaration(focus, 'outline')?.value, '2px solid var(--ring)')
   assert.equal(declaration(focus, 'outline-offset')?.value, '0')
   const filter = material.nodes.find(node => node.selector === '.launchpad-search-filter')
-  assert.deepEqual(
-    filter.nodes.map(node => node.prop),
-    ['text-shadow']
-  )
-  for (const selector of ['.launchpad-glass-button', '.launchpad-glass-button:hover']) {
-    const rule = globals.nodes.find(node => node.selector === selector)
-    assert.match(declaration(rule, 'background')?.value ?? '', /var\(--background\) (64|78)%/)
-  }
+  assert.equal(declaration(filter, 'text-shadow')?.value, 'none')
+  assert.equal(declaration(filter, 'backdrop-filter'), undefined)
 })
 
 test('folder hover, drag and landing wrappers keep live backdrop sampling available', () => {
   const wrapperSelectors = [
+    "[data-folder-material='glass'] .folder-tile-body",
+    "[data-folder-material='glass'] .launchpad-dock-motion:has([data-folder-tile-material])",
     "[data-folder-material='coloros'] .folder-tile-body",
     "[data-folder-material='coloros'] [data-dock-panel]",
     "[data-folder-material='coloros'] .launchpad-dock-motion:has([data-item-focus-visual])",
