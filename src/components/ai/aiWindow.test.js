@@ -167,6 +167,25 @@ test('custom titlebar handles window actions without dragging buttons or menus',
   assert.deepEqual(calls, ['drag', 'toggle', 'minimize', 'toggle', 'close', 'unsubscribe'])
 })
 
+test('AI header opens the model configuration directly without returning to the launcher', async () => {
+  const calls = []
+  const { AiOrganizePanelHeaderActions } = renderModule('./AiOrganizePanelHeaderActions.tsx', {
+    'lucide-react': { History: 'history', Plus: 'plus', Settings2: 'settings' },
+    '@tauri-apps/api/core': {
+      invoke: async (command, input) => calls.push([command, input?.tab, input?.returnToMain]),
+    },
+    '../ui/toast': { useToast: () => ({ error: assert.fail }) },
+  })
+  const actions = AiOrganizePanelHeaderActions({})
+  const button = actions.props.children.find(child => child.props['aria-label'] === '模型配置')
+  button.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [
+    ['create_settings_window', 'ai', false],
+    ['activate_settings_window', undefined, undefined],
+  ])
+})
+
 test('settings only requests CLI installation on an explicit click', async () => {
   const calls = []
   const state = []

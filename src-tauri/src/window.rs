@@ -547,8 +547,12 @@ pub(crate) fn create_settings_window(
     return_to_main: bool,
     tab: Option<&str>,
 ) -> Result<(), String> {
-    if app.get_webview_window("settings").is_some() {
-        // 窗口已存在，激活并显示它
+    if let Some(settings) = app.get_webview_window("settings") {
+        if let Some(tab) = tab {
+            settings
+                .emit_to("settings", "desktopgo:settings-tab", tab)
+                .map_err(|error| error.to_string())?;
+        }
         return show_settings_window(app);
     }
 

@@ -10,10 +10,7 @@ import { UpdatePanel } from '@/components/settings/UpdatePanel'
 import { Logo } from '@/components/Logo'
 import { SettingsSearch } from '@/components/settings/SettingsSearch'
 import { locateSetting } from '@/components/settings/settingsSearchLocation'
-import type {
-  SettingsNavKey,
-  SettingsSearchResult,
-} from '@/components/settings/settingsSearchCatalog'
+import type { SettingsNavKey } from '@/components/settings/settingsSearchCatalog'
 import { SearchSettingsPanel } from '@/components/search/SearchSettingsPanel'
 import {
   Settings as SettingsIcon,
@@ -54,6 +51,9 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   about: 'max-w-[1360px]',
 }
 
+const tabTarget = (navKey: SettingsNavKey) =>
+  navKey === 'ai' ? { navKey, setting: { id: 'ai-model-connection' } } : null
+
 export function Settings() {
   const { language } = useI18n()
   const initialTab = useMemo(() => {
@@ -62,7 +62,10 @@ export function Settings() {
     return NAV_ITEMS.find(item => item.key === tab)?.key ?? 'settings'
   }, [])
   const [activeNav, setActiveNav] = useState(initialTab)
-  const [selectedSetting, setSelectedSetting] = useState<SettingsSearchResult | null>(null)
+  const [selectedSetting, setSelectedSetting] = useState<{
+    navKey: SettingsNavKey
+    setting: { id: string; fallbackId?: string }
+  } | null>(() => tabTarget(initialTab))
   const settingsMainRef = useRef<HTMLElement>(null)
   const navigate = useCallback((key: SettingsNavKey) => {
     setSelectedSetting(null)
@@ -85,6 +88,18 @@ export function Settings() {
   )
 
   const activeNavItem = navItems.find(item => item.key === activeNav) ?? navItems[0]
+
+  useEffect(() => {
+    const unlisten = getCurrentWindow().listen<string>('desktopgo:settings-tab', event => {
+      const tab = NAV_ITEMS.find(item => item.key === event.payload)?.key
+      if (!tab) return
+      setSelectedSetting(tabTarget(tab))
+      setActiveNav(tab)
+    })
+    return () => {
+      void unlisten.then(dispose => dispose())
+    }
+  }, [])
 
   useEffect(() => {
     const main = settingsMainRef.current

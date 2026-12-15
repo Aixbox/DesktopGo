@@ -29,6 +29,8 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   思考过程: 'Thought process',
   '已深度思考 {time}': 'Thought for {time}',
   已生成布局预览: 'Layout preview ready',
+  模型配置: 'Model settings',
+  '无法打开模型配置：{error}': 'Could not open model settings: {error}',
   '{count} 个分组 · {icons} 个图标': '{count} groups · {icons} icons',
   查看图标分类: 'View icon categories',
   图标分类知识库: 'Icon category library',
