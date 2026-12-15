@@ -218,7 +218,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'open-on-double-click',
         label: '双击打开结果',
         englishLabel: 'Open result on double-click',
-        keywords: ['鼠标', '双击'],
+        keywords: ['鼠标', '单击', '双击', 'single click'],
       },
       {
         id: 'debounce',

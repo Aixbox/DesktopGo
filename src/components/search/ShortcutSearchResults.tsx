@@ -10,6 +10,7 @@ import { ICON_SIZE_CONFIG, type DesktopIcon } from '@/types'
 import { FileResultContextMenu } from './FileResultContextMenu'
 import { HighlightedText } from './HighlightedText'
 import { SearchResultSectionHeader } from './SearchResultSectionHeader'
+import { searchResultClickHandlers } from './searchResultClick'
 import { SHORTCUT_GRID_COLUMN_GAP, resolveShortcutGridColumnCount } from './shortcutGridLayout'
 import { useStableSearchEvent } from './useStableSearchEvent'
 import { useVisibleSearchIcons } from './useVisibleSearchIcons'
@@ -19,6 +20,7 @@ interface ShortcutSearchResultsProps {
   selectedIndex: number
   onSelect: (index: number) => void
   onActivate: (item: BestMatchItem) => void
+  openOnDoubleClick: boolean
   mode: 'compact' | 'grid'
   /** 当前关键词，用于高亮命中字符。 */
   keyword?: string
@@ -107,6 +109,7 @@ export function ShortcutSearchResults({
   selectedIndex,
   onSelect,
   onActivate,
+  openOnDoubleClick,
   mode,
   keyword = '',
   heading,
@@ -166,6 +169,13 @@ export function ShortcutSearchResults({
 
   if (items.length === 0) return null
 
+  const clickHandlers = (item: BestMatchItem, index: number) =>
+    searchResultClickHandlers(
+      openOnDoubleClick,
+      () => onSelect(index),
+      () => onActivate(item)
+    )
+
   if (mode === 'compact') {
     return (
       <section className="shrink-0 border-b border-border/70 pb-2">
@@ -188,8 +198,7 @@ export function ShortcutSearchResults({
                     }`}
                     title={item.name}
                     onMouseEnter={() => onSelect(index)}
-                    onClick={() => onSelect(index)}
-                    onDoubleClick={() => onActivate(item)}
+                    {...clickHandlers(item, index)}
                   >
                     {item.kind === 'shortcut' ? (
                       <ShortcutIcon icon={item.icon} size={30} />
@@ -250,8 +259,7 @@ export function ShortcutSearchResults({
                   style={{ width: config.containerWidth }}
                   title={item.name}
                   onMouseEnter={() => onSelect(index)}
-                  onClick={() => onSelect(index)}
-                  onDoubleClick={() => onActivate(item)}
+                  {...clickHandlers(item, index)}
                 >
                   <ShortcutIcon icon={item.icon} size={config.imgSize} />
                   <HighlightedText

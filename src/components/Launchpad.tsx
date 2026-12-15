@@ -10,7 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { translate, useI18n } from '@/lib/i18n'
-import { recordSearchResultRun } from '@/lib/search/api'
+import { useSearchResultLaunch } from '@/components/search/useSearchResultLaunch'
 import { getSearchFilterLabel, getSearchFilterOptions } from '@/lib/search/filters'
 import { searchSourceIncludesFiles, type SearchSource } from '@/lib/search/scope'
 import { useSearchPreview } from '@/lib/search/useSearchPreview'
@@ -45,10 +45,7 @@ import {
 import { useLayoutLibraryController } from '@/components/layout-library/useLayoutLibraryController'
 import { useSearch } from '@/lib/search/useSearch'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
-import { useToast } from '@/components/ui/toast'
 import { useIconStore } from '@/stores/iconStore'
-import type { BestMatchItem } from '@/lib/search/bestMatch'
-import type { DesktopIcon } from '@/types'
 import type { AiOrganizePanelHandle, AiOrganizePanelRunState } from './ai/AiOrganizePanel'
 
 const SearchPanel = lazy(() =>
@@ -63,7 +60,6 @@ const SEARCH_FLOATING_MENU_SELECTOR = '[data-search-floating-menu="true"]'
 
 export function Launchpad() {
   const { language } = useI18n()
-  const toast = useToast()
   const {
     icons,
     invalidIcons,
@@ -159,7 +155,7 @@ export function Launchpad() {
   const filterButtonRef = useRef<HTMLButtonElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false)
-  const [searchPanelLoaded, setSearchPanelLoaded] = useState(false)
+  const [searchPanelSession, setSearchPanelSession] = useState<number | null>(null)
   const [isSearchPreviewVisible, setIsSearchPreviewVisible] = useState(true)
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false)
   const [selectedIconResultIndex, setSelectedIconResultIndex] = useState(-1)
@@ -167,7 +163,7 @@ export function Launchpad() {
   const [shortcutGridColumnCount, setShortcutGridColumnCount] = useState(1)
   const [layoutResetToken, setLayoutResetToken] = useState(0)
   const openSearchPanel = useCallback(() => {
-    setSearchPanelLoaded(true)
+    setSearchPanelSession(current => current ?? 0)
     setIsSearchPanelOpen(true)
   }, [])
   const iconImport = useLaunchpadIconImportController({
@@ -446,59 +442,24 @@ export function Launchpad() {
     [iconSearchResults.length, setSelectedIndex]
   )
 
-  const launchIconItem = useCallback(
-    async (icon: DesktopIcon) => {
-      try {
-        await launchApp(icon.path)
-        void recordShortcutLaunch(icon.id)
-        clearSearch()
-      } catch (e) {
-        console.error('Failed to launch selected desktop icon:', e)
-        toast.error(translate('无法打开所选项目，请检查目标是否仍然可用。'), {
-          key: 'launch-item',
-          title: translate('启动失败'),
-        })
-      }
+  const { activateBestMatch, launchSearchItem } = useSearchResultLaunch({
+    keyword,
+    source: searchSource,
+    filter: searchFilter,
+    visible: isSearchPanelVisible,
+    launchApp,
+    recordCurrentSearch,
+    recordShortcutLaunch,
+    onSuccess: () => {
+      setIsSearchPanelOpen(false)
+      if (!desktopTileEnabled) setSearchPanelSession(current => (current ?? 0) + 1)
+      setIsFilterMenuOpen(false)
+      setSelectedIconResultIndex(-1)
+      setCombinedSelectedIndex(-1)
+      clearSearch()
+      searchInputRef.current?.blur()
     },
-    [clearSearch, launchApp, recordShortcutLaunch, toast]
-  )
-
-  const launchSearchItem = useCallback(
-    async (path: string) => {
-      try {
-        await launchApp(path)
-        await recordCurrentSearch().catch(() => {
-          // Ignore history persistence failure on launch.
-        })
-        void recordSearchResultRun(path).catch(() => {
-          // Ignore Everything run history update failure.
-        })
-        clearSearch()
-      } catch (e) {
-        console.error('Failed to launch selected search item:', e)
-        toast.error(translate('无法打开所选项目，请检查目标是否仍然可用。'), {
-          key: 'launch-item',
-          title: translate('启动失败'),
-        })
-      }
-    },
-    [clearSearch, launchApp, recordCurrentSearch, toast]
-  )
-
-  /**
-   * 「最佳匹配」里两类条目共用一套激活入口：启动台图标走 `launchIconItem`
-   * （记使用频率），Everything 的文件命中走 `launchSearchItem`（记运行次数）。
-   */
-  const activateBestMatch = useCallback(
-    async (item: BestMatchItem) => {
-      if (item.kind === 'shortcut') {
-        await launchIconItem(item.icon)
-        return
-      }
-      await launchSearchItem(item.hit.path)
-    },
-    [launchIconItem, launchSearchItem]
-  )
+  })
 
   const handleSearchNavigationKey = (
     key: string,
@@ -787,9 +748,10 @@ export function Launchpad() {
                 </div>
               </div>
 
-              {searchPanelLoaded && !aiOrganizeUiActive && !selectionMode ? (
+              {searchPanelSession !== null && !aiOrganizeUiActive && !selectionMode ? (
                 <Suspense fallback={null}>
                   <SearchPanel
+                    session={searchPanelSession}
                     source={searchSource}
                     keyword={keyword}
                     onSourceChange={handleSearchSourceChange}
@@ -864,7 +826,7 @@ export function Launchpad() {
                         setSelectedIndex(index)
                       }
                     }}
-                    allowDoubleClickOpen={searchSettings.openOnDoubleClick}
+                    openOnDoubleClick={searchSettings.openOnDoubleClick}
                     onActivate={item => {
                       void launchSearchItem(item.path)
                     }}

@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { parseEverythingHighlightedText } from '@/lib/search/highlight'
 import type { SearchHit } from '@/lib/search/types'
 import { HighlightedText } from './HighlightedText'
+import { searchResultClickHandlers } from './searchResultClick'
 
 function EverythingHighlightedText({
   highlightedText,
@@ -30,7 +31,7 @@ interface SearchResultRowProps {
   height: number
   iconBase64: string
   selected: boolean
-  allowDoubleClickOpen: boolean
+  openOnDoubleClick: boolean
   onSelect: (index: number) => void
   onHover: (index: number) => void
   onActivate: (item: SearchHit) => void
@@ -43,7 +44,7 @@ export const SearchResultRow = memo(function SearchResultRow({
   height,
   iconBase64,
   selected,
-  allowDoubleClickOpen,
+  openOnDoubleClick,
   onSelect,
   onHover,
   onActivate,
@@ -64,10 +65,11 @@ export const SearchResultRow = memo(function SearchResultRow({
           selected ? '' : 'hover:bg-accent/55'
         }`}
         onMouseEnter={() => onHover(index)}
-        onDoubleClick={() => {
-          if (allowDoubleClickOpen) onActivate(item)
-        }}
-        onClick={() => onSelect(index)}
+        {...searchResultClickHandlers(
+          openOnDoubleClick,
+          () => onSelect(index),
+          () => onActivate(item)
+        )}
       >
         <span
           key={item.path}

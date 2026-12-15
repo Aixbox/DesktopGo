@@ -31,7 +31,7 @@ interface SearchResultsListProps {
   selectedIndex: number
   onVisibleRangeChange: (startIndex: number, endIndex: number) => void
   onSelect: (index: number) => void
-  allowDoubleClickOpen: boolean
+  openOnDoubleClick: boolean
   onActivate: (item: SearchHit) => void
 }
 
@@ -46,7 +46,7 @@ export function SearchResultsList({
   selectedIndex,
   onVisibleRangeChange,
   onSelect,
-  allowDoubleClickOpen,
+  openOnDoubleClick,
   onActivate,
 }: SearchResultsListProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -303,7 +303,7 @@ export function SearchResultsList({
                 height={ROW_HEIGHT}
                 iconBase64={item.iconBase64 || resolveSearchIcon(item.path, item.isFolder)}
                 selected={selectedIndex === index}
-                allowDoubleClickOpen={allowDoubleClickOpen}
+                openOnDoubleClick={openOnDoubleClick}
                 onSelect={handleResultSelect}
                 onHover={handleResultHover}
                 onActivate={handleResultActivate}

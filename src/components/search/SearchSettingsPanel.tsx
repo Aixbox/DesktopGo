@@ -171,7 +171,7 @@ export function SearchSettingsPanel({ onOpenIconLibrary }: SearchSettingsPanelPr
             <ToggleRow
               settingId="open-on-double-click"
               title={translate('双击打开结果')}
-              description={translate('允许通过鼠标双击打开结果项。')}
+              description={translate('开启后单击选中、双击打开。关闭后单击即可打开。')}
               checked={settings.openOnDoubleClick}
               onChange={next => void updateSetting('openOnDoubleClick', next)}
             />

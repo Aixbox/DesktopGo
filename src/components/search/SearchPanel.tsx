@@ -11,7 +11,7 @@ import type { SearchHistoryEntry } from '@/lib/search/history'
 import type { SearchSource } from '@/lib/search/scope'
 import type { SearchHit, SearchPreview, SearchRuntimeState, SearchSort } from '@/lib/search/types'
 import type { BestMatchItem } from '@/lib/search/bestMatch'
-import { RefreshCw } from 'lucide-react'
+import { MousePointerClick, RefreshCw } from 'lucide-react'
 import { translate, useI18n } from '@/lib/i18n'
 import { SearchHistoryPanel } from './SearchHistoryPanel'
 import { SearchPreviewPane } from './SearchPreviewPane'
@@ -38,6 +38,7 @@ const PANEL_TRANSITION = {
 }
 
 interface SearchPanelProps {
+  session: number
   source: SearchSource
   keyword: string
   onSourceChange: (source: SearchSource) => void
@@ -81,11 +82,12 @@ interface SearchPanelProps {
   onPreviewToggle: () => void
   onVisibleRangeChange: (startIndex: number, endIndex: number) => void
   onSelect: (index: number) => void
-  allowDoubleClickOpen: boolean
+  openOnDoubleClick: boolean
   onActivate: (item: SearchHit) => void
 }
 
 export function SearchPanel({
+  session,
   source,
   keyword,
   onSourceChange,
@@ -129,14 +131,14 @@ export function SearchPanel({
   onPreviewToggle,
   onVisibleRangeChange,
   onSelect,
-  allowDoubleClickOpen,
+  openOnDoubleClick,
   onActivate,
 }: SearchPanelProps) {
   useI18n()
 
+  const bodyViewportRef = useRef<HTMLDivElement | null>(null)
   const bodyContentRef = useRef<HTMLDivElement | null>(null)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
-  const [bodyHeight, setBodyHeight] = useState(0)
   const [listPaneWidth, setListPaneWidth] = useState<number | null>(null)
   const [splitContainerWidth, setSplitContainerWidth] = useState(
     EVERYTHING_LIST_PANE_MIN_WIDTH + SPLIT_DIVIDER_WIDTH
@@ -270,6 +272,14 @@ export function SearchPanel({
   // 文件结果展示态：此时结果区占据固定可用高度（.search-results-body-height），
   // 最佳匹配（若有）与文件列表在这块高度内分配。
   const showFileResults = includesEverything && !error && !showHistoryState && virtualCount > 0
+  const showShortcutResults = !isFileOnly && Boolean(trimmedKeyword) && iconResults.length > 0
+  const openHint =
+    showShortcutResults || showFileResults ? (
+      <p className="flex shrink-0 items-center gap-1.5 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground">
+        <MousePointerClick aria-hidden="true" className="size-3.5 shrink-0" />
+        {openOnDoubleClick ? translate('单击选中，双击打开') : translate('单击打开')}
+      </p>
+    ) : null
   const panelTransition = prefersReducedMotion ? { duration: 0 } : PANEL_TRANSITION
   const isEverythingInitializing = isEverything && runtimeState === 'initializing'
   const everythingInitializingText = translate(
@@ -289,47 +299,24 @@ export function SearchPanel({
       ? translate('搜索中...')
       : everythingInitializingText
     : everythingEmptyText
-  const bodyStateKey = includesEverything
-    ? error
-      ? `everything-error-${error}`
-      : showHistoryState
-        ? 'everything-history'
-        : virtualCount === 0
-          ? searchPending
-            ? 'everything-searching-empty'
-            : 'everything-empty'
-          : `everything-results-${previewVisible ? 'split' : 'list'}`
-    : trimmedKeyword
-      ? iconResults.length > 0
-        ? `icons-results-${iconResults.length}`
-        : 'icons-empty'
-      : 'icons-idle'
 
   useLayoutEffect(() => {
-    if (!visible) return
+    if (!visible || prefersReducedMotion || typeof ResizeObserver === 'undefined') return
 
-    const element = bodyContentRef.current
-    if (!element) return
+    const viewport = bodyViewportRef.current
+    const content = bodyContentRef.current
+    if (!viewport || !content) return
 
-    const updateBodyHeight = () => {
-      setBodyHeight(element.getBoundingClientRect().height)
-    }
-
-    updateBodyHeight()
-
-    const resizeObserver =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            updateBodyHeight()
-          })
-
-    resizeObserver?.observe(element)
+    const resizeObserver = new ResizeObserver(([entry]) => {
+      viewport.style.height = `${entry.contentRect.height}px`
+    })
+    resizeObserver.observe(content)
 
     return () => {
-      resizeObserver?.disconnect()
+      resizeObserver.disconnect()
+      viewport.style.removeProperty('height')
     }
-  }, [bodyStateKey, visible])
+  }, [visible, prefersReducedMotion, session])
 
   const everythingResultsContent = (
     <div
@@ -353,7 +340,7 @@ export function SearchPanel({
           selectedIndex={selectedIndex}
           onVisibleRangeChange={onVisibleRangeChange}
           onSelect={onSelect}
-          allowDoubleClickOpen={allowDoubleClickOpen}
+          openOnDoubleClick={openOnDoubleClick}
           onActivate={onActivate}
         />
       </div>
@@ -398,7 +385,10 @@ export function SearchPanel({
   )
 
   const bodyContent = (
-    <div ref={bodyContentRef}>
+    <div
+      ref={bodyContentRef}
+      className={source === 'icons' ? 'search-results-body-max-height flex flex-col' : undefined}
+    >
       {isEverything && error ? (
         <div
           role="alert"
@@ -433,12 +423,13 @@ export function SearchPanel({
       ) : null}
 
       {source === 'icons' ? (
-        trimmedKeyword && iconResults.length > 0 ? (
+        showShortcutResults ? (
           <ShortcutSearchResults
             items={iconResults}
             selectedIndex={selectedIconIndex}
             onSelect={onSelectIcon}
             onActivate={onActivateIcon}
+            openOnDoubleClick={openOnDoubleClick}
             mode="grid"
             keyword={trimmedKeyword}
             onColumnCountChange={onShortcutColumnCountChange}
@@ -448,12 +439,13 @@ export function SearchPanel({
         )
       ) : null}
 
-      {isUnified && trimmedKeyword && iconResults.length > 0 && !showFileResults ? (
+      {isUnified && showShortcutResults && !showFileResults ? (
         <ShortcutSearchResults
           items={iconResults}
           selectedIndex={selectedIconIndex}
           onSelect={onSelectIcon}
           onActivate={onActivateIcon}
+          openOnDoubleClick={openOnDoubleClick}
           mode="compact"
           keyword={trimmedKeyword}
           heading="最佳匹配"
@@ -469,12 +461,13 @@ export function SearchPanel({
 
       {showFileResults ? (
         <div className="search-results-body-height flex min-h-0 flex-col">
-          {isUnified && trimmedKeyword && iconResults.length > 0 ? (
+          {isUnified && showShortcutResults ? (
             <ShortcutSearchResults
               items={iconResults}
               selectedIndex={selectedIconIndex}
               onSelect={onSelectIcon}
               onActivate={onActivateIcon}
+              openOnDoubleClick={openOnDoubleClick}
               mode="compact"
               keyword={trimmedKeyword}
               heading="最佳匹配"
@@ -495,17 +488,20 @@ export function SearchPanel({
             </div>
           ) : null}
           {everythingResultsContent}
+          {openHint}
         </div>
-      ) : null}
+      ) : (
+        openHint
+      )}
     </div>
   )
 
   return (
     <div
       data-search-placeholder
-      className="launchpad-search-shell absolute inset-x-0 top-[4.6rem] z-30 mx-auto w-full max-w-2xl px-6"
+      className="launchpad-search-shell absolute inset-x-0 top-[4.6rem] z-[35] mx-auto w-full max-w-2xl px-6"
     >
-      <AnimatePresence initial={false}>
+      <AnimatePresence key={session} initial={false}>
         {visible ? (
           <motion.div
             key="search-panel"
@@ -541,18 +537,12 @@ export function SearchPanel({
                 ) : null}
               </div>
 
-              {prefersReducedMotion ? (
-                bodyContent
-              ) : (
-                <motion.div
-                  initial={false}
-                  animate={{ height: bodyHeight }}
-                  transition={panelTransition}
-                  className="overflow-hidden"
-                >
-                  {bodyContent}
-                </motion.div>
-              )}
+              <div
+                ref={bodyViewportRef}
+                className="overflow-hidden motion-safe:transition-[height] motion-safe:duration-180 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]"
+              >
+                {bodyContent}
+              </div>
             </div>
           </motion.div>
         ) : null}
