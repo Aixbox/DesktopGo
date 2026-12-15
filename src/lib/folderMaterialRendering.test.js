@@ -150,6 +150,18 @@ test('search focus and filter-button states remain available with the new surfac
   assert.equal(declaration(filter, 'backdrop-filter'), undefined)
 })
 
+test('AI preview honors wallpaper foreground and avoids applying brightness to its text', () => {
+  const selector = "[data-launchpad-background='custom'] .ai-layout-preview-bar"
+  const bar = material.nodes.find(node => node.selector === selector)
+  assert.equal(declaration(bar, 'color').value, 'var(--launchpad-label-color, var(--foreground))')
+  assert.equal(declaration(bar, 'filter').value, 'none')
+  for (const media of material.nodes.filter(node => node.name === 'media')) {
+    const fallback = media.nodes.find(rule => rule.selectors?.includes(selector))
+    assert.equal(declaration(fallback, 'text-shadow').value, 'none')
+    assert.match(declaration(fallback, 'color').value, /^(CanvasText|var\(--foreground\))$/)
+  }
+})
+
 test('folder hover, drag and landing wrappers keep live backdrop sampling available', () => {
   const wrapperSelectors = [
     "[data-folder-material='glass'] .folder-tile-body",

@@ -63,6 +63,7 @@ interface UseScrollableIconGridLayoutParams {
   onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
+  previewLayout?: PersistedLayout
   importPlacementRequest?: ScrollImportPlacementRequest | null
   dockEnabled: boolean
   launchpadGridViewMode: 'paged' | 'scroll'
@@ -78,6 +79,7 @@ export function useScrollableIconGridLayout({
   onInitialGridReady,
   icons,
   layoutResetToken,
+  previewLayout,
   importPlacementRequest,
   dockEnabled,
   launchpadGridViewMode,
@@ -204,7 +206,9 @@ export function useScrollableIconGridLayout({
         currentResetToken: layoutResetToken,
       })
 
-      if (hydrationSource === 'memory') {
+      if (previewLayout) {
+        persisted = previewLayout
+      } else if (hydrationSource === 'memory') {
         const layoutDimensions = layoutDimensionsTracker.read()
         persisted = {
           items: serializeItems(itemsRef.current),
@@ -328,7 +332,7 @@ export function useScrollableIconGridLayout({
     return () => {
       cancelled = true
     }
-  }, [icons, layoutDimensionsTracker, layoutResetToken])
+  }, [icons, layoutDimensionsTracker, layoutResetToken, previewLayout])
 
   useEffect(() => () => clearImportHighlightTimer(), [])
 
@@ -338,6 +342,7 @@ export function useScrollableIconGridLayout({
     dockKeysRef.current = dockKeys
     hotseatEntriesRef.current = hotseatEntries
     scrollGroupsRef.current = scrollGroups
+    if (previewLayout) return
     if (!hydratedRef.current || !layoutBaselineRef.current || hydrationBlockedRef.current) return
     const layoutDimensions = layoutDimensionsTracker.read()
     if (layoutDimensions.pageSize === 1 && layoutDimensions.columns === 1) return
@@ -369,6 +374,7 @@ export function useScrollableIconGridLayout({
     launchpadGridViewMode,
     layoutDimensionsTracker,
     outerSlots,
+    previewLayout,
     scrollGroups,
   ])
 

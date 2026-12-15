@@ -51,7 +51,7 @@ export function AiOrganizeMessagePreview({
   return (
     <ChatTool
       key={`${messageKey}-tool-${isActive ? 'active' : 'idle'}`}
-      title={translate('已生成布局预览')}
+      title={translate('整理方案')}
       meta={
         snapshot.groups.length > 0 || (snapshot.websiteAdditions?.length ?? 0) > 0
           ? translate('{count} 个分组 · {icons} 个图标 · {websites} 个网页', {

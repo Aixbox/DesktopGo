@@ -1,5 +1,5 @@
 use crate::window_style::{build_window_bootstrap_script, window_size_with_shadow};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub(super) struct Options<'a> {
     pub label: &'static str,
@@ -71,5 +71,14 @@ pub(crate) fn create_ai_window(app: &tauri::AppHandle, title: &str) -> Result<()
             size: (640.0, 760.0),
             minimum: (440.0, 460.0),
         },
-    )
+    )?;
+    if let Some(chat) = app.get_webview_window("ai") {
+        let handle = app.clone();
+        chat.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                let _ = handle.emit_to("main", "desktopgo:ai-closed", ());
+            }
+        });
+    }
+    Ok(())
 }

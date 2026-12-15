@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type CSSPropertie
 import type { DesktopIcon } from '../types'
 import { getIconGridRowHeight, ICON_SIZE_CONFIG } from '../types'
 import { useIconStore } from '../stores/iconStore'
-import type { GridItem, IconItem } from './icon-grid/model'
+import type { GridItem, IconItem, PersistedLayout } from './icon-grid/model'
 import { getId } from './icon-grid/model'
 import { DRAG_HOLE_ID, getPageCountBySlots } from './icon-grid/domain/slots'
 import { useIconGridDragWorkflow } from './icon-grid/hooks/useIconGridDragWorkflow'
@@ -68,6 +68,7 @@ interface IconGridProps {
   onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
+  previewLayout?: PersistedLayout
   importPlacementRequest?: PagedImportPlacementRequest | null
   /** 翻页指示器距容器底部的像素值；传 0 时按 Dock 开关用默认间距。 */
   paginationBottom?: number
@@ -81,6 +82,7 @@ export function IconGrid({
   onInitialGridReady,
   icons,
   layoutResetToken,
+  previewLayout,
   importPlacementRequest,
   paginationBottom = 0,
   interactionLocked = false,
@@ -158,6 +160,7 @@ export function IconGrid({
   } = usePagedIconGridLayout({
     icons,
     layoutResetToken,
+    previewLayout,
     importPlacementRequest,
     dockEnabled,
     geometryKey,

@@ -636,7 +636,7 @@ const enqueueLayoutWrite = (key: string, operation: () => Promise<void>): Promis
   })
 }
 
-const buildPersistedLayout = (
+export const buildPersistedLayout = (
   items: GridItem[],
   slots: Array<string | null>,
   dockKeys: Array<string | null>,

@@ -92,7 +92,12 @@ async fn dispatch(app: &tauri::AppHandle, action: &str, input: Value) -> Reply {
 
 #[tauri::command]
 pub async fn ai_layout_request(window: tauri::Window, action: String, input: Value) -> Reply {
-    if window.label() != "ai" || !matches!(action.as_str(), "snapshot" | "commit") {
+    if window.label() != "ai"
+        || !matches!(
+            action.as_str(),
+            "snapshot" | "showPreview" | "clearPreview" | "commit"
+        )
+    {
         return Err("Unsupported layout request".into());
     }
     dispatch(window.app_handle(), &action, input).await

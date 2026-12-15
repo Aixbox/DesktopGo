@@ -236,6 +236,105 @@ test('AI group and folder artwork use the local thumbnail and recover from missi
   }
 })
 
+test('AI updates the launchpad without stealing focus during edits and applies only the visible draft', async () => {
+  const calls = []
+  const refs = []
+  let cursor = 0
+  let timer
+  let applyPreview
+  let dismissPreview
+  let dismissed = 0
+  let applied = 0
+  let request = 0
+  let cleanups = []
+  const { useAiLaunchpadPreview } = renderModule(
+    './useAiLaunchpadPreview.ts',
+    {
+      react: {
+        useEffect: effect => cleanups.push(effect()),
+        useEffectEvent: callback => callback,
+        useState: () => [request, update => (request = update(request))],
+        useRef: current => (refs[cursor++] ??= { current }),
+      },
+      '@tauri-apps/api/window': {
+        getCurrentWindow: () => ({
+          listen: async (name, callback) => {
+            if (name === 'desktopgo:apply-preview') applyPreview = id => callback({ payload: id })
+            if (name === 'desktopgo:dismiss-preview') {
+              dismissPreview = key => callback({ payload: key })
+            }
+            return () => {}
+          },
+        }),
+      },
+      '@tauri-apps/api/core': {
+        invoke: async (command, args) => {
+          calls.push(args?.action ?? command)
+          return { id: calls.length }
+        },
+      },
+      '../ui/toast': { useToast: () => ({ error: assert.fail }) },
+    },
+    {
+      window: {
+        setTimeout: callback => (timer = callback),
+        clearTimeout: () => (timer = null),
+      },
+    }
+  )
+  const render = (phase, name) => {
+    cleanups.forEach(dispose => dispose?.())
+    cleanups = []
+    cursor = 0
+    const draft = { version: 'original', groups: [{ folder_name: name }], websites: [] }
+    return useAiLaunchpadPreview(
+      phase,
+      'snapshot',
+      draft,
+      async pending => {
+        await pending
+        applied++
+      },
+      () => dismissed++
+    )
+  }
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  render('preview', 'Tools')
+  timer()
+  await settle()
+  assert.deepEqual(calls, ['showPreview', 'activate_main_window'])
+  render('preview', 'Tool')
+  const actions = render('preview', 'Utilities')
+  timer()
+  await settle()
+  assert.deepEqual(calls, ['showPreview', 'activate_main_window', 'showPreview'])
+  applyPreview(1)
+  await settle()
+  assert.equal(applied, 0)
+  actions.reveal()
+  render('preview', 'Utilities')
+  timer()
+  await settle()
+  assert.deepEqual(calls.slice(-2), ['showPreview', 'activate_main_window'])
+  applyPreview(4)
+  applyPreview(4)
+  await settle()
+  assert.equal(applied, 1)
+  render('idle', '')
+  await settle()
+  assert.equal(calls.at(-1), 'clearPreview')
+  render('preview', 'Another plan')
+  timer()
+  await settle()
+  dismissPreview('snapshot:0')
+  assert.equal(dismissed, 0)
+  dismissPreview('snapshot:1')
+  assert.equal(dismissed, 1)
+  applyPreview(7)
+  await settle()
+  assert.equal(applied, 1)
+})
+
 test('settings only requests CLI installation on an explicit click', async () => {
   const calls = []
   const state = []

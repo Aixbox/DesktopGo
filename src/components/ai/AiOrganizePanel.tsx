@@ -16,7 +16,7 @@ import { WindowTitlebar } from '../ui/WindowTitlebar'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
-import type { AiGroup } from '@/lib/aiOrganize'
+import { useAiLaunchpadPreview } from './useAiLaunchpadPreview'
 import {
   createAiOrganizeId,
   createAiOrganizeSession,
@@ -233,23 +233,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       []
     )
 
-    const activateSnapshotContextOnly = useCallback(
-      (session: AiOrganizeSession, snapshot: AiOrganizeSnapshot) => {
-        activeSessionIdRef.current = session.id
-        activeSnapshotIdRef.current = snapshot.id
-        setActiveSessionId(session.id)
-        setActiveSnapshotId(snapshot.id)
-        const nextGroups = toEditableGroups(snapshot.groups)
-        groupsRef.current = nextGroups
-        setGroups(nextGroups)
-        setWebsiteAdditions(snapshot.websiteAdditions ?? [])
-        setRunId(snapshot.runId ?? null)
-        setError(null)
-        setNotConfigured(false)
-      },
-      []
-    )
-
     const activateSessionOnly = useCallback((session: AiOrganizeSession) => {
       activeSessionIdRef.current = session.id
       activeSnapshotIdRef.current = null
@@ -345,7 +328,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
             updatedAt: Date.now(),
             activeSnapshotId: snapshot.id,
           }
-          activateSnapshotContextOnly(nextSession, snapshot)
+          activateSnapshot(nextSession, snapshot)
           setEditingSnapshotId(snapshot.id)
           void commitSession(nextSession)
         }
@@ -354,7 +337,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           translate('参考此版布局继续优化。')
         )
       },
-      [activeSession, activateSnapshotContextOnly, commitSession, insertComposerCommand]
+      [activeSession, activateSnapshot, commitSession, insertComposerCommand]
     )
 
     const handleExitEditSnapshot = useCallback((snapshotId: string) => {
@@ -364,8 +347,18 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       )
     }, [])
 
+    const exitPreview = () => {
+      if (!activeSession || !activeSnapshotId) return
+      handleExitEditSnapshot(activeSnapshotId)
+      if (composerCommand?.snapshotId === activeSnapshotId) {
+        setComposerValue(text => (text === translate('参考此版布局继续优化。') ? '' : text))
+      }
+      activateSessionOnly(activeSession)
+    }
+
     const persistCurrentPreview = useCallback(
       (nextGroups: EditableGroup[]) => {
+        groupsRef.current = nextGroups
         const currentSession = sessionsRef.current.find(
           session => session.id === activeSessionIdRef.current
         )
@@ -542,6 +535,11 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       () => groups.filter(group => group.iconKeys.length >= 2),
       [groups]
     )
+    const version = activeSnapshots.find(item => item.id === activeSnapshotId)?.layoutVersion
+    const draft = useMemo(
+      () => ({ version, groups: toAiGroups(applicableGroups), websites: websiteAdditions ?? [] }),
+      [applicableGroups, version, websiteAdditions]
+    )
 
     useAiOrganizeRunState(
       phase,
@@ -626,7 +624,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       window.requestAnimationFrame(() => composerRef.current?.focus())
     }, [])
 
-    const handleApply = useCallback(async () => {
+    const handleApply = async (pending: Promise<void>) => {
       if (applicableGroups.length === 0 && (websiteAdditions?.length ?? 0) === 0) {
         toast.info(translate('没有可应用的分组。'), {
           key: 'ai-organize',
@@ -637,19 +635,10 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
       setPhase('applying')
       try {
-        const aiGroups: AiGroup[] = applicableGroups.map(group => ({
-          folder_name: group.folderName,
-          icon_keys: group.iconKeys,
-          folder_size: group.folderSize,
-        }))
-        const version = activeSession?.snapshots.find(
-          item => item.id === activeSnapshotId
-        )?.layoutVersion
+        await pending
+        const aiGroups = draft.groups
         if (!version) throw new Error(translate('该方案没有布局版本，请重新生成。'))
-        await invoke('ai_layout_request', {
-          action: 'commit',
-          input: { groups: aiGroups, websites: websiteAdditions ?? [], version },
-        })
+        await invoke('ai_layout_request', { action: 'commit', input: draft })
         if (runId && aiGroups.length) {
           await invoke('ai_organize_record_apply', { runId, groups: aiGroups }).catch(e => {
             console.warn('Failed to record AI organize apply:', e)
@@ -666,29 +655,29 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
             title: translate('AI 智能整理'),
           }
         )
-        setPhase('idle')
-        setError(null)
+        exitPreview()
       } catch (e) {
         setError(String(e))
         toast.error(String(e), { title: translate('AI 智能整理') })
         setPhase('preview')
       }
-    }, [
-      applicableGroups,
-      activeSession,
+    }
+
+    const { apply, reveal } = useAiLaunchpadPreview(
+      phase,
       activeSnapshotId,
-      onApplied,
-      runId,
-      toast,
-      websiteAdditions,
-    ])
+      draft,
+      handleApply,
+      exitPreview
+    )
 
     useImperativeHandle(
       ref,
       () => ({
-        applyPreview: () => void handleApply(),
+        applyPreview: apply,
+        showPreview: reveal,
       }),
-      [handleApply]
+      [apply, reveal]
     )
 
     if (!open || !visible) return null

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DesktopIcon } from '../types'
 import { getIconGridLayoutRowHeight, getIconGridRowHeight, ICON_SIZE_CONFIG } from '../types'
 import { useIconStore } from '../stores/iconStore'
-import { getId, type IconItem } from './icon-grid/model'
+import { getId, type IconItem, type PersistedLayout } from './icon-grid/model'
 import { DRAG_HOLE_ID, getOccupiedPageCountForSlots } from './icon-grid/domain/slots'
 import type { DragState } from './icon-grid/state/types'
 import { useScrollableIconGridDragWorkflow } from './icon-grid/scroll/useScrollableIconGridDragWorkflow'
@@ -67,6 +67,7 @@ interface IconGridProps {
   onInitialGridReady?: () => void
   icons: DesktopIcon[]
   layoutResetToken: number
+  previewLayout?: PersistedLayout
   sidebarCompact?: boolean
   onToggleSidebarCompact?: () => void
   addIconDisabled?: boolean
@@ -80,6 +81,7 @@ export function ScrollableIconGrid({
   onInitialGridReady,
   icons,
   layoutResetToken,
+  previewLayout,
   sidebarCompact = false,
   onToggleSidebarCompact = () => {},
   addIconDisabled = false,
@@ -160,6 +162,7 @@ export function ScrollableIconGrid({
     onInitialGridReady,
     icons,
     layoutResetToken,
+    previewLayout,
     importPlacementRequest,
     dockEnabled,
     launchpadGridViewMode,

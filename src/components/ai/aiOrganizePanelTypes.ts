@@ -14,4 +14,5 @@ export interface AiOrganizePanelProps {
 
 export interface AiOrganizePanelHandle {
   applyPreview: () => void
+  showPreview: () => void
 }

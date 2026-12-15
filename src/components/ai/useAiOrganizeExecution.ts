@@ -589,7 +589,7 @@ export function useAiOrganizeExecution({
       const runningMessage: AiOrganizeMessage = {
         id: createAiOrganizeId('ai-message'),
         role: 'assistant',
-        content: translate('正在根据你的要求生成新的整理预览...'),
+        content: translate('正在生成新的整理方案…'),
         createdAt: now + 1,
         status: 'running',
       }

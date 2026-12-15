@@ -75,6 +75,12 @@
   text-shadow: none;
 }
 
+[data-launchpad-background='custom'] .ai-layout-preview-bar {
+  color: var(--launchpad-label-color, var(--foreground));
+  text-shadow: var(--launchpad-label-text-shadow, none);
+  filter: none;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   [data-folder-material='glass'] [data-folder-tile-material],
   [data-folder-material='glass'] .launchpad-search-bar,
@@ -84,6 +90,7 @@
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+  [data-launchpad-background='custom'] .ai-layout-preview-bar,
   [data-folder-material='coloros'][data-launchpad-background='custom'] .launchpad-search-bar {
     color: var(--foreground);
     text-shadow: none;
@@ -101,6 +108,7 @@
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }
+  [data-launchpad-background='custom'] .ai-layout-preview-bar,
   [data-folder-material='coloros'][data-launchpad-background='custom'] .launchpad-search-bar {
     color: CanvasText;
     text-shadow: none;

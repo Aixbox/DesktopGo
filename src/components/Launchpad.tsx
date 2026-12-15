@@ -26,6 +26,7 @@ import { LaunchpadIconImportLayer } from '@/components/launchpad/LaunchpadIconIm
 import { AppLaunchStatus } from '@/components/launchpad/AppLaunchStatus'
 import { LaunchpadWindowControls } from '@/components/launchpad/LaunchpadWindowControls'
 import { useLayoutRequests } from '@/components/launchpad/useLayoutRequests'
+import { AiLayoutPreviewBar } from '@/components/launchpad/AiLayoutPreviewBar'
 import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
 import { LaunchpadIconArea } from '@/components/launchpad/LaunchpadIconArea'
 import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
@@ -213,7 +214,17 @@ export function Launchpad() {
     deleteLayoutVersion,
     closeLayoutNameDialog,
   } = layoutLibrary
-  useLayoutRequests(isLayoutLibraryOpen || selectionMode || loading, bumpLayoutToken)
+  const { preview: aiPreview, dismiss: dismissAiPreview } = useLayoutRequests(
+    isLayoutLibraryOpen ||
+      selectionMode ||
+      loading ||
+      isImportingDrop ||
+      addIconDialogOpen ||
+      isQuickImportOpen,
+    bumpLayoutToken,
+    handleBeforeLayoutLibraryOpen
+  )
+  const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
   const [layoutDrawerCollapsed, setLayoutDrawerCollapsed] = useState(false)
   const windowController = useLaunchpadWindowController({
     fetchIcons,
@@ -282,7 +293,7 @@ export function Launchpad() {
     setSelectedIconKeys,
     clearSelection,
     enterSelectionMode: handleEnterSelectionMode,
-    isInteractionLocked: isLayoutLibraryOpen,
+    isInteractionLocked: layoutLocked,
     hasSearchKeyword,
     isSearchPanelOpen: isSearchPanelVisible,
     closeSearchPanel: () => setIsSearchPanelOpen(false),
@@ -512,6 +523,11 @@ export function Launchpad() {
       if (target?.closest(SEARCH_FLOATING_MENU_SELECTOR)) return
       if (target?.closest('[data-dock-menu="true"]')) return
       if (document.querySelector('[data-folder-modal="true"]')) return
+      if (aiPreview) {
+        event.preventDefault()
+        dismissAiPreview()
+        return
+      }
       // 布局侧栏开着时，Esc 先退出预览，别顺手把启动台也关掉。
       if (isLayoutLibraryOpen) {
         event.preventDefault()
@@ -528,7 +544,9 @@ export function Launchpad() {
       window.removeEventListener('keydown', handlePageEscape)
     }
   }, [
+    aiPreview,
     cancelLayoutPreview,
+    dismissAiPreview,
     hasSearchKeyword,
     isLayoutLibraryOpen,
     isSearchPanelVisible,
@@ -576,7 +594,7 @@ export function Launchpad() {
           onPointerCancel={handleBackgroundPointerCancel}
           onPointerLeave={handleBackgroundPointerLeave}
           // 布局预览期间连启动台自己的右键菜单也不给开，避免改网格模式把预览搅乱。
-          onContextMenu={isLayoutLibraryOpen ? event => event.preventDefault() : undefined}
+          onContextMenu={layoutLocked ? event => event.preventDefault() : undefined}
           onClick={handleBackgroundClick}
         >
           <LaunchpadWindowControls
@@ -609,7 +627,13 @@ export function Launchpad() {
                 }`}
               >
                 <div className="relative min-w-0">
-                  {selectionMode ? (
+                  {aiPreview ? (
+                    <AiLayoutPreviewBar
+                      id={aiPreview.id}
+                      onDismiss={dismissAiPreview}
+                      onEdit={enterAiOrganizeMode}
+                    />
+                  ) : selectionMode ? (
                     <LaunchpadSelectionToolbar
                       count={selectedIconKeys.length}
                       onHide={handleHideSelected}
@@ -647,7 +671,7 @@ export function Launchpad() {
                 </div>
               </div>
 
-              {searchPanelSession !== null && !selectionMode ? (
+              {searchPanelSession !== null && !selectionMode && !aiPreview ? (
                 <Suspense fallback={null}>
                   <SearchPanel
                     session={searchPanelSession}
@@ -749,17 +773,18 @@ export function Launchpad() {
                 onInitialGridReady={windowController.onInitialGridReady}
                 loading={loading}
                 error={iconLoadError}
-                icons={icons}
+                icons={aiPreview?.icons ?? icons}
+                previewLayout={aiPreview?.layout}
                 onRetry={() => void fetchIcons()}
-                gridViewMode={launchpadGridViewMode}
+                gridViewMode={aiPreview?.scope ?? launchpadGridViewMode}
                 layoutResetToken={layoutResetToken}
                 sidebarCompact={isScrollSidebarCompact}
                 onToggleSidebarCompact={() => setIsScrollSidebarCompact(current => !current)}
-                importPlacementRequest={importPlacementRequest}
+                importPlacementRequest={aiPreview ? null : importPlacementRequest}
                 addIconDisabled={isImportingDrop || addIconDialogOpen}
                 onAddIcon={() => handleAddIcons()}
                 onQuickImport={() => setIsQuickImportOpen(true)}
-                interactionLocked={isLayoutLibraryOpen}
+                interactionLocked={layoutLocked}
                 paginationBottom={paginationBottom}
               />
             </div>

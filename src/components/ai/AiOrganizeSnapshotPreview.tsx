@@ -131,18 +131,11 @@ export function AiOrganizeSnapshotPreview({
   const isEditingSnapshot = isActiveSnapshot && editingSnapshotId === snapshot.id
   const canEdit = isEditingSnapshot && !previewDisabled
 
-  if (previewGroups.length === 0) {
+  if (previewGroups.length === 0 && !snapshot.websiteAdditions?.length) {
     return (
-      <div className="space-y-2">
-        {snapshot.websiteAdditions?.map(addition => (
-          <WebsiteAdditionRow key={`${addition.url}-${addition.placement}`} addition={addition} />
-        ))}
-        {snapshot.websiteAdditions?.length ? null : (
-          <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-            {translate('这次没有生成可用分组。')}
-          </p>
-        )}
-      </div>
+      <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+        {translate('这次没有生成可用分组。')}
+      </p>
     )
   }
 
@@ -153,7 +146,7 @@ export function AiOrganizeSnapshotPreview({
 
   return (
     <div className="w-full">
-      {ungroupedIconCount > 0 ? (
+      {previewGroups.length > 0 && ungroupedIconCount > 0 ? (
         <p className="mb-2.5 text-[11px] text-muted-foreground">
           {translate('未整理 {count} 个图标', { count: ungroupedIconCount })}
         </p>
@@ -248,29 +241,19 @@ export function AiOrganizeSnapshotPreview({
           {formatSessionTime(snapshot.createdAt)}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {!isActiveSnapshot ? (
+          {!isActiveSnapshot && (
+            <button
+              type="button"
+              onClick={() => onPreviewSnapshot(snapshot)}
+              disabled={previewDisabled}
+              className="rounded-button px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {translate('在启动台预览')}
+            </button>
+          )}
+          {isEditingSnapshot ? (
             <>
-              <button
-                type="button"
-                onClick={() => onPreviewSnapshot(snapshot)}
-                disabled={previewDisabled}
-                className="rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {translate('预览此版')}
-              </button>
-              <button
-                type="button"
-                onClick={() => void onInsertEditCommand(snapshot)}
-                disabled={previewDisabled}
-                title={translate('将此布局加入修改上下文')}
-                className="accent-tonal rounded px-1.5 py-0.5 transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {translate('修改布局')}
-              </button>
-            </>
-          ) : isEditingSnapshot ? (
-            <>
-              <span className="accent-foreground rounded bg-primary/10 px-1.5 py-0.5">
+              <span className="accent-foreground rounded-button bg-primary/10 px-2.5 py-1">
                 {translate('修改中')}
               </span>
               <button

@@ -77,10 +77,17 @@ export default function AiOrganizeWindow() {
         </p>
       )}
       {run?.hasPreview || run?.applying ? (
-        <div className="flex items-center justify-between gap-4 border-t border-border bg-card px-4 py-3">
-          <span className="text-xs text-muted-foreground">
-            {translate('仅预览，应用后才会修改启动台。')}
+        <div className="flex items-center gap-2 border-t border-border bg-card px-4 py-3">
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {translate('应用后才会保存布局。')}
           </span>
+          <Button
+            variant="outline"
+            disabled={!run.canApply}
+            onClick={() => panel.current?.showPreview()}
+          >
+            {translate('在启动台预览')}
+          </Button>
           <Button disabled={!run.canApply} onClick={() => panel.current?.applyPreview()}>
             {translate(run.applying ? '应用中' : '应用布局')}
           </Button>

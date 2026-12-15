@@ -4,11 +4,14 @@ import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import { loadVisibleIcons } from '../../lib/iconLibrary'
 import type { DesktopIcon, LaunchpadGridViewMode } from '../../types'
 import {
+  buildPersistedLayout,
   hydrateItems,
   readLayoutStrict,
   writePersistedLayout,
 } from '../icon-grid/services/layoutStore'
-import { writeAiOrganizeLayoutState } from './aiOrganizeLayout'
+import { prepareOrganizedLayout, writeAiOrganizeLayoutState } from './aiOrganizeLayout'
+import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
+import type { PersistedLayout } from '../icon-grid/model'
 import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
 import { placeAiWebsiteIcon } from './aiWebsitePlacement'
 import {
@@ -21,18 +24,35 @@ import {
 
 export interface LayoutRequest {
   id: string
-  action: 'list' | 'get' | 'preview' | 'validate' | 'apply' | 'restore' | 'snapshot' | 'commit'
+  action:
+    | 'list'
+    | 'get'
+    | 'preview'
+    | 'validate'
+    | 'apply'
+    | 'restore'
+    | 'snapshot'
+    | 'showPreview'
+    | 'clearPreview'
+    | 'commit'
   input: {
     cursor?: number
     limit?: number
     groups?: unknown
     planId?: string
+    previewKey?: string
     version?: string
     websites?: AiWebsiteAddition[]
   }
 }
 
 const plans = createPlanStore()
+
+export interface LaunchpadPreview {
+  scope: LaunchpadGridViewMode
+  layout: PersistedLayout
+  icons: DesktopIcon[]
+}
 
 interface Environment {
   current: () => {
@@ -41,6 +61,7 @@ interface Environment {
     icons: DesktopIcon[]
   }
   refresh: () => void
+  showPreview: (preview: LaunchpadPreview) => void
   defaultScrollGroupName: (index: number) => string
 }
 
@@ -77,6 +98,69 @@ async function readState(environment: Environment) {
 
 type State = Awaited<ReturnType<typeof readState>>
 
+interface WebsitePlacement {
+  addition: AiWebsiteAddition
+  icon: DesktopIcon
+}
+
+function organizeItems(state: State, groups: AiGroup[], placements: WebsitePlacement[]) {
+  let items = applyAiGroupsToLayout(state.items, groups)
+  let dockKeys = state.snapshot.dock.filter((key): key is string => key !== null)
+  for (const { addition, icon } of placements) {
+    const placed = placeAiWebsiteIcon(
+      items,
+      dockKeys,
+      { kind: 'icon', key: icon.id, icon },
+      addition
+    )
+    items = placed.items
+    dockKeys = placed.dockKeys
+  }
+  return {
+    viewMode: state.snapshot.scope,
+    items,
+    baselineLayout: state.layout,
+    defaultScrollGroupName: state.environment.defaultScrollGroupName,
+    dockKeys: placements.length ? dockKeys : state.snapshot.dock,
+  }
+}
+
+function buildPreview(state: State, groups: AiGroup[], websites: AiWebsiteAddition[]) {
+  const icons = [...state.icons]
+  const placements = websites.map(addition => {
+    const url = normalizeWebsiteUrl(addition.url)
+    if (!url) throw new Error(`网页地址无效：${addition.url}`)
+    let icon = findWebsiteIcon(icons, url)
+    if (!icon) {
+      icon = {
+        id: `preview-website-${icons.length}`,
+        name: addition.display_name.trim() || deriveWebsiteName(url),
+        path: url,
+        target_path: url,
+        icon_base64: '',
+        item_type: 'website',
+        origin: 'new',
+      }
+      icons.push(icon)
+    }
+    return { icon, addition }
+  })
+  const prepared = prepareOrganizedLayout(organizeItems(state, groups, placements))
+  const layout = buildPersistedLayout(
+    prepared.items,
+    prepared.slots,
+    prepared.dock,
+    prepared.pageSize,
+    prepared.columns,
+    prepared.geometryKey,
+    prepared.scrollGroups,
+    state.layout?.folderProfileId,
+    prepared.hotseat
+  )
+  if (prepared.scrollGroups) layout.scrollGroupItemsExplicit = true
+  return { scope: prepared.scope, layout, icons }
+}
+
 async function commit(state: State, groups: AiGroup[], websites: AiWebsiteAddition[] = []) {
   const created: string[] = []
   const placements = []
@@ -93,27 +177,8 @@ async function commit(state: State, groups: AiGroup[], websites: AiWebsiteAdditi
       }
       placements.push({ addition, icon })
     }
-    const baseline = state.layout
-    let items = applyAiGroupsToLayout(hydrateItems(icons, baseline?.items ?? null), groups)
-    let dockKeys = state.snapshot.dock.filter((key): key is string => key !== null)
-    for (const { addition, icon } of placements) {
-      const placed = placeAiWebsiteIcon(
-        items,
-        dockKeys,
-        { kind: 'icon', key: icon.id, icon },
-        addition
-      )
-      items = placed.items
-      dockKeys = placed.dockKeys
-    }
     requireVersion((await readState(state.environment)).snapshot, state.snapshot.version)
-    await writeAiOrganizeLayoutState({
-      viewMode: state.snapshot.scope,
-      items,
-      baselineLayout: baseline,
-      defaultScrollGroupName: state.environment.defaultScrollGroupName,
-      dockKeys: placements.length ? dockKeys : state.snapshot.dock,
-    })
+    await writeAiOrganizeLayoutState(organizeItems(state, groups, placements))
   } catch (error) {
     if (created.length) await invoke('delete_icons', { targets: created.map(id => ({ id })) })
     throw error
@@ -155,11 +220,15 @@ export async function organize({ action, input }: LayoutRequest, environment: En
     return { ok: true, action, planId: id }
   }
   requireVersion(snapshot, input.version)
-  const websites = action === 'commit' ? (input.websites ?? []) : []
+  const websites = action === 'commit' || action === 'showPreview' ? (input.websites ?? []) : []
   const groups =
     websites.length && Array.isArray(input.groups) && !input.groups.length
       ? []
       : validateGroups(input.groups, snapshot.icons)
+  if (action === 'showPreview') {
+    environment.showPreview(buildPreview(state, groups, websites))
+    return { ok: true }
+  }
   if (action === 'commit') {
     await commit(state, groups, websites)
     environment.refresh()

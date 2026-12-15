@@ -43,9 +43,9 @@ export const PROMPT_PRESETS = [
   },
   {
     id: 'refine',
-    label: '调整当前预览',
-    description: '参考已有预览继续优化。',
-    prompt: '参考当前预览继续优化：减少同类分散，修正明显不合适的归类，文件夹名称更短。',
+    label: '调整当前方案',
+    description: '参考已有方案继续优化。',
+    prompt: '参考当前方案继续优化：减少同类分散，修正明显不合适的归类，文件夹名称更短。',
   },
 ] as const
 
@@ -112,7 +112,7 @@ export const createAssistantMessageContent = (groupsCount: number, promptLabel?:
   if (groupsCount === 0) {
     return `${prefix}${translate('这次没有生成可用分组，可以换一个要求继续调整。')}`
   }
-  return `${prefix}${translate('已生成 {count} 个分组，可在下方预览并继续调整。', {
+  return `${prefix}${translate('已生成 {count} 个分组，可继续调整或在启动台预览。', {
     count: groupsCount,
   })}`
 }

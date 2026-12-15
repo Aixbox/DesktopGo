@@ -257,6 +257,31 @@ const snapshot = value =>
     ),
   })
 
+test('AI previews hydrate the visible grid without reading or persisting a layout', async context => {
+  const { icons, layout } = fixture()
+  let reads = 0
+  const grid = harness({
+    icons,
+    layout,
+    read: () => {
+      reads++
+      return null
+    },
+  })
+  context.after(() => grid.dispose())
+  grid.update({ previewLayout: layout })
+  await grid.settle()
+  assert.equal(grid.value.items.find(item => item.kind === 'folder').name, 'Work')
+  const edited = structuredClone(layout)
+  edited.items[1].name = 'New group'
+  grid.update({ previewLayout: edited })
+  grid.resize(1540, 840)
+  await grid.settle()
+  assert.equal(grid.value.items.find(item => item.kind === 'folder').name, 'New group')
+  assert.equal(reads, 0)
+  assert.deepEqual(grid.writes, [])
+})
+
 test('changing pages does not recreate layout observers or rerun page-geometry measurements', async t => {
   const h = harness()
   t.after(() => h.dispose())

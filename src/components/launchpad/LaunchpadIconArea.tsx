@@ -1,7 +1,8 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, type SyntheticEvent } from 'react'
 import { Import, Plus, RefreshCw, Wand2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import type { DesktopIcon, LaunchpadGridViewMode } from '@/types'
+import type { PersistedLayout } from '../icon-grid/model'
 import type { LaunchpadImportPlacementRequest } from '@/components/launchpad/useLaunchpadIconImportController'
 import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
 import { Button } from '@/components/ui/button'
@@ -21,6 +22,7 @@ interface LaunchpadIconAreaProps {
   onRetry: () => void
   gridViewMode: LaunchpadGridViewMode
   layoutResetToken: number
+  previewLayout?: PersistedLayout
   sidebarCompact: boolean
   onToggleSidebarCompact: () => void
   importPlacementRequest: LaunchpadImportPlacementRequest | null
@@ -44,6 +46,7 @@ export function LaunchpadIconArea({
   onRetry,
   gridViewMode,
   layoutResetToken,
+  previewLayout,
   sidebarCompact,
   onToggleSidebarCompact,
   importPlacementRequest,
@@ -54,8 +57,24 @@ export function LaunchpadIconArea({
   paginationBottom = 0,
 }: LaunchpadIconAreaProps) {
   const runningAppStates = useRunningAppStates(icons)
+  const readOnlyScroll = previewLayout && gridViewMode === 'scroll'
+  const blockEdit = (event: SyntheticEvent) => {
+    if (!(event.target as Element).closest('[data-scroll-group-target]')) event.stopPropagation()
+  }
   const iconArea = (
-    <div className="relative flex h-full min-h-0 items-center justify-center">
+    <div
+      className="relative flex h-full min-h-0 items-center justify-center"
+      onPointerDownCapture={readOnlyScroll ? event => event.stopPropagation() : undefined}
+      onClickCapture={readOnlyScroll ? blockEdit : undefined}
+      onDoubleClickCapture={readOnlyScroll ? blockEdit : undefined}
+      onKeyDownCapture={
+        readOnlyScroll
+          ? event => {
+              if (event.key !== 'Escape') blockEdit(event)
+            }
+          : undefined
+      }
+    >
       {loading ? (
         <div className="flex items-center gap-3">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-foreground/40 border-t-foreground" />
@@ -131,6 +150,8 @@ export function LaunchpadIconArea({
           }
         >
           <ScrollableIconGrid
+            key={previewLayout ? 'preview' : 'live'}
+            previewLayout={previewLayout}
             onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
@@ -150,6 +171,8 @@ export function LaunchpadIconArea({
           }
         >
           <IconGrid
+            key={previewLayout ? 'preview' : 'live'}
+            previewLayout={previewLayout}
             onInitialGridReady={onInitialGridReady}
             icons={icons}
             layoutResetToken={layoutResetToken}
