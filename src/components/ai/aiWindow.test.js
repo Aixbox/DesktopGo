@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
 import ts from 'typescript'
+import * as appearancePolicy from '../../lib/appearancePolicy.ts'
+import * as folderMaterialPolicy from '../../lib/folderMaterialPolicy.ts'
+import * as themePolicy from '../../lib/themePolicy.ts'
+import * as windowPersistent from '../../lib/windowPersistent.ts'
 
 const require = createRequire(import.meta.url)
 
@@ -62,37 +66,222 @@ test('AI opens once in an independent webview and then restores the same window'
   ])
 })
 
-test('AI shows its hidden window with the shared frame even before icons are ready', async () => {
+function windowAppearanceFixture(overrides) {
   const calls = []
+  const reads = []
+  const listeners = new Map()
+  const colors = new Map()
+  const classes = new Set()
+  const root = {
+    dataset: {},
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
+    style: {
+      setProperty: (key, value) => colors.set(key, value),
+      removeProperty: key => colors.delete(key),
+    },
+  }
+  const saved = {
+    themeMode: 'dark',
+    themeAccentColor: '#2563eb',
+    selectedForegroundTone: 'white',
+    folderMaterial: 'glass',
+    ...overrides,
+  }
+  const settings = {
+    getSetting: async key => {
+      reads.push(key)
+      return saved[key]
+    },
+  }
+  const media = {
+    matches: false,
+    addEventListener: (name, callback) => listeners.set(name, callback),
+    removeEventListener: name => listeners.delete(name),
+  }
+  const globals = {
+    document: { documentElement: root },
+    window: { matchMedia: () => media, dispatchEvent() {} },
+    CustomEvent,
+    console: { error: (...args) => calls.push(args[0]) },
+  }
+  const theme = renderModule(
+    '../../lib/theme.ts',
+    { '@/lib/settingsStore': settings, './themePolicy': themePolicy },
+    globals
+  )
+  const appearance = renderModule(
+    '../../lib/appearance.ts',
+    {
+      './settingsStore': settings,
+      './appearancePolicy': appearancePolicy,
+      './folderMaterialAppearance': renderModule(
+        '../../lib/folderMaterialAppearance.ts',
+        { './folderMaterialPolicy': folderMaterialPolicy },
+        globals
+      ),
+    },
+    globals
+  )
+  return {
+    calls,
+    reads,
+    saved,
+    media,
+    colors,
+    classes,
+    root,
+    listeners,
+    theme,
+    appearance,
+    globals,
+  }
+}
+
+function mountAiWindow(overrides = {}, isMaximized = false) {
+  const fixture = windowAppearanceFixture(overrides)
+  const { calls, classes, colors, listeners, theme, appearance, globals } = fixture
   const chat = {
     label: 'ai',
-    show: async () => calls.push('show'),
-    onFocusChanged: async () => () => {},
+    show: async () => calls.push(['show', classes.has('dark'), colors.get('--primary')]),
+    listen: async (name, callback) => {
+      listeners.set(name, callback)
+      return () => listeners.delete(name)
+    },
+    onFocusChanged: callback => chat.listen('focus', callback),
   }
-  const frame = { isMaximized: false }
-  const { default: AiOrganizeWindow } = renderModule('./AiOrganizeWindow.tsx', {
-    react: {
-      useEffect: effect => effect(),
-      useRef: current => ({ current }),
-      useState: initial => [initial, () => {}],
+  let dispose
+  const { default: AiOrganizeWindow } = renderModule(
+    './AiOrganizeWindow.tsx',
+    {
+      react: {
+        useEffect: effect => (dispose = effect()),
+        useRef: current => ({ current }),
+        useState: initial => [initial, () => {}],
+      },
+      '@tauri-apps/api/window': { getCurrentWindow: () => chat },
+      '@tauri-apps/api/core': { invoke: (command, args) => calls.push([command, args.label]) },
+      '@/lib/appearance': appearance,
+      '@/lib/i18n': { translate: text => text, useI18n() {} },
+      '@/lib/theme': theme,
+      '@/lib/windowPersistent': windowPersistent,
+      '@/stores/iconStore': {
+        useIconStore: () => ({
+          hydrateSettings: async () => {},
+          fetchIcons: () => new Promise(() => {}),
+        }),
+      },
+      '../ui/useWindowFrame': { useWindowFrame: () => ({ isMaximized }) },
+      '../ui/WindowTitlebar': { WindowTitlebar: 'header' },
     },
-    '@tauri-apps/api/window': { getCurrentWindow: () => chat },
-    '@tauri-apps/api/core': { invoke: (command, args) => calls.push([command, args.label]) },
-    '@/lib/i18n': { translate: text => text, useI18n() {} },
-    '@/stores/iconStore': {
-      useIconStore: () => ({ hydrateSettings: async () => {}, fetchIcons: async () => {} }),
-    },
-    '../ui/useWindowFrame': { useWindowFrame: () => frame },
-    '../ui/WindowTitlebar': { WindowTitlebar: 'header' },
-  })
+    globals
+  )
   const tree = AiOrganizeWindow()
+  return {
+    ...fixture,
+    tree,
+    dispose,
+    notify: (payload = {}) =>
+      listeners.get(windowPersistent.MAIN_WINDOW_APPEARANCE_SYNC_EVENT)({ payload }),
+  }
+}
+
+const settleWindow = () => new Promise(resolve => setImmediate(resolve))
+
+test('AI applies its saved colors before showing the shared frame without waiting for icons', async () => {
+  const pending = Promise.withResolvers()
+  const { tree, calls, reads, dispose } = mountAiWindow({ themeMode: pending.promise })
   assert.equal(tree.props['data-window-expanded'], false)
   assert.ok(tree.props.className.includes('settings-shell'))
   assert.equal(tree.props.children[0].props.children.type, 'header')
-  await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(calls, ['show', ['activate_window', 'ai']])
-  frame.isMaximized = true
-  assert.equal(AiOrganizeWindow().props['data-window-expanded'], true)
+  await settleWindow()
+  assert.deepEqual(calls, [])
+  pending.resolve('dark')
+  await settleWindow()
+  assert.deepEqual(calls, [
+    ['show', true, '#2563eb'],
+    ['activate_window', 'ai'],
+  ])
+  assert.ok(!reads.includes('launchpadBackgroundImage'))
+  dispose()
+  const maximized = mountAiWindow({}, true)
+  assert.equal(maximized.tree.props['data-window-expanded'], true)
+  maximized.dispose()
+  await settleWindow()
+  assert.deepEqual(maximized.calls, [])
+})
+
+test('AI still shows the saved theme if the accent cannot be loaded', async () => {
+  const view = mountAiWindow({ themeAccentColor: Promise.reject(new Error('unavailable')) })
+  await settleWindow()
+  assert.deepEqual(view.calls, [
+    'Failed to sync AI window appearance:',
+    ['show', true, undefined],
+    ['activate_window', 'ai'],
+  ])
+  view.saved.themeAccentColor = '#0f766e'
+  view.notify()
+  await settleWindow()
+  assert.equal(view.colors.get('--primary'), '#0f766e')
+  view.dispose()
+})
+
+test('AI adopts presets live, follows the system only in auto mode and refreshes on focus', async () => {
+  const view = mountAiWindow()
+  await settleWindow()
+  const { saved, media, classes, colors, listeners } = view
+  assert.ok(classes.has('dark'))
+  assert.equal(colors.get('--primary-foreground'), '#ffffff')
+  Object.assign(saved, {
+    themeMode: 'light',
+    themeAccentColor: '#facc15',
+    selectedForegroundTone: 'black',
+    folderMaterial: 'coloros',
+  })
+  view.notify()
+  await settleWindow()
+  assert.ok(!classes.has('dark'))
+  assert.equal(colors.get('--primary'), '#facc15')
+  assert.equal(colors.get('--primary-foreground'), '#111827')
+  assert.equal(view.root.dataset.folderMaterial, 'coloros')
+  media.matches = true
+  listeners.get('change')()
+  await settleWindow()
+  assert.ok(!classes.has('dark'))
+  saved.themeMode = 'system'
+  view.notify()
+  await settleWindow()
+  assert.ok(classes.has('dark'))
+  media.matches = false
+  listeners.get('change')()
+  await settleWindow()
+  assert.ok(!classes.has('dark'))
+  saved.themeMode = 'dark'
+  listeners.get('focus')({ payload: true })
+  await settleWindow()
+  assert.ok(classes.has('dark'))
+  assert.equal(view.calls.length, 2)
+  view.dispose()
+  await settleWindow()
+  assert.equal(listeners.size, 0)
+})
+
+test('AI ignores old appearance reads and icon-only updates without reopening the window', async () => {
+  const pending = Promise.withResolvers()
+  const view = mountAiWindow({ themeMode: pending.promise })
+  view.saved.themeMode = 'light'
+  view.notify()
+  await settleWindow()
+  const count = view.reads.length
+  view.notify({ iconOpacity: 0.5 })
+  pending.resolve('dark')
+  await settleWindow()
+  assert.equal(view.reads.length, count)
+  assert.ok(!view.classes.has('dark'))
+  assert.deepEqual(view.calls, [
+    ['show', false, '#2563eb'],
+    ['activate_window', 'ai'],
+  ])
+  view.dispose()
 })
 
 test('custom titlebar handles window actions without dragging buttons or menus', async () => {

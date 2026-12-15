@@ -90,15 +90,16 @@ export class BackgroundImageError extends Error {
   }
 }
 
-export function applyAppearance({
+type PanelAppearance = Pick<
+  AppearanceSettings,
+  'accentColor' | 'folderMaterial' | 'selectedForegroundTone'
+>
+
+export function applyPanelAppearance({
   accentColor,
   folderMaterial,
-  backgroundImage,
-  backgroundOverlay,
-  backgroundBlur,
-  labelTone,
   selectedForegroundTone,
-}: AppearanceSettings): void {
+}: PanelAppearance): void {
   const root = document.documentElement
   const normalizedAccent = normalizeThemeAccentColor(accentColor)
 
@@ -119,6 +120,13 @@ export function applyAppearance({
   } else {
     for (const variable of APPEARANCE_CSS_VARIABLES) root.style.removeProperty(variable)
   }
+  applyFolderMaterial(folderMaterial)
+}
+
+export function applyAppearance(appearance: AppearanceSettings): void {
+  applyPanelAppearance(appearance)
+  const { backgroundImage, backgroundOverlay, backgroundBlur, labelTone } = appearance
+  const root = document.documentElement
 
   // 图标标题颜色：黑字时把深色投影换成浅色投影，保证浅色壁纸上可读。
   const tone = labelTone ?? DEFAULT_FOREGROUND_TONE
@@ -138,36 +146,26 @@ export function applyAppearance({
     root.style.removeProperty('--launchpad-background-blur')
     delete root.dataset.launchpadBackground
   }
-  applyFolderMaterial(folderMaterial)
+}
+
+export async function getSavedPanelAppearance(): Promise<PanelAppearance> {
+  const [accentColor, folderMaterial, selectedForegroundTone] = await Promise.all([
+    getSetting('themeAccentColor'),
+    getSetting('folderMaterial'),
+    getSetting('selectedForegroundTone'),
+  ])
+  return { accentColor, folderMaterial, selectedForegroundTone }
 }
 
 export async function getSavedAppearance(): Promise<AppearanceSettings> {
-  const [
-    accentColor,
-    folderMaterial,
-    backgroundImage,
-    backgroundOverlay,
-    backgroundBlur,
-    labelTone,
-    selectedForegroundTone,
-  ] = await Promise.all([
-    getSetting('themeAccentColor'),
-    getSetting('folderMaterial'),
+  const [panel, backgroundImage, backgroundOverlay, backgroundBlur, labelTone] = await Promise.all([
+    getSavedPanelAppearance(),
     getSetting('launchpadBackgroundImage'),
     getSetting('launchpadBackgroundOverlay'),
     getSetting('launchpadBackgroundBlur'),
     getSetting('launchpadLabelTone'),
-    getSetting('selectedForegroundTone'),
   ])
-  return {
-    accentColor,
-    folderMaterial,
-    backgroundImage,
-    backgroundOverlay,
-    backgroundBlur,
-    labelTone,
-    selectedForegroundTone,
-  }
+  return { ...panel, backgroundImage, backgroundOverlay, backgroundBlur, labelTone }
 }
 
 export async function applySavedAppearance(): Promise<AppearanceSettings> {

@@ -13,16 +13,18 @@ import { installLayoutPerformanceTelemetry } from './components/icon-grid/servic
 attachConsole().catch(() => undefined)
 installLayoutPerformanceTelemetry()
 
-void initTheme().catch(e => {
-  console.error('Failed to initialize theme:', e)
-})
+if (new URLSearchParams(window.location.search).get('page') !== 'ai') {
+  void initTheme().catch(e => {
+    console.error('Failed to initialize theme:', e)
+  })
+
+  void applySavedAppearance().catch(e => {
+    console.error('Failed to initialize appearance:', e)
+  })
+}
 
 void initWindowStyle().catch(e => {
   console.error('Failed to initialize window style:', e)
-})
-
-void applySavedAppearance().catch(e => {
-  console.error('Failed to initialize appearance:', e)
 })
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(

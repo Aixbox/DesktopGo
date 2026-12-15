@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { emit } from '@tauri-apps/api/event'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
@@ -253,17 +254,12 @@ export function GeneralSettingsPanel() {
     })
   }
 
-  const syncMainWindowAppearance = useCallback(
+  const syncWindowAppearance = useCallback(
     async (payload: { iconCornerRadius?: number; iconOpacity?: number } = {}) => {
       try {
-        const mainWindow = await WebviewWindow.getByLabel('main')
-        if (!mainWindow) {
-          return
-        }
-
-        await mainWindow.emit(MAIN_WINDOW_APPEARANCE_SYNC_EVENT, payload)
+        await emit(MAIN_WINDOW_APPEARANCE_SYNC_EVENT, payload)
       } catch (error) {
-        console.error('Failed to sync main window appearance:', error)
+        console.error('Failed to sync window appearance:', error)
       }
     },
     []
@@ -271,12 +267,12 @@ export function GeneralSettingsPanel() {
 
   const handleIconCornerRadius = (value: number) => {
     setIconCornerRadius(value)
-    void syncMainWindowAppearance({ iconCornerRadius: value })
+    void syncWindowAppearance({ iconCornerRadius: value })
   }
 
   const handleIconOpacity = (value: number) => {
     setIconOpacity(value)
-    void syncMainWindowAppearance({ iconOpacity: value })
+    void syncWindowAppearance({ iconOpacity: value })
   }
 
   const handleLaunchOnStartup = async (value: boolean) => {
@@ -501,7 +497,7 @@ export function GeneralSettingsPanel() {
             />
           </SettingCard>
 
-          <AppearanceSettingsCards onAppearanceChange={syncMainWindowAppearance} />
+          <AppearanceSettingsCards onAppearanceChange={syncWindowAppearance} />
         </SettingGroup>
       </section>
 

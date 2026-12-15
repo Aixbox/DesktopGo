@@ -52,8 +52,10 @@ export async function saveTheme(mode: ThemeMode): Promise<void> {
 export async function initTheme(): Promise<() => void> {
   const mode = await getSavedTheme()
   applyTheme(mode)
+  return watchSystemTheme()
+}
 
-  // 监听系统主题偏好变化。
+export function watchSystemTheme(): () => void {
   const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
   const handleChange = () => {
     void (async () => {

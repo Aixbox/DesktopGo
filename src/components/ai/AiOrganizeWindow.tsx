@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
+import { applyPanelAppearance, getSavedPanelAppearance } from '@/lib/appearance'
 import { translate, useI18n } from '@/lib/i18n'
+import { applyTheme, getSavedTheme, watchSystemTheme } from '@/lib/theme'
+import {
+  MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
+  type MainWindowAppearanceSyncPayload,
+} from '@/lib/windowPersistent'
 import { useIconStore } from '@/stores/iconStore'
 import { Button } from '../ui/button'
 import { WindowTitlebar } from '../ui/WindowTitlebar'
@@ -20,40 +26,70 @@ export default function AiOrganizeWindow() {
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const { hydrateSettings, fetchIcons, icons, customNames } = useIconStore()
+
   useEffect(() => {
     const chat = getCurrentWindow()
     let disposed = false
-    void chat
-      .show()
-      .then(() => {
-        if (!disposed) return invoke('activate_window', { label: chat.label })
-      })
-      .catch(error => console.error('Failed to show AI window:', error))
-    return () => {
-      disposed = true
+    let shown = false
+    let appearanceRequest = 0
+    const stopWatchingTheme = watchSystemTheme()
+    const syncAppearance = async () => {
+      const request = ++appearanceRequest
+      const [mode, appearance] = await Promise.allSettled([
+        getSavedTheme(),
+        getSavedPanelAppearance(),
+      ])
+      if (disposed || request !== appearanceRequest) return
+      if (mode.status === 'fulfilled') applyTheme(mode.value)
+      else console.error('Failed to sync AI window theme:', mode.reason)
+      if (appearance.status === 'fulfilled') applyPanelAppearance(appearance.value)
+      else console.error('Failed to sync AI window appearance:', appearance.reason)
+      if (shown) return
+      shown = true
+      try {
+        await chat.show()
+        if (!disposed) await invoke('activate_window', { label: chat.label })
+      } catch (error) {
+        console.error('Failed to show AI window:', error)
+      }
     }
-  }, [])
 
-  useEffect(() => {
-    const sync = async () => {
+    const syncIcons = async () => {
       await hydrateSettings()
       await fetchIcons('ifChanged')
+      if (disposed) return
       setReady(true)
       setError('')
     }
-    void sync().catch(error => setError(String(error)))
-    const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => {
-      if (payload) void sync().catch(error => setError(String(error)))
+    const sync = () => {
+      void syncAppearance()
+      void syncIcons().catch(error => {
+        if (!disposed) setError(String(error))
+      })
+    }
+    const unlistenAppearance = chat.listen<MainWindowAppearanceSyncPayload>(
+      MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
+      ({ payload }) => {
+        if (payload?.iconCornerRadius !== undefined || payload?.iconOpacity !== undefined) return
+        void syncAppearance()
+      }
+    )
+    const unlistenFocus = chat.onFocusChanged(({ payload }) => {
+      if (payload) sync()
     })
+    sync()
     return () => {
-      void unlisten.then(dispose => dispose())
+      disposed = true
+      stopWatchingTheme()
+      void unlistenAppearance.then(dispose => dispose())
+      void unlistenFocus.then(dispose => dispose())
     }
   }, [fetchIcons, hydrateSettings])
 
   return (
     <main
       data-window-expanded={frame.isMaximized}
-      className="settings-shell flex h-full min-h-0 flex-col overflow-hidden text-foreground"
+      className="settings-shell flex h-full min-h-0 flex-col overflow-hidden text-foreground scheme-light dark:scheme-dark"
     >
       <div className="min-h-0 flex-1">
         {ready ? (
