@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-resize",
+  "description": "Allow frameless panels to start native resizing at the visible edge.",
+  "windows": ["settings", "ai", "wallpaper-viewer"],
+  "permissions": ["core:window:allow-start-resize-dragging"]
+}

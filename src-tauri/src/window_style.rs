@@ -22,7 +22,7 @@ const MAIN_WINDOW_LARGE_HEIGHT: f64 = 900.0;
 const MAIN_WINDOW_MEDIUM_WIDTH: f64 = 1280.0;
 const MAIN_WINDOW_MEDIUM_HEIGHT: f64 = 720.0;
 // 与 window-frame.css 中的留白一致，窗口尺寸额外容纳四周阴影。
-const WINDOW_SHADOW_INSET: f64 = 16.0;
+const WINDOW_SHADOW_INSET: f64 = 4.0;
 
 pub(crate) fn window_size_with_shadow(width: f64, height: f64) -> (f64, f64) {
     (
@@ -405,16 +405,28 @@ pub(crate) fn set_main_window_manual_always_on_top_enabled(state: &MainWindowSta
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_window_persistent_enabled, window_size_with_shadow};
+    use super::{resolve_window_persistent_enabled, window_size_with_shadow, WINDOW_SHADOW_INSET};
+
+    #[test]
+    fn native_frame_matches_the_visible_window_inset() {
+        let css = include_str!("../../src/styles/window-frame.css");
+        assert!(css.contains(&format!("--window-shadow-inset: {WINDOW_SHADOW_INSET}px;")));
+    }
 
     #[test]
     fn framed_window_preserves_content_size_at_supported_scales() {
-        for (content_width, content_height) in [(800.0, 600.0), (1280.0, 720.0), (1600.0, 900.0)] {
+        for (content_width, content_height) in [
+            (640.0, 760.0),
+            (800.0, 600.0),
+            (1080.0, 720.0),
+            (1280.0, 720.0),
+            (1600.0, 900.0),
+        ] {
             let (width, height) = window_size_with_shadow(content_width, content_height);
-            for scale in [1.0, 1.25, 1.5, 2.0] {
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
                 let physical_size =
                     tauri::LogicalSize::new(width, height).to_physical::<u32>(scale);
-                let shadow_span = 32.0 * scale;
+                let shadow_span = 2.0 * WINDOW_SHADOW_INSET * scale;
                 assert_eq!(
                     physical_size.width as f64 - shadow_span,
                     content_width * scale

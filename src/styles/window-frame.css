@@ -1,6 +1,6 @@
 :root {
-  --window-shadow-inset: 16px;
-  --window-edge-shadow: 0 4px 12px -3px rgb(0 0 0 / 24%), 0 0 4px rgb(0 0 0 / 12%);
+  --window-shadow-inset: 4px;
+  --window-edge-shadow: 0 1px 3px -1px rgb(0 0 0 / 24%), 0 0 2px rgb(0 0 0 / 12%);
 
   /* 窗口轮廓的连续曲率（superellipse(2)，与全局圆角体系同形）。
    * corner-shape 只作用于 border-radius 渲染、管不到 clip-path，因此轮廓的
@@ -40,7 +40,7 @@
 }
 
 :root.dark {
-  --window-edge-shadow: 0 4px 12px -3px rgb(0 0 0 / 42%), 0 0 4px rgb(0 0 0 / 24%);
+  --window-edge-shadow: 0 1px 3px -1px rgb(0 0 0 / 42%), 0 0 2px rgb(0 0 0 / 24%);
 }
 
 :root:has(
@@ -50,6 +50,15 @@
 ) {
   --window-shadow-inset: 0px;
   --window-edge-shadow: none;
+
+  .window-resize-handles {
+    display: none;
+  }
+}
+
+.window-resize-handles {
+  --resize-edge: calc(var(--window-shadow-inset) + 2px);
+  --resize-corner: calc(var(--window-shadow-inset) + 10px);
 }
 
 html,

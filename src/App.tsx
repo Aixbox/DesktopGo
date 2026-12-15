@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect } from 'react'
 import { Launchpad } from './components/Launchpad'
 import { ToastProvider } from './components/ui/toast'
 import { AppErrorBoundary } from './components/ui/app-error-boundary'
+import { WindowResizeHandles } from './components/ui/WindowResizeHandles'
 import { I18nProvider } from './lib/i18n/I18nProvider'
 
 const Settings = lazy(() =>
@@ -40,6 +41,9 @@ function App() {
     <I18nProvider>
       <ToastProvider>
         <AppErrorBoundary>
+          {(page === 'settings' || page === 'ai' || page === 'wallpaper-viewer') && (
+            <WindowResizeHandles />
+          )}
           {page === 'wallpaper-viewer' ? (
             <Suspense fallback={<div className="h-full w-full bg-black" />}>
               <WallpaperViewer />
