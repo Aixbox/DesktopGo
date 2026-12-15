@@ -1,5 +1,5 @@
 use super::endpoint;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -11,17 +11,32 @@ struct ModelPage {
     last_id: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Model {
+#[derive(Deserialize, Serialize, Debug, PartialEq)]
+pub struct Model {
     id: String,
+    #[serde(
+        default,
+        alias = "context_length",
+        alias = "max_input_tokens",
+        alias = "contextWindow",
+        skip_serializing_if = "Option::is_none"
+    )]
+    context_window: Option<usize>,
+    #[serde(
+        default,
+        alias = "max_completion_tokens",
+        alias = "maxTokens",
+        skip_serializing_if = "Option::is_none"
+    )]
+    max_output_tokens: Option<usize>,
 }
 
 impl ModelPage {
-    fn append(self, models: &mut Vec<String>, seen: &mut HashSet<String>) -> Option<String> {
-        for model in self.data {
-            let id = model.id.trim();
-            if !id.is_empty() && seen.insert(id.to_owned()) {
-                models.push(id.to_owned());
+    fn append(self, models: &mut Vec<Model>, seen: &mut HashSet<String>) -> Option<String> {
+        for mut model in self.data {
+            model.id = model.id.trim().to_owned();
+            if !model.id.is_empty() && seen.insert(model.id.clone()) {
+                models.push(model);
             }
         }
         self.last_id.filter(|id| self.has_more && !id.is_empty())
@@ -49,7 +64,7 @@ async fn fetch_page(request: reqwest::RequestBuilder) -> Result<ModelPage, Strin
     serde_json::from_slice(&bytes).map_err(|_| "接口未返回有效的模型列表。".into())
 }
 
-async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<Model>, String> {
     let anthropic = match provider {
         "openai" => false,
         "anthropic" => true,
@@ -89,7 +104,7 @@ pub async fn list_ai_models(
     provider: String,
     base_url: String,
     api_key: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Model>, String> {
     if window.label() != "settings" || api_key.trim().is_empty() {
         return Err("请在设置中填写接口地址和 API Key。".into());
     }
@@ -110,7 +125,7 @@ mod tests {
         let mut models = Vec::new();
         let mut seen = HashSet::new();
         let first: ModelPage = serde_json::from_str(
-            r#"{"data":[{"id":" org/model "},{"id":" "}],"has_more":true,"last_id":"next"}"#,
+            r#"{"data":[{"id":" org/model ","context_length":32768,"max_output_tokens":4096},{"id":" "}],"has_more":true,"last_id":"next"}"#,
         )
         .unwrap();
         assert_eq!(
@@ -122,7 +137,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(second.append(&mut models, &mut seen), None);
-        assert_eq!(models, ["org/model", "chat-v2"]);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["org/model", "chat-v2"]
+        );
+        assert_eq!(models[0].context_window, Some(32768));
+        assert_eq!(models[0].max_output_tokens, Some(4096));
         assert!(serde_json::from_str::<ModelPage>(r#"{"error":"bad request"}"#).is_err());
     }
 }
