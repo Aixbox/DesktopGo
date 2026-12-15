@@ -243,10 +243,11 @@ test('compaction of old tool pages is not repeated after a small follow-up tool'
       name: `App ${i} ${'x'.repeat(110)}`,
     })),
   }
-  const pages = Array.from({ length: 10 }, (_, index) =>
-    call('icons_list', { cursor: index * 16, limit: 16 })
-  )
-  const { data } = mock([...pages, call('icons_list', { cursor: 160, limit: 1 }), answer('done')], {
+  // Pi discards usage from responses timestamped before their request prefix.
+  // Create each response only after the preceding tool result is in the context.
+  const page = (cursor, limit) => () => call('icons_list', { cursor, limit })
+  const pages = Array.from({ length: 10 }, (_, index) => page(index * 16, 16))
+  const { data } = mock([...pages, page(160, 1), () => answer('done')], {
     snapshot: sample,
   })
   const model = { ...data.model, contextWindow: 8192, maxTokens: 2048 }
