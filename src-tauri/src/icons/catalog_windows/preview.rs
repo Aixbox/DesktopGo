@@ -178,12 +178,16 @@ fn serve(path: &str) -> Option<Response<Vec<u8>>> {
         .ok()
 }
 
+fn can_read_thumbnail(label: &str, method: &str) -> bool {
+    matches!(label, "main" | "settings" | "ai") && method == "GET"
+}
+
 pub(crate) fn protocol(
     ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
-    let allowed = matches!(ctx.webview_label(), "main" | "settings") && request.method() == "GET";
+    let allowed = can_read_thumbnail(ctx.webview_label(), request.method().as_str());
     tauri::async_runtime::spawn(async move {
         let response = if allowed {
             let _permit = DECODE_SLOTS.acquire().await;

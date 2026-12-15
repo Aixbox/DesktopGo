@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { AppWindow, FolderClosed, Globe2, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Input } from '@/components/ui/input'
@@ -47,6 +48,23 @@ interface AiFolderGridPreviewProps {
   iconByKey: Map<string, DesktopIcon>
 }
 
+function GroupIcon({ source, size }: { source?: string; size?: number }) {
+  const [failed, setFailed] = useState<string>()
+  const className = size ? 'h-full w-full min-w-0' : 'size-4 shrink-0'
+  const style = size ? { maxWidth: size, maxHeight: size } : undefined
+  return source && source !== failed ? (
+    <img
+      src={source}
+      alt=""
+      className={`${className} object-contain`}
+      style={style}
+      onError={() => setFailed(source)}
+    />
+  ) : (
+    <AppWindow aria-hidden="true" className={`${className} text-foreground/45`} style={style} />
+  )
+}
+
 function AiFolderGridPreview({ group, iconByKey }: AiFolderGridPreviewProps) {
   const layout = FOLDER_GRID_PREVIEW[group.folderSize]
   const previewKeys = group.iconKeys.slice(0, layout.visible)
@@ -55,35 +73,25 @@ function AiFolderGridPreview({ group, iconByKey }: AiFolderGridPreviewProps) {
   return (
     <div className="flex w-16 shrink-0 flex-col items-center gap-1" title={translate('文件夹预览')}>
       <div
-        className={`${DESKTOP_FOLDER_SURFACE_CLASS} grid shrink-0 place-items-center p-1.5`}
+        className="relative isolate grid shrink-0 place-items-center p-1.5"
         style={{
           width: `${layout.width}px`,
           height: `${layout.height}px`,
-          borderRadius: scaledRadius(14),
           gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`,
           gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))`,
           gap: '3px',
         }}
         aria-hidden="true"
       >
-        {previewKeys.map(key => {
-          const icon = iconByKey.get(key)
-          return icon?.icon_base64 ? (
-            <img
-              key={key}
-              src={icon.icon_base64}
-              alt=""
-              className="h-full w-full min-w-0 object-contain"
-              style={{ maxWidth: `${layout.iconSize}px`, maxHeight: `${layout.iconSize}px` }}
-            />
-          ) : (
-            <AppWindow
-              key={key}
-              className="h-full w-full text-foreground/45"
-              style={{ maxWidth: `${layout.iconSize}px`, maxHeight: `${layout.iconSize}px` }}
-            />
-          )
-        })}
+        <div className="pointer-events-none absolute inset-0 -z-10">
+          <div
+            className={DESKTOP_FOLDER_SURFACE_CLASS}
+            style={{ borderRadius: scaledRadius(14) }}
+          />
+        </div>
+        {previewKeys.map(key => (
+          <GroupIcon key={key} source={iconByKey.get(key)?.icon_base64} size={layout.iconSize} />
+        ))}
       </div>
       <span className="text-[10px] leading-3 text-muted-foreground">
         {group.folderSize}
@@ -200,15 +208,7 @@ export function AiOrganizeSnapshotPreview({
                         title={resolveIconName(key)}
                         className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs text-foreground/85 transition-colors hover:bg-accent"
                       >
-                        {icon?.icon_base64 ? (
-                          <img
-                            src={icon.icon_base64}
-                            alt=""
-                            className="h-4 w-4 shrink-0 object-contain"
-                          />
-                        ) : (
-                          <AppWindow className="h-4 w-4 shrink-0 text-foreground/45" />
-                        )}
+                        <GroupIcon source={icon?.icon_base64} />
                         <span className="min-w-0 truncate">{resolveIconName(key)}</span>
                         {canEdit ? (
                           <button
@@ -277,7 +277,7 @@ export function AiOrganizeSnapshotPreview({
                 type="button"
                 onClick={() => onExitEditSnapshot(snapshot.id)}
                 disabled={previewDisabled}
-                className="rounded px-1.5 py-0.5 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-button px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {translate('退出修改')}
               </button>
@@ -288,7 +288,7 @@ export function AiOrganizeSnapshotPreview({
               onClick={() => void onInsertEditCommand(snapshot)}
               disabled={previewDisabled}
               title={translate('将此布局加入修改上下文')}
-              className="accent-tonal rounded px-1.5 py-0.5 transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
+              className="accent-tonal rounded-button px-2.5 py-1 font-medium transition-colors hover:bg-primary/15 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {translate('修改布局')}
             </button>

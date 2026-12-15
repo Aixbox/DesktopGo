@@ -186,6 +186,56 @@ test('AI header opens the model configuration directly without returning to the 
   ])
 })
 
+test('AI group and folder artwork use the local thumbnail and recover from missing images', () => {
+  let failed
+  const { AiOrganizeSnapshotPreview } = renderModule('./AiOrganizeSnapshotPreview.tsx', {
+    react: { useState: () => [failed, value => (failed = value)] },
+    'lucide-react': { AppWindow: 'fallback', FolderClosed: 'folder' },
+    '@/components/icon-grid/views/folderVisualPolicy': {
+      scaledRadius: value => value,
+      DESKTOP_FOLDER_SURFACE_CLASS: 'folder-icon-surface',
+    },
+    './aiOrganizePanelModel': { formatSessionTime: () => '' },
+  })
+  const source = 'http://dgoicon.localhost/one/48'
+  const tree = AiOrganizeSnapshotPreview({
+    snapshot: { id: 'plan' },
+    activeSnapshotId: 'plan',
+    groups: [{ id: 'group', folderSize: '1x1', folderName: 'Tools', iconKeys: ['one', 'two'] }],
+    iconByKey: new Map([['one', { icon_base64: source }]]),
+    resolveIconName: key => key,
+  })
+  const images = []
+  let hasMaterial = false
+  let hasEditAction = false
+  const collect = element => {
+    if (Array.isArray(element)) return element.forEach(collect)
+    if (!element?.props) return
+    if (element.props.className?.includes('folder-icon-surface')) {
+      hasMaterial = true
+      assert.equal(element.props.children, undefined)
+    }
+    if (element.type === 'button' && element.props.children === '修改布局') {
+      hasEditAction = true
+      assert.match(element.props.className, /rounded-button/)
+    }
+    if (element.props.source === source) images.push(element)
+    else if (typeof element.type === 'function') collect(element.type(element.props))
+    else collect(element.props.children)
+  }
+  collect(tree)
+  assert.ok(hasMaterial && hasEditAction)
+  assert.equal(images.length, 2)
+  for (const { type: render, props } of images) {
+    failed = undefined
+    const image = render(props)
+    assert.equal(image.props.src, source)
+    image.props.onError()
+    assert.equal(render(props).type, 'fallback')
+    assert.equal(render({ ...props, source: `${source}?v=2` }).type, 'img')
+  }
+})
+
 test('settings only requests CLI installation on an explicit click', async () => {
   const calls = []
   const state = []

@@ -1,6 +1,15 @@
 use super::*;
 use crate::imported_files::tests::TestDirectory;
 
+#[test]
+fn icon_consumers_can_read_but_not_modify_thumbnails() {
+    for label in ["main", "settings", "ai"] {
+        assert!(can_read_thumbnail(label, "GET"));
+        assert!(!can_read_thumbnail(label, "POST"));
+    }
+    assert!(!can_read_thumbnail("wallpaper-viewer", "GET"));
+}
+
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut out = Cursor::new(Vec::new());
     image::DynamicImage::new_rgba8(width, height)
