@@ -16,8 +16,14 @@ pub struct PiRequest {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum PiChunk {
-    Head { status: u16, mime: String },
-    Data { bytes: Vec<u8> },
+    Head {
+        status: u16,
+        mime: String,
+        headers: std::collections::BTreeMap<String, String>,
+    },
+    Data {
+        bytes: Vec<u8>,
+    },
     End,
 }
 
@@ -33,8 +39,8 @@ impl PiRequest {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(timeout)
+            // Reset the idle deadline on each chunk; a healthy stream may run for minutes.
             .read_timeout(timeout)
-            .timeout(Duration::from_secs(300))
             .build()
             .map_err(|error| error.to_string())?;
         let mut post = client
@@ -72,6 +78,13 @@ async fn stream(request: PiRequest, channel: Channel<PiChunk>) -> Result<(), Str
     send(PiChunk::Head {
         status: response.status().as_u16(),
         mime,
+        headers: ["retry-after", "retry-after-ms", "x-should-retry"]
+            .into_iter()
+            .filter_map(|name| {
+                let value = response.headers().get(name)?.to_str().ok()?;
+                Some((name.to_owned(), value.to_owned()))
+            })
+            .collect(),
     })?;
     while let Some(bytes) = response
         .chunk()

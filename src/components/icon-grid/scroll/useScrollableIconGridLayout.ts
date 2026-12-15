@@ -38,6 +38,7 @@ import {
   shouldResetPersistedLayoutCache,
 } from '../domain/layoutHydrationPolicy'
 import {
+  buildPersistedLayout,
   hydrateDockKeys,
   hydrateLayout,
   readLayoutStrict,
@@ -64,6 +65,7 @@ interface UseScrollableIconGridLayoutParams {
   icons: DesktopIcon[]
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  onPreviewChange?: (layout: PersistedLayout) => void
   importPlacementRequest?: ScrollImportPlacementRequest | null
   dockEnabled: boolean
   launchpadGridViewMode: 'paged' | 'scroll'
@@ -80,6 +82,7 @@ export function useScrollableIconGridLayout({
   icons,
   layoutResetToken,
   previewLayout,
+  onPreviewChange,
   importPlacementRequest,
   dockEnabled,
   launchpadGridViewMode,
@@ -342,7 +345,6 @@ export function useScrollableIconGridLayout({
     dockKeysRef.current = dockKeys
     hotseatEntriesRef.current = hotseatEntries
     scrollGroupsRef.current = scrollGroups
-    if (previewLayout) return
     if (!hydratedRef.current || !layoutBaselineRef.current || hydrationBlockedRef.current) return
     const layoutDimensions = layoutDimensionsTracker.read()
     if (layoutDimensions.pageSize === 1 && layoutDimensions.columns === 1) return
@@ -350,6 +352,23 @@ export function useScrollableIconGridLayout({
       launchpadGridViewMode === 'scroll'
         ? geometryKey
         : (lockedGeometryRef.current?.key ?? geometryKey)
+    if (previewLayout) {
+      onPreviewChange?.({
+        ...buildPersistedLayout(
+          items,
+          outerSlots,
+          dockKeys,
+          layoutDimensions.pageSize,
+          layoutDimensions.columns,
+          nextGeometryKey,
+          scrollGroups,
+          persistedFolderProfileIdRef.current,
+          hotseatEntries
+        ),
+        scrollGroupItemsExplicit: true,
+      })
+      return
+    }
     layoutWriteQueueRef.current = layoutWriteQueueRef.current
       .then(() =>
         writeLayout(
@@ -374,6 +393,7 @@ export function useScrollableIconGridLayout({
     launchpadGridViewMode,
     layoutDimensionsTracker,
     outerSlots,
+    onPreviewChange,
     previewLayout,
     scrollGroups,
   ])

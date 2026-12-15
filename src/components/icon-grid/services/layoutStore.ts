@@ -793,10 +793,11 @@ export const applyLayoutPayload = async (
 export const writePersistedLayout = async (
   layout: PersistedLayout | null,
   scope: LaunchpadLayoutScope = 'paged',
-  expectedRevision?: number
+  expectedRevision?: number,
+  recordSnapshot = !layout
 ) => {
   const restored = layout ?? { items: [], slots: [], dockKeys: [] }
-  return writePersistedLayoutSnapshot(restored, scope, !layout, expectedRevision)
+  return writePersistedLayoutSnapshot(restored, scope, recordSnapshot, expectedRevision)
 }
 
 export const resetLaunchpadLayout = async () => {

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { CliInstallCard } from './CliInstallCard'
 import { AiModelField } from './AiModelField'
+import { AiModelLimits } from './AiModelLimits'
+import { agentSystemPrompt } from '../ai/agentPrompt'
+import { resolveModelProfile } from '../../lib/aiModelProfile'
 import { useAiModelDiscovery } from './useAiModelDiscovery'
 import { ShieldCheck } from 'lucide-react'
 import { translate, useI18n } from '@/lib/i18n'
@@ -64,6 +67,8 @@ export function AiSettingsPanel() {
       provider,
       model: '',
       modelOptions: [],
+      modelMetadata: {},
+      limits: {},
       baseUrl:
         current.baseUrl.trim() === getDefaultAiBaseUrl(current.provider)
           ? getDefaultAiBaseUrl(provider)
@@ -173,7 +178,13 @@ export function AiSettingsPanel() {
               value={config.baseUrl}
               onChange={event => {
                 const baseUrl = event.target.value
-                setConfig(current => ({ ...current, baseUrl, modelOptions: [] }))
+                setConfig(current => ({
+                  ...current,
+                  baseUrl,
+                  modelOptions: [],
+                  limits: {},
+                  modelMetadata: {},
+                }))
               }}
               placeholder={
                 config.provider === 'anthropic'
@@ -254,6 +265,10 @@ export function AiSettingsPanel() {
             {...discovery}
           />
 
+          <AiModelLimits
+            config={config}
+            onChange={patch => setConfig(current => ({ ...current, ...patch }))}
+          />
           <div data-setting-id="ai-custom-prompt" className="space-y-1.5">
             <label className="text-xs font-medium text-foreground/80">
               {translate('自定义分类提示词（可选）')}
@@ -265,6 +280,17 @@ export function AiSettingsPanel() {
               rows={3}
               className={textareaBaseClassName}
             />
+            <details className="text-xs leading-5 text-muted-foreground">
+              <summary className="w-fit cursor-pointer font-medium hover:text-foreground">
+                {translate('查看系统提示词')}
+              </summary>
+              <p className="mt-1">
+                {translate('包含当前模型的内置规则和自定义提示词。编辑草稿时会追加本轮任务说明。')}
+              </p>
+              <pre className="mt-2 max-h-64 select-text overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-sans text-foreground">
+                {agentSystemPrompt(resolveModelProfile(config).contextWindow, config.customPrompt)}
+              </pre>
+            </details>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -302,7 +328,7 @@ export function AiSettingsPanel() {
             <p className="text-sm font-medium text-foreground">{translate('安全提示')}</p>
             <p className="text-xs leading-5 text-muted-foreground">
               {translate(
-                'API Key 以明文保存在本地配置文件中，请勿在不信任的设备上填写。整理时仅向模型发送图标名称、目标程序名和类型，不会上传完整文件路径。'
+                'API Key 以明文保存在本地配置文件中。整理时可向模型发送图标名称、位置、分组和整理偏好，不发送完整文件路径。'
               )}
             </p>
           </div>

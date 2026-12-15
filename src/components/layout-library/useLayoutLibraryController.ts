@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import type { PersistedLayout } from '../icon-grid/model'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
 import {
@@ -29,7 +30,7 @@ interface UseLayoutLibraryControllerOptions {
 }
 
 /**
- * 布局抽屉的预览会话：打开时记下当前布局原串，应用就保留预览结果，取消则写回原串。
+ * 预览和拖动只更新内存草稿，确认应用时才写入当前布局。
  */
 export function useLayoutLibraryController({
   currentGeometryKey,
@@ -44,6 +45,19 @@ export function useLayoutLibraryController({
   const [refreshToken, setRefreshToken] = useState(0)
   const [nameDialog, setNameDialog] = useState<LayoutNameDialogState | null>(null)
   const baselineRef = useRef<string | null>(null)
+  const [previewLayout, setPreviewLayout] = useState<PersistedLayout>()
+  const editedLayout = useRef<PersistedLayout | null>(null)
+  const generation = useRef(0)
+  const applying = useRef(false)
+  const editPreview = useCallback((layout: PersistedLayout) => {
+    editedLayout.current = layout
+  }, [])
+  const clearPreview = useCallback(() => {
+    generation.current++
+    setPreviewId(null)
+    setPreviewLayout(undefined)
+    editedLayout.current = null
+  }, [])
 
   const reportError = useCallback(
     (message: string, error: unknown) => {
@@ -70,7 +84,7 @@ export function useLayoutLibraryController({
   const openLibrary = useCallback(async () => {
     if (!canEnter()) return
     onBeforeOpen()
-    setPreviewId(null)
+    clearPreview()
     setLayoutHistoryPaused(true)
     try {
       const { readLayoutPayload } = await import('@/components/icon-grid/services/layoutStore')
@@ -80,42 +94,60 @@ export function useLayoutLibraryController({
       baselineRef.current = null
     }
     setIsOpen(true)
-  }, [canEnter, onBeforeOpen])
+  }, [canEnter, clearPreview, onBeforeOpen])
 
   const previewVersion = useCallback(
     async (version: LayoutVersionMeta) => {
-      // 点已经预览中的那条不必重写一遍库，省掉一次无谓的重新水合。
+      if (applying.current) return
+      const token = ++generation.current
       if (version.id === previewId) return
       try {
         const detail = await getLayoutVersion(version.id)
         if (!detail) throw new Error(translate('布局已不存在'))
-        const { applyLayoutPayload } = await import('@/components/icon-grid/services/layoutStore')
-        await applyLayoutPayload(
+        const { parsePersistedLayoutStrict } =
+          await import('@/components/icon-grid/services/layoutStore')
+        if (token !== generation.current) return
+        const layout = parsePersistedLayoutStrict(
           prepareLayoutPayloadForApply(detail.payload, currentGeometryKey),
           'paged'
         )
+        editedLayout.current = layout
+        setPreviewLayout(layout)
         setPreviewId(version.id)
-        bumpLayoutToken()
-        await fetchIcons()
       } catch (error) {
-        reportError(translate('预览布局失败'), error)
+        if (token === generation.current) reportError(translate('预览布局失败'), error)
       }
     },
-    [bumpLayoutToken, currentGeometryKey, fetchIcons, previewId, reportError]
+    [currentGeometryKey, previewId, reportError]
   )
 
   const finish = useCallback(() => {
     baselineRef.current = null
-    setPreviewId(null)
+    clearPreview()
     setIsOpen(false)
     setLayoutHistoryPaused(false)
-  }, [])
+  }, [clearPreview])
 
   const applyPreview = useCallback(async () => {
     const baseline = baselineRef.current
-    const appliedId = previewId
-    finish()
-    if (!appliedId) return
+    const layout = editedLayout.current
+    if (!layout || applying.current || document.querySelector('[data-icon-dragging="true"]')) return
+    applying.current = true
+    generation.current++
+    try {
+      const { writePersistedLayout, parsePersistedLayoutStrict } =
+        await import('@/components/icon-grid/services/layoutStore')
+      const revision = baseline ? parsePersistedLayoutStrict(baseline, 'paged').revision : 0
+      await writePersistedLayout(layout, 'paged', revision ?? 0)
+      finish()
+      bumpLayoutToken()
+      void fetchIcons().catch(error => console.error('Failed to refresh icons:', error))
+    } catch (error) {
+      reportError(translate('应用布局失败'), error)
+      return
+    } finally {
+      applying.current = false
+    }
 
     // 应用前补一条快照：误点应用还能从历史里找回应用前的样子。
     if (baseline) {
@@ -127,34 +159,11 @@ export function useLayoutLibraryController({
       }
     }
     toast.success(translate('已应用布局。'), { key: 'layout-library', title: translate('布局') })
-  }, [finish, previewId, toast])
+  }, [bumpLayoutToken, fetchIcons, finish, reportError, toast])
 
-  /**
-   * 把网格写回打开抽屉时记下的原样；不动抽屉的开关状态。
-   * 原串显式传入：`finish()` 会清空 baselineRef，靠调用方在关抽屉前先取出来。
-   */
-  const restoreBaselineLayout = useCallback(
-    async (baseline: string | null) => {
-      if (baseline === null) return
-      try {
-        const { applyLayoutPayload } = await import('@/components/icon-grid/services/layoutStore')
-        await applyLayoutPayload(baseline, 'paged')
-        bumpLayoutToken()
-        await fetchIcons()
-      } catch (error) {
-        reportError(translate('恢复原布局失败'), error)
-      }
-    },
-    [bumpLayoutToken, fetchIcons, reportError]
-  )
-
-  const cancelPreview = useCallback(async () => {
-    const hadPreview = previewId !== null
-    const baseline = baselineRef.current
-    finish()
-    if (!hadPreview) return
-    await restoreBaselineLayout(baseline)
-  }, [finish, previewId, restoreBaselineLayout])
+  const cancelPreview = useCallback(() => {
+    if (!applying.current) finish()
+  }, [finish])
 
   // 预览期间启动台失焦（用户切走 / 窗口被隐藏）：把预览收掉。
   // 不然快照暂停会一直挂在那里，之后所有布局改动都不会进历史。
@@ -237,13 +246,7 @@ export function useLayoutLibraryController({
       if (!window.confirm(translate('确定删除布局「{name}」吗？', { name: label }))) return
       try {
         await deleteLayoutVersion(version.id)
-        // 删掉的正是当前预览的那份：预览对象没了，网格写回打开抽屉时的原样，
-        // 但抽屉留着（用户可能接着删/选别的），所以不走 cancelPreview。
-        if (version.id === previewId) {
-          const baseline = baselineRef.current
-          setPreviewId(null)
-          await restoreBaselineLayout(baseline)
-        }
+        if (version.id === previewId) clearPreview()
         setRefreshToken(current => current + 1)
         toast.success(translate('已删除布局「{name}」。', { name: label }), {
           key: 'layout-library',
@@ -253,7 +256,7 @@ export function useLayoutLibraryController({
         reportError(translate('删除布局失败'), error)
       }
     },
-    [previewId, reportError, restoreBaselineLayout, toast]
+    [clearPreview, previewId, reportError, toast]
   )
 
   const openNameDialog = useCallback(() => {
@@ -275,6 +278,8 @@ export function useLayoutLibraryController({
   return {
     isLayoutLibraryOpen: isOpen,
     layoutPreviewId: previewId,
+    previewLayout,
+    editPreview,
     layoutVersionsRefreshToken: refreshToken,
     layoutNameDialog: nameDialog,
     openLayoutLibrary: openLibrary,

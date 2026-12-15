@@ -3,14 +3,15 @@ import { ChatAssistantAvatar, ChatMessageBody } from './ChatLoader'
 
 interface ChatMessageUserProps {
   children: ReactNode
+  turnId?: string
 }
 
 /**
  * HeroUI ChatMessage.User 风格：右侧主色调气泡，无头像。
  */
-export function ChatMessageUser({ children }: ChatMessageUserProps) {
+export function ChatMessageUser({ children, turnId }: ChatMessageUserProps) {
   return (
-    <div className="group flex justify-end">
+    <div data-ai-turn={turnId} className="group flex justify-end">
       <div className="flex max-w-[92%] flex-col items-end">
         <div className="rounded-2xl rounded-br-md border border-primary/25 bg-primary/12 px-3.5 py-2 text-sm leading-5 text-foreground">
           {children}

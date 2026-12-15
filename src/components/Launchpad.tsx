@@ -214,7 +214,11 @@ export function Launchpad() {
     deleteLayoutVersion,
     closeLayoutNameDialog,
   } = layoutLibrary
-  const { preview: aiPreview, dismiss: dismissAiPreview } = useLayoutRequests(
+  const {
+    preview: aiPreview,
+    editPreview,
+    dismiss: dismissAiPreview,
+  } = useLayoutRequests(
     isLayoutLibraryOpen ||
       selectionMode ||
       loading ||
@@ -225,6 +229,7 @@ export function Launchpad() {
     handleBeforeLayoutLibraryOpen
   )
   const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
+  const previewLayout = aiPreview?.layout ?? layoutLibrary.previewLayout
   const [layoutDrawerCollapsed, setLayoutDrawerCollapsed] = useState(false)
   const windowController = useLaunchpadWindowController({
     fetchIcons,
@@ -519,7 +524,7 @@ export function Launchpad() {
         target?.isContentEditable === true
 
       if (isEditable) return
-      if (target?.closest('[data-search-placeholder]')) return
+      if (!aiPreview && target?.closest('[data-search-placeholder]')) return
       if (target?.closest(SEARCH_FLOATING_MENU_SELECTOR)) return
       if (target?.closest('[data-dock-menu="true"]')) return
       if (document.querySelector('[data-folder-modal="true"]')) return
@@ -771,20 +776,21 @@ export function Launchpad() {
 
               <LaunchpadIconArea
                 onInitialGridReady={windowController.onInitialGridReady}
-                loading={loading}
+                loading={loading && !previewLayout}
                 error={iconLoadError}
                 icons={aiPreview?.icons ?? icons}
-                previewLayout={aiPreview?.layout}
+                previewLayout={previewLayout}
+                onPreviewChange={aiPreview ? editPreview : layoutLibrary.editPreview}
                 onRetry={() => void fetchIcons()}
                 gridViewMode={aiPreview?.scope ?? launchpadGridViewMode}
                 layoutResetToken={layoutResetToken}
                 sidebarCompact={isScrollSidebarCompact}
                 onToggleSidebarCompact={() => setIsScrollSidebarCompact(current => !current)}
-                importPlacementRequest={aiPreview ? null : importPlacementRequest}
+                importPlacementRequest={previewLayout ? null : importPlacementRequest}
                 addIconDisabled={isImportingDrop || addIconDialogOpen}
                 onAddIcon={() => handleAddIcons()}
                 onQuickImport={() => setIsQuickImportOpen(true)}
-                interactionLocked={layoutLocked}
+                interactionLocked={isLayoutLibraryOpen && !previewLayout}
                 paginationBottom={paginationBottom}
               />
             </div>

@@ -5,9 +5,13 @@ import {
   createModels,
   fauxAssistantMessage,
   fauxProvider,
+  fauxText,
+  fauxThinking,
   fauxToolCall,
 } from '@earendil-works/pi-ai'
 import { executePiAgent } from './piAgent.ts'
+import { createAiReplyStream } from './aiReplyStream.ts'
+import { loadAiOrganizeSessions, saveAiOrganizeSessions } from '../../lib/aiOrganizeSessions.ts'
 import { piConnection } from './piTransport.ts'
 import { createPlanStore, listIcons, validateGroups } from './organizePlan.ts'
 
@@ -75,6 +79,130 @@ test('Pi can propose a website without creating a real shortcut', async () => {
   assert.equal(result.website_additions[0].url, 'https://example.org/')
   assert.equal(result.website_additions[0].placement, 'dock')
   assert.deepEqual(result.leftover, [])
+})
+
+test('failed organize_icons keeps its arguments and reason after later calls, retry and reload', async t => {
+  globalThis.window = { crypto: globalThis.crypto }
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  let raw
+  mockIPC((command, args) => {
+    if (command === 'set_layout_payload') raw = args.payload
+    else return raw
+  })
+  const invalid = { groups: [{ ...group, icon_keys: ['id0', 'id0'] }] }
+  const { run } = makeRun([
+    call('organize_icons', invalid),
+    ...Array.from({ length: 14 }, (_, cursor) => call('icons_list', { cursor, limit: 1 })),
+    call('organize_icons', { groups: [group] }),
+    fauxAssistantMessage('完成'),
+  ])
+  const stream = createAiReplyStream(() => {})
+  const result = await executePiAgent({ ...run, emit: stream.push })
+  const message = {
+    id: 'm',
+    role: 'assistant',
+    content: result.content,
+    status: 'success',
+    ...stream.finish(),
+  }
+  const legacy = {
+    ...message,
+    id: 'old',
+    parts: undefined,
+    toolCalls: message.parts.filter(part => part.type === 'tool').map(part => part.record),
+  }
+  await saveAiOrganizeSessions([
+    { id: 's', title: 'test', messages: [message, legacy], snapshots: [] },
+  ])
+  const [restored] = await loadAiOrganizeSessions()
+  for (const failure of [restored.messages[0].parts[0].record, restored.messages[1].toolCalls[0]]) {
+    assert.equal(failure.name, 'organize_icons')
+    assert.equal(failure.state, 'error')
+    assert.deepEqual(JSON.parse(failure.argsText), invalid)
+    assert.match(JSON.parse(failure.resultText).error, /Duplicate icon/)
+  }
+  assert.equal(restored.messages[0].parts.at(-2).record.state, 'success')
+})
+
+test('classification shows tool progress and preserves the text around tools without leaking arguments', async () => {
+  const { run } = makeRun([
+    fauxAssistantMessage(
+      [fauxText('正在分组'), fauxToolCall('organize_icons', { groups: [group] })],
+      { stopReason: 'toolUse' }
+    ),
+    fauxAssistantMessage([fauxThinking('核对分组'), fauxText('请确认')]),
+  ])
+  const frames = []
+  const stream = createAiReplyStream(reply => frames.push(reply))
+  const result = await executePiAgent({ ...run, requireGroups: true, emit: stream.push })
+  assert.ok(
+    frames.some(
+      frame =>
+        frame.active === 'tool' && frame.answer === '正在分组' && !frame.parts[1].record.resultText
+    )
+  )
+  assert.equal(result.content, '正在分组\n\n请确认')
+  assert.equal(stream.answer(), result.content)
+  const saved = stream.finish()
+  assert.deepEqual(
+    saved.parts.map(part => (part.type === 'tool' ? part.record.name : part.text.trim())),
+    ['正在分组', 'organize_icons', '核对分组', '请确认']
+  )
+  assert.match(saved.parts[1].record.resultText, /folders/)
+})
+
+test('publishes actual SSE reasoning and answer before the request ends', async () => {
+  let send
+  const frames = []
+  const firstAnswer = Promise.withResolvers()
+  const stream = createAiReplyStream(reply => {
+    frames.push(reply)
+    if (reply.answer) firstAnswer.resolve()
+  })
+  const { run } = makeRun([])
+  const connection = piConnection({ ...config, reasoningEffort: 'medium' }, async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        send = (delta, finish_reason = null) => {
+          const event = { id: 'sse', model: 'demo', choices: [{ index: 0, delta, finish_reason }] }
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+          if (finish_reason) controller.close()
+        }
+        send({ role: 'assistant', reasoning_content: '先核对' })
+        send({ content: '第一段' })
+      },
+    })
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const pending = executePiAgent({ ...run, ...connection, emit: stream.push })
+  await Promise.race([pending, firstAnswer.promise])
+  assert.deepEqual(frames[0].parts, [{ type: 'reasoning', text: '先核对' }])
+  assert.equal(frames.at(-1).answer, '第一段')
+  assert.equal(frames.at(-1).active, 'answer')
+  send({ content: '第二段' })
+  send({}, 'stop')
+  assert.equal((await pending).content, '第一段第二段')
+  assert.equal(stream.finish().parts[0].text, '先核对')
+})
+
+test('cancelling keeps buffered tokens and clears the pending timer before retry', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const frames = []
+  const stream = createAiReplyStream(reply => frames.push(reply))
+  stream.push({ phase: 'token', token: 'A' })
+  stream.push({ phase: 'token', token: 'B' })
+  assert.equal(stream.answer(), 'AB')
+  stream.finish()
+  stream.reset()
+  stream.push({ phase: 'token', token: 'C' })
+  t.mock.timers.tick(100)
+  assert.deepEqual(
+    frames.map(frame => frame.answer),
+    ['A', '', 'C']
+  )
 })
 
 test('Pi consumes a native SSE response split inside UTF-8 text', async context => {
@@ -153,6 +281,8 @@ for (const [provider, compatibleProtocol, endpoint] of [
 ]) {
   test(`Pi sends native tool schemas and streaming requests to ${endpoint}`, async () => {
     const { run } = makeRun([])
+    run.config = { ...config, customPrompt: '音乐工具单独归类。' }
+    run.snapshotId = 'editable-draft'
     let request
     const connection = piConnection(
       { ...config, provider, compatibleProtocol },
@@ -168,9 +298,31 @@ for (const [provider, compatibleProtocol, endpoint] of [
     assert.equal(new URL(request.url).pathname, endpoint)
     const body = await request.json()
     assert.equal(body.stream, true)
-    assert.deepEqual(
-      body.tools.map(tool => tool.name ?? tool.function.name),
-      ['icons_list', 'organize_icons', 'add_website_icon']
+    const prompt = JSON.stringify(body.system ?? body.instructions ?? body.messages ?? body.input)
+    assert.match(prompt, /默认智能排版/)
+    assert.match(prompt, /folders_only/)
+    assert.match(prompt, /home.foldersOnly/)
+    assert.match(prompt, /音乐工具单独归类。/)
+    assert.match(prompt, /当前有未应用的布局/)
+    const names = body.tools.map(tool => tool.name ?? tool.function.name)
+    const arrange = body.tools.find(tool => (tool.name ?? tool.function?.name) === 'arrange_layout')
+    assert.match(
+      JSON.stringify(arrange.input_schema ?? arrange.parameters ?? arrange.function?.parameters),
+      /zones.*folders_only.*balanced/
     )
+    for (const name of [
+      'icons_list',
+      'search_icons',
+      'organize_icons',
+      'get_current_draft',
+      'move_icons',
+      'move_folder',
+      'merge_folders',
+      'compact_layout',
+      'arrange_layout',
+      'add_website_icon',
+    ])
+      assert.ok(names.includes(name))
+    assert.ok(!names.includes('commit'))
   })
 }

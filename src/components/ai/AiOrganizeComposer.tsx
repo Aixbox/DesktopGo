@@ -11,6 +11,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronDown, Gauge, SendHorizontal, Sparkles, Square, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { AiModelList } from './AiModelList'
+import { AiInspector, type InspectorProps } from './AiInspector'
 import {
   AI_REASONING_EFFORTS,
   getAiModelOptions,
@@ -25,7 +26,8 @@ import {
   type QueuedAiPrompt,
 } from './aiOrganizePanelModel'
 
-interface AiOrganizeComposerProps {
+interface AiOrganizeComposerProps extends InspectorProps {
+  onResumeQueue: () => void
   phase: AiOrganizePhase
   sessionsLoaded: boolean
   composerRef: MutableRefObject<HTMLTextAreaElement | null>
@@ -66,6 +68,12 @@ export function AiOrganizeComposer({
   presetsMenuRef,
   queuedPrompts,
   clearQueuedPrompts,
+  onResumeQueue,
+  inspector,
+  setInspector,
+  session,
+  usage,
+  onLocalCommand,
   aiConfig,
   onUpdateAiConfig,
   onComposerKeyDown,
@@ -151,6 +159,11 @@ export function AiOrganizeComposer({
                 (queuedPrompts[0].command ? getComposerCommandLabel() : queuedPrompts[0].prompt),
             })}
           </span>
+          {phase !== 'loading' && (
+            <button type="button" className="shrink-0 hover:underline" onClick={onResumeQueue}>
+              {translate('继续执行')}
+            </button>
+          )}
           <button
             type="button"
             onClick={clearQueuedPrompts}
@@ -170,7 +183,7 @@ export function AiOrganizeComposer({
           placeholder={
             phase === 'loading'
               ? translate('可以继续输入，发送后会排队执行')
-              : translate('输入对话；需要整理时先点击下方整理图标')
+              : translate('输入消息，或用 /usage 查看上下文与用量')
           }
           aria-label={translate('输入整理要求')}
           rows={3}
@@ -273,7 +286,7 @@ export function AiOrganizeComposer({
               </AnimatePresence>
             </div>
             {composerCommand ? (
-              <span className="accent-tonal inline-flex max-w-full shrink-0 items-center gap-1 rounded-sm border px-1.5 py-0 text-[11px] font-medium leading-5">
+              <span className="accent-tonal inline-flex min-w-0 items-center gap-1 rounded-sm border px-1.5 py-0 text-[11px] font-medium leading-5">
                 <Sparkles className="h-3 w-3 shrink-0" />
                 <span className="truncate">{getComposerCommandLabel()}</span>
                 <button
@@ -289,6 +302,16 @@ export function AiOrganizeComposer({
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
+            <AiInspector
+              inspector={inspector}
+              setInspector={setInspector}
+              session={session}
+              usage={usage}
+              config={aiConfig}
+              input={composerValue}
+              busy={phase === 'loading' || phase === 'applying'}
+              onLocalCommand={onLocalCommand}
+            />
             <button
               ref={presetsButtonRef}
               type="button"

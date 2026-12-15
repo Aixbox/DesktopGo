@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { mergeAiModels, type AiConfig } from '@/lib/aiConfigStore'
+import { mergeAiModels, type AiConfig, type DiscoveredModel } from '@/lib/aiConfigStore'
 import { translate } from '@/lib/i18n'
 
 export function useAiModelDiscovery(
@@ -28,7 +28,7 @@ export function useAiModelDiscovery(
     const signal = pending.current?.signal
     setStatus({ source })
     try {
-      const models = await invoke<string[]>('list_ai_models', source)
+      const models = await invoke<Array<string | DiscoveredModel>>('list_ai_models', source)
       if (signal?.aborted) return
       const next = mergeAiModels(config, models)
       if (next) onChange(next)

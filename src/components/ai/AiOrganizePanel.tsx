@@ -16,6 +16,11 @@ import { WindowTitlebar } from '../ui/WindowTitlebar'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
+import type { PersistedLayout } from '../icon-grid/model'
+import { arrangeCardLayout, compactCardLayout, draftGroups, editCardLayout } from './draftLayout'
+import { useShortcutUsage } from '../../lib/search/useShortcutUsage'
+import { frequentShortcuts } from './smartLayout'
+import { compactSession } from './agentContext'
 import { useAiLaunchpadPreview } from './useAiLaunchpadPreview'
 import {
   createAiOrganizeId,
@@ -29,16 +34,15 @@ import {
 import { AiOrganizeComposer } from './AiOrganizeComposer'
 import { AiOrganizePanelHeaderActions } from './AiOrganizePanelHeaderActions'
 import { AiOrganizeHistoryMenu } from './AiOrganizeHistoryMenu'
-import { AiMarkdown } from './AiMarkdown'
 import { AiMessageActions } from './AiMessageActions'
 import { AiScrollToBottomButton } from './AiScrollToBottomButton'
 import { ChatAgentTrace } from '@/components/chat/ChatAgentTrace'
-import { ChatLoaderDots } from '@/components/chat/ChatLoader'
+import { AiTurnRail, ArchivedTurns } from './AiTurnRail'
+import { AiTaskStatus } from './AiTaskStatus'
 import { ChatMessageAssistant, ChatMessageUser } from '@/components/chat/ChatMessage'
 import { AiOrganizeMessagePreview } from './AiOrganizeMessagePreview'
 import { AiOrganizeSuggestions } from './AiOrganizeSuggestions'
 import {
-  getComposerCommandLabel,
   isNearScrollBottom,
   summarizeGroups,
   toAiGroups,
@@ -55,7 +59,10 @@ import { useQueuedPrompts } from './useQueuedPrompts'
 import type { AiOrganizePanelHandle, AiOrganizePanelProps } from './aiOrganizePanelTypes'
 import { useAiOrganizeRunState } from './useAiOrganizeRunState'
 import { useAiIconNameResolver } from './useAiIconNameResolver'
-import { resolveAiOrganizeComposerKeyAction } from './aiOrganizePanelInteraction'
+import {
+  hasTranscriptSelection,
+  resolveAiOrganizeComposerKeyAction,
+} from './aiOrganizePanelInteraction'
 
 export type { AiOrganizePanelHandle } from './aiOrganizePanelTypes'
 export type { AiOrganizePanelRunState } from './useAiOrganizeRunState'
@@ -66,10 +73,16 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     ref
   ) {
     const toast = useToast()
+    const { state: shortcutUsage, loadError: usageError } = useShortcutUsage()
+    const frequent = useMemo(
+      () => (usageError ? [] : frequentShortcuts(shortcutUsage)),
+      [shortcutUsage, usageError]
+    )
     const prefersReducedMotion = useReducedMotion()
     const [phase, setPhase] = useState<Phase>('idle')
     const [error, setError] = useState<string | null>(null)
-    const [notConfigured, setNotConfigured] = useState(false)
+    const [manualLayout, setManualLayout] = useState<PersistedLayout>()
+    const [inspector, setInspector] = useState<'usage' | 'memory' | null>(null)
     const [groups, setGroups] = useState<EditableGroup[]>([])
     const [websiteAdditions, setWebsiteAdditions] = useState<
       AiOrganizeSnapshot['websiteAdditions']
@@ -87,7 +100,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const [presetsExpanded, setPresetsExpanded] = useState(false)
     const [showScrollToBottom, setShowScrollToBottom] = useState(false)
     const sessionsRef = useRef<AiOrganizeSession[]>([])
-    const groupsRef = useRef<EditableGroup[]>([])
     const activeSessionIdRef = useRef<string | null>(null)
     const activeSnapshotIdRef = useRef<string | null>(null)
     const shouldStickToBottomRef = useRef(true)
@@ -179,34 +191,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       [commitSessions]
     )
 
-    // 流式回复期间只更新本地状态，最终内容仍由 commitSession 持久化。
-    const patchMessageContent = useCallback((messageId: string, content: string) => {
-      const sessionId = activeSessionIdRef.current
-      if (!sessionId) return
-      const currentSessions = sessionsRef.current
-      const sessionIndex = currentSessions.findIndex(session => session.id === sessionId)
-      if (sessionIndex < 0) return
-      const session = currentSessions[sessionIndex]
-      if (!session.messages.some(message => message.id === messageId)) return
-      const nextSession: AiOrganizeSession = {
-        ...session,
-        updatedAt: Date.now(),
-        messages: session.messages.map(message =>
-          message.id === messageId ? { ...message, content } : message
-        ),
-      }
-      const nextSessions = [...currentSessions]
-      nextSessions[sessionIndex] = nextSession
-      sessionsRef.current = nextSessions
-      setSessions(nextSessions)
-    }, [])
-
     const activateSnapshot = useCallback(
       (session: AiOrganizeSession, snapshot?: AiOrganizeSnapshot) => {
+        setManualLayout(undefined)
         activeSessionIdRef.current = session.id
         setActiveSessionId(session.id)
         if (!snapshot) {
-          groupsRef.current = []
           activeSnapshotIdRef.current = null
           setActiveSnapshotId(null)
           setEditingSnapshotId(null)
@@ -215,20 +205,17 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           setPhase('idle')
           setRunId(null)
           setError(null)
-          setNotConfigured(false)
           return
         }
 
         activeSnapshotIdRef.current = snapshot.id
         setActiveSnapshotId(snapshot.id)
         const nextGroups = toEditableGroups(snapshot.groups)
-        groupsRef.current = nextGroups
         setGroups(nextGroups)
         setWebsiteAdditions(snapshot.websiteAdditions ?? [])
         setPhase('preview')
         setRunId(snapshot.runId ?? null)
         setError(null)
-        setNotConfigured(false)
       },
       []
     )
@@ -236,7 +223,9 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const activateSessionOnly = useCallback((session: AiOrganizeSession) => {
       activeSessionIdRef.current = session.id
       activeSnapshotIdRef.current = null
-      groupsRef.current = []
+      setManualLayout(undefined)
+      setComposerCommand(null)
+      setComposerValue(text => (text === translate('参考此版布局继续优化。') ? '' : text))
       setActiveSessionId(session.id)
       setActiveSnapshotId(null)
       setEditingSnapshotId(null)
@@ -245,7 +234,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setPhase('idle')
       setRunId(null)
       setError(null)
-      setNotConfigured(false)
     }, [])
 
     const handleSelectSession = useCallback(
@@ -286,7 +274,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setGroups([])
         setPhase('idle')
         setError(null)
-        setNotConfigured(false)
         setRunId(null)
       },
       [activateSessionOnly, isBusy]
@@ -322,7 +309,9 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
     const handleInsertEditCommand = useCallback(
       async (snapshot: AiOrganizeSnapshot) => {
-        if (activeSession) {
+        if (activeSnapshotIdRef.current === snapshot.id) {
+          setEditingSnapshotId(snapshot.id)
+        } else if (activeSession) {
           const nextSession: AiOrganizeSession = {
             ...activeSession,
             updatedAt: Date.now(),
@@ -348,17 +337,54 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     }, [])
 
     const exitPreview = () => {
-      if (!activeSession || !activeSnapshotId) return
-      handleExitEditSnapshot(activeSnapshotId)
-      if (composerCommand?.snapshotId === activeSnapshotId) {
-        setComposerValue(text => (text === translate('参考此版布局继续优化。') ? '' : text))
+      if (!activeSession) return
+      if (phase === 'loading') {
+        stopRun()
+        activeSnapshotIdRef.current = null
+        setActiveSnapshotId(null)
+        setEditingSnapshotId(null)
+        setComposerCommand(null)
+        setGroups([])
+        setManualLayout(undefined)
+        setWebsiteAdditions([])
+        return
       }
       activateSessionOnly(activeSession)
     }
 
+    const currentSnapshot = activeSnapshots.find(item => item.id === activeSnapshotId)
+    const currentLayout = activeSnapshotId ? (manualLayout ?? currentSnapshot?.layout) : undefined
+    const syncPreview = useCallback((layout: PersistedLayout) => {
+      setManualLayout(layout)
+      const groups = draftGroups(layout)
+      setGroups(previous => {
+        const unchanged =
+          previous.length === groups.length &&
+          previous.every((group, index) => {
+            const next = groups[index]
+            return (
+              group.folderName === next.folder_name &&
+              group.folderSize === next.folder_size &&
+              group.iconKeys.length === next.icon_keys.length &&
+              group.iconKeys.every((key, i) => key === next.icon_keys[i])
+            )
+          })
+        return unchanged ? previous : toEditableGroups(groups)
+      })
+    }, [])
+    const restorePreview = useCallback(
+      (snapshotId: string, layout: PersistedLayout) => {
+        const session = sessionsRef.current.find(item => item.id === activeSessionIdRef.current)
+        const previous = session?.snapshots.find(item => item.id === snapshotId)
+        if (!session || !previous) return
+        activateSnapshot(session, previous)
+        setEditingSnapshotId(null)
+        syncPreview(layout)
+      },
+      [activateSnapshot, syncPreview]
+    )
     const persistCurrentPreview = useCallback(
       (nextGroups: EditableGroup[]) => {
-        groupsRef.current = nextGroups
         const currentSession = sessionsRef.current.find(
           session => session.id === activeSessionIdRef.current
         )
@@ -366,6 +392,8 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         if (!currentSession || !currentSnapshotId) return
 
         const now = Date.now()
+        const layout = currentLayout ? editCardLayout(currentLayout, groups, nextGroups) : undefined
+        if (layout) setManualLayout(layout)
         const nextAiGroups = toAiGroups(nextGroups)
         const nextSession: AiOrganizeSession = {
           ...currentSession,
@@ -374,6 +402,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
             snapshot.id === currentSnapshotId
               ? {
                   ...snapshot,
+                  layout,
                   groups: nextAiGroups,
                   summary: summarizeGroups(nextAiGroups),
                 }
@@ -382,55 +411,54 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         }
         void commitSession(nextSession)
       },
-      [commitSession]
+      [commitSession, currentLayout, groups]
     )
 
     const {
       elapsedMs,
-      isAnswerStreaming,
-      reasoningActive,
-      reasoningSegments,
-      reasoningText,
+      reply,
+      usage,
       regenerateMessage,
       resetExecution,
-      runChat,
-      runClassification,
+      run,
       statusTitle,
       stopRun,
-      streamedContentLength,
-      toolCallRecords,
-      waitingForOutput,
     } = useAiOrganizeExecution({
       open,
-      icons,
-      customNames,
+      frequent,
       phase,
       error,
-      notConfigured,
-      groups,
       sessionsRef,
       activeSessionIdRef,
-      groupsRef,
+      activeSnapshotIdRef,
       commitSession,
-      updateMessageContent: patchMessageContent,
       activateSnapshot,
       setPhase,
       setError,
-      setNotConfigured,
-      setRunId,
       setEditingSnapshotId,
     })
+    const {
+      items: queuedPrompts,
+      enqueue: enqueuePrompt,
+      drain: drainQueuedPrompts,
+      clear: clearQueuedPrompts,
+    } = useQueuedPrompts(
+      useCallback((item: QueuedPrompt) => run(item.prompt, Boolean(item.command)), [run])
+    )
+    useEffect(() => {
+      clearQueuedPrompts()
+    }, [activeSessionId, clearQueuedPrompts])
 
     useEffect(() => {
       const transcript = transcriptRef.current
       if (!transcript) return
-      if (!shouldStickToBottomRef.current) {
+      if (!shouldStickToBottomRef.current || hasTranscriptSelection(transcript)) {
         setShowScrollToBottom(!isNearScrollBottom(transcript))
         return
       }
       transcript.scrollTop = transcript.scrollHeight
       setShowScrollToBottom(false)
-    }, [activeSession?.messages.length, phase, reasoningText.length, streamedContentLength])
+    }, [activeSession?.messages.length, activeSession?.archivedMessages?.length, phase, reply])
 
     useLayoutEffect(() => {
       if (!open || !visible) return
@@ -446,7 +474,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setSessions(nextSessions)
       activeSessionIdRef.current = session.id
       activeSnapshotIdRef.current = null
-      groupsRef.current = []
       setActiveSessionId(session.id)
       setActiveSnapshotId(null)
       setEditingSnapshotId(null)
@@ -455,8 +482,8 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setComposerValue('')
       setComposerCommand(null)
       setError(null)
-      setNotConfigured(false)
       setPhase('idle')
+      setManualLayout(undefined)
       resetExecution()
       setHistoryExpanded(false)
     }, [resetExecution])
@@ -521,8 +548,11 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       const nextGroups = groups.map(group =>
         group.id === groupId ? { ...group, iconKeys: group.iconKeys.filter(k => k !== key) } : group
       )
-      setGroups(nextGroups)
-      persistCurrentPreview(nextGroups)
+      const valid = currentLayout
+        ? nextGroups.filter(group => group.iconKeys.length >= 2)
+        : nextGroups
+      setGroups(valid)
+      persistCurrentPreview(valid)
     }
 
     const handleDropGroup = (groupId: string) => {
@@ -531,45 +561,91 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       persistCurrentPreview(nextGroups)
     }
 
+    const handleArrangeLayout = (mode: 'balanced' | 'compact' | 'zones' | 'folders_only') => {
+      if (!currentLayout) return
+      try {
+        setManualLayout(
+          mode === 'compact'
+            ? compactCardLayout(currentLayout)
+            : arrangeCardLayout(currentLayout, frequent, mode)
+        )
+        toast.success(translate('已重新排列预览，分组保持不变。'))
+      } catch (error) {
+        toast.error(translate('无法预览布局：{error}', { error: String(error) }))
+      }
+    }
+
     const applicableGroups = useMemo(
       () => groups.filter(group => group.iconKeys.length >= 2),
       [groups]
     )
-    const version = activeSnapshots.find(item => item.id === activeSnapshotId)?.layoutVersion
+    const version = currentSnapshot?.layoutVersion
     const draft = useMemo(
-      () => ({ version, groups: toAiGroups(applicableGroups), websites: websiteAdditions ?? [] }),
-      [applicableGroups, version, websiteAdditions]
+      () => ({
+        version,
+        layout: currentLayout,
+        onRestore: restorePreview,
+        sourcePreview: currentSnapshot?.sourcePreview,
+        onSync: syncPreview,
+        groups: toAiGroups(applicableGroups),
+        websites: websiteAdditions ?? [],
+      }),
+      [
+        applicableGroups,
+        version,
+        websiteAdditions,
+        currentLayout,
+        syncPreview,
+        restorePreview,
+        currentSnapshot?.sourcePreview,
+      ]
     )
 
     useAiOrganizeRunState(
       phase,
-      applicableGroups.length + (websiteAdditions?.length ?? 0),
-      groups.length + (websiteAdditions?.length ?? 0),
-      onRunStateChange
+      Number(Boolean(currentLayout)) + applicableGroups.length + (websiteAdditions?.length ?? 0),
+      Number(Boolean(currentLayout)) + groups.length + (websiteAdditions?.length ?? 0),
+      onRunStateChange,
+      activeSnapshots.length > 0
     )
 
-    const dispatchPrompt = useCallback(
-      async (prompt: string, command?: ComposerCommand | null, label?: string) => {
-        const normalizedPrompt = prompt.trim()
-        if (command) {
-          // 剩余指令只有「修改布局」：参考当前预览上下文走整理通道。
-          const instruction = normalizedPrompt || translate('参考此版布局继续优化。')
-          await runClassification(instruction, label ?? getComposerCommandLabel())
-          return
+    const localCommand = useCallback(
+      (text: string) => {
+        if (text === '/usage' || text === '/memory') {
+          setInspector(text === '/usage' ? 'usage' : 'memory')
+          return true
         }
-
-        await runChat(normalizedPrompt)
+        if (!['/retry', '/compact', '/clear'].includes(text)) return false
+        if (isBusy) {
+          toast.info(translate('请等待当前任务结束。'))
+          return true
+        }
+        if (text === '/clear') handleNewSession()
+        if (text === '/compact' && activeSession) {
+          const next = compactSession(activeSession, 2)
+          if (next === activeSession) toast.info(translate('暂无需要压缩的历史。'))
+          else {
+            void commitSession(next)
+            toast.success(translate('已压缩历史，原消息仍可查看。'))
+          }
+        }
+        if (text === '/retry') {
+          const message = activeSession?.messages[activeSession.messages.length - 1]
+          if (message?.role === 'assistant')
+            void drainQueuedPrompts(() => regenerateMessage(message))
+          else toast.info(translate('暂无可恢复的任务。'))
+        }
+        return true
       },
-      [runChat, runClassification]
-    )
-
-    const {
-      items: queuedPrompts,
-      enqueue: enqueuePrompt,
-      drain: drainQueuedPrompts,
-      clear: clearQueuedPrompts,
-    } = useQueuedPrompts((nextPrompt: QueuedPrompt) =>
-      dispatchPrompt(nextPrompt.prompt, nextPrompt.command, nextPrompt.label)
+      [
+        activeSession,
+        commitSession,
+        drainQueuedPrompts,
+        handleNewSession,
+        isBusy,
+        regenerateMessage,
+        toast,
+      ]
     )
 
     const sendPrompt = useCallback(
@@ -578,22 +654,27 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         const command = commandOverride ?? composerCommand
         if (!normalizedPrompt && !command) return
         if (!sessionsLoaded || phase === 'applying') return
+        if (localCommand(normalizedPrompt)) {
+          setComposerValue('')
+          return
+        }
+        if (
+          !enqueuePrompt({
+            id: createAiOrganizeId('queued-prompt'),
+            prompt: normalizedPrompt || translate('参考此版布局继续优化。'),
+            command: command ?? undefined,
+            label,
+          })
+        ) {
+          toast.info(translate('队列已满，最多排队 10 条消息。'))
+          return
+        }
         shouldStickToBottomRef.current = true
         setShowScrollToBottom(false)
         setComposerValue('')
         setComposerCommand(null)
-        if (phase === 'loading') {
-          enqueuePrompt({
-            id: createAiOrganizeId('queued-prompt'),
-            prompt: normalizedPrompt,
-            label,
-            command: command ?? undefined,
-          })
-          return
-        }
-        void dispatchPrompt(normalizedPrompt, command, label).finally(drainQueuedPrompts)
       },
-      [composerCommand, dispatchPrompt, drainQueuedPrompts, enqueuePrompt, phase, sessionsLoaded]
+      [composerCommand, enqueuePrompt, phase, sessionsLoaded, toast, localCommand]
     )
 
     const handleComposerKeyDown = useCallback(
@@ -624,8 +705,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       window.requestAnimationFrame(() => composerRef.current?.focus())
     }, [])
 
-    const handleApply = async (pending: Promise<void>) => {
-      if (applicableGroups.length === 0 && (websiteAdditions?.length ?? 0) === 0) {
+    const handleApply = async (pending: Promise<string>) => {
+      if (
+        !currentLayout &&
+        applicableGroups.length === 0 &&
+        (websiteAdditions?.length ?? 0) === 0
+      ) {
         toast.info(translate('没有可应用的分组。'), {
           key: 'ai-organize',
           title: translate('AI 智能整理'),
@@ -635,26 +720,29 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
       setPhase('applying')
       try {
-        await pending
-        const aiGroups = draft.groups
+        const previewId = await pending
         if (!version) throw new Error(translate('该方案没有布局版本，请重新生成。'))
-        await invoke('ai_layout_request', { action: 'commit', input: draft })
-        if (runId && aiGroups.length) {
+        const { groups: aiGroups } = await invoke<{ groups: typeof draft.groups }>(
+          'ai_layout_request',
+          {
+            action: 'commit',
+            input: { version, previewId },
+          }
+        )
+        if (runId) {
           await invoke('ai_organize_record_apply', { runId, groups: aiGroups }).catch(e => {
             console.warn('Failed to record AI organize apply:', e)
           })
         }
-        await onApplied()
-        toast.success(
-          translate('已应用 AI 整理：新建 {count} 个分组文件夹，添加 {websites} 个网页图标。', {
-            count: applicableGroups.length,
-            websites: websiteAdditions?.length ?? 0,
-          }),
-          {
-            key: 'ai-organize',
-            title: translate('AI 智能整理'),
-          }
-        )
+        // The layout has already been committed. A failed icon refresh must not
+        // offer to apply the same draft again.
+        void Promise.resolve()
+          .then(onApplied)
+          .catch(error => toast.error(String(error)))
+        toast.success(translate('已应用布局。'), {
+          key: 'ai-organize',
+          title: translate('AI 智能整理'),
+        })
         exitPreview()
       } catch (e) {
         setError(String(e))
@@ -728,135 +816,127 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                 </div>
               ) : null}
 
-              <NativeScrollArea asChild>
-                <div
-                  ref={transcriptRef}
-                  onScroll={handleTranscriptScroll}
-                  className="-mr-4 min-h-0 flex-1 overflow-y-auto py-4 pr-4"
-                >
-                  <div className="space-y-4">
-                    {activeSession?.messages.length ? (
-                      activeSession.messages.map((message, index) => {
-                        const isUser = message.role === 'user'
-                        const failed = message.status === 'failed'
-                        const running = message.status === 'running'
-                        // 生成中实时计时；完成后展示持久化的总耗时。
-                        const chainText = running ? reasoningText : (message.reasoning ?? '')
-                        // 思考链流式：推理输出中，或运行仍在等待可见输出（整理全程）。
-                        const chainStreaming = running && (reasoningActive || waitingForOutput)
-                        // 多轮 agent 循环：分段推理 + 工具调用交错渲染。
-                        const messageSegments = running
-                          ? reasoningSegments
-                          : (message.reasoningSegments ?? [])
-                        const messageToolCalls = running
-                          ? toolCallRecords
-                          : (message.toolCalls ?? [])
-                        const hasAgentTrace =
-                          messageSegments.length > 0 || messageToolCalls.length > 0
-                        const hasChain = Boolean(chainText.trim())
-                        const showLoaderRow =
-                          running &&
-                          !hasChain &&
-                          messageSegments.length === 0 &&
-                          !failed &&
-                          message.content.trim().length === 0
-                        const snapshotIndex =
-                          !isUser && message.snapshotId
-                            ? activeSnapshots.findIndex(
-                                snapshot => snapshot.id === message.snapshotId
-                              )
-                            : -1
-                        const messageSnapshot =
-                          snapshotIndex >= 0 ? activeSnapshots[snapshotIndex] : null
-                        const isLatestMessage = index === (activeSession?.messages.length ?? 0) - 1
+              <div className="relative -mr-4 flex min-h-0 flex-1">
+                <NativeScrollArea asChild>
+                  <div
+                    ref={transcriptRef}
+                    onScroll={handleTranscriptScroll}
+                    data-app-context-menu-trigger="true"
+                    onContextMenu={event => {
+                      if (!hasTranscriptSelection(event.currentTarget)) event.preventDefault()
+                    }}
+                    className={`min-w-0 flex-1 select-text overflow-y-auto py-4 [&_button]:select-none [&_summary]:select-none ${activeSession?.messages.length ? 'pr-10' : 'pr-4'}`}
+                  >
+                    <div className="space-y-4">
+                      {activeSession?.archivedMessages?.length ? (
+                        <ArchivedTurns messages={activeSession.archivedMessages} />
+                      ) : null}
+                      {activeSession?.messages.length ? (
+                        activeSession.messages.map((message, index) => {
+                          const isUser = message.role === 'user'
+                          const failed = message.status === 'failed'
+                          const running =
+                            phase === 'loading' &&
+                            message.status === 'running' &&
+                            index === activeSession.messages.length - 1
+                          const waitingForContent =
+                            running &&
+                            !reply.parts.some(part => part.type === 'tool' || part.text.trim())
+                          const snapshotIndex =
+                            !isUser && message.snapshotId
+                              ? activeSnapshots.findIndex(
+                                  snapshot => snapshot.id === message.snapshotId
+                                )
+                              : -1
+                          const messageSnapshot =
+                            snapshotIndex >= 0 ? activeSnapshots[snapshotIndex] : null
+                          const isLatestMessage =
+                            index === (activeSession?.messages.length ?? 0) - 1
 
-                        if (isUser) {
+                          if (isUser) {
+                            return (
+                              <ChatMessageUser key={message.id} turnId={message.id}>
+                                <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                              </ChatMessageUser>
+                            )
+                          }
+
+                          if (waitingForContent) return null
+
                           return (
-                            <ChatMessageUser key={message.id}>
-                              <p className="whitespace-pre-wrap break-words">{message.content}</p>
-                            </ChatMessageUser>
-                          )
-                        }
-
-                        if (showLoaderRow) {
-                          return <ChatLoaderDots key={message.id} />
-                        }
-
-                        return (
-                          <ChatMessageAssistant key={message.id}>
-                            {hasAgentTrace || hasChain || running || message.responseMs ? (
+                            <ChatMessageAssistant key={message.id}>
                               <ChatAgentTrace
-                                messageKey={message.id}
-                                segments={messageSegments}
-                                toolCalls={messageToolCalls}
-                                streamingText={chainText}
-                                streaming={chainStreaming}
-                                running={running}
-                                responseMs={running ? elapsedMs : message.responseMs}
+                                message={message}
+                                liveParts={running ? reply.parts : undefined}
+                                responseMs={running ? undefined : message.responseMs}
                               />
-                            ) : null}
-                            {failed ? (
-                              <p className="whitespace-pre-wrap break-words text-sm leading-5 text-red-700 dark:text-red-200">
-                                {message.content}
-                              </p>
-                            ) : (
-                              <div className="text-sm leading-5 text-foreground">
-                                <AiMarkdown
-                                  content={
-                                    isAnswerStreaming ? `${message.content}▍` : message.content
+                              {message.error ? (
+                                <p className="mt-1 break-words text-xs opacity-80">
+                                  {translate(message.error)}
+                                </p>
+                              ) : null}
+                              {!running ? (
+                                <AiMessageActions
+                                  content={message.content}
+                                  failed={failed}
+                                  alwaysVisible={isLatestMessage}
+                                  onRegenerate={() =>
+                                    void drainQueuedPrompts(() => regenerateMessage(message))
                                   }
                                 />
-                              </div>
-                            )}
-                            {message.error ? (
-                              <p className="mt-1 break-words text-xs opacity-80">{message.error}</p>
-                            ) : null}
-                            {!running ? (
-                              <AiMessageActions
-                                content={message.content}
-                                failed={failed}
-                                alwaysVisible={isLatestMessage}
-                                onRegenerate={() => regenerateMessage(message)}
-                              />
-                            ) : null}
-                            {messageSnapshot ? (
-                              <AiOrganizeMessagePreview
-                                messageKey={message.id}
-                                snapshot={messageSnapshot}
-                                snapshotIndex={snapshotIndex}
-                                isActive={messageSnapshot.id === activeSnapshotId}
-                                isLatestMessage={isLatestMessage}
-                                activeSnapshotId={activeSnapshotId}
-                                editingSnapshotId={editingSnapshotId}
-                                groups={groups}
-                                phase={phase}
-                                iconByKey={iconByKey}
-                                resolveIconName={resolveIconName}
-                                onPreviewSnapshot={handleSelectSnapshot}
-                                onInsertEditCommand={handleInsertEditCommand}
-                                onExitEditSnapshot={handleExitEditSnapshot}
-                                onRenameGroup={handleRenameGroup}
-                                onDropGroup={handleDropGroup}
-                                onRemoveIcon={handleRemoveIcon}
-                              />
-                            ) : null}
-                          </ChatMessageAssistant>
-                        )
-                      })
-                    ) : sessionsLoaded ? (
-                      <AiOrganizeSuggestions
-                        onSelectPreset={(prompt, label) => sendPrompt(prompt, label)}
-                      />
-                    ) : null}
+                              ) : null}
+                              {messageSnapshot ? (
+                                <AiOrganizeMessagePreview
+                                  key={messageSnapshot.id}
+                                  snapshot={messageSnapshot}
+                                  snapshotIndex={snapshotIndex}
+                                  isActive={messageSnapshot.id === activeSnapshotId}
+                                  editingSnapshotId={editingSnapshotId}
+                                  groups={groups}
+                                  phase={phase}
+                                  iconByKey={iconByKey}
+                                  resolveIconName={resolveIconName}
+                                  onPreviewSnapshot={handleSelectSnapshot}
+                                  onInsertEditCommand={handleInsertEditCommand}
+                                  onExitEditSnapshot={handleExitEditSnapshot}
+                                  onRenameGroup={handleRenameGroup}
+                                  onDropGroup={handleDropGroup}
+                                  onArrangeLayout={currentLayout ? handleArrangeLayout : undefined}
+                                  paged={Boolean(
+                                    currentLayout?.columns &&
+                                    currentLayout.pageSize &&
+                                    !currentLayout.scrollGroups
+                                  )}
+                                  onRemoveIcon={handleRemoveIcon}
+                                />
+                              ) : null}
+                            </ChatMessageAssistant>
+                          )
+                        })
+                      ) : sessionsLoaded && !activeSession?.archivedMessages?.length ? (
+                        <AiOrganizeSuggestions
+                          onSelectPreset={(prompt, label) => sendPrompt(prompt, label)}
+                        />
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              </NativeScrollArea>
+                </NativeScrollArea>
+                {activeSession && (
+                  <AiTurnRail
+                    key={activeSession.id}
+                    session={activeSession}
+                    transcript={transcriptRef}
+                    followRef={shouldStickToBottomRef}
+                  />
+                )}
+              </div>
 
               <div className="relative shrink-0 pb-3 pt-1">
                 <AiScrollToBottomButton
                   show={showScrollToBottom}
                   onClick={() => scrollTranscriptToBottom()}
                 />
+                {phase === 'loading' && <AiTaskStatus reply={reply} elapsedMs={elapsedMs} />}
                 <AiOrganizeComposer
                   phase={phase}
                   sessionsLoaded={sessionsLoaded}
@@ -869,6 +949,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                   setPresetsExpanded={setPresetsExpanded}
                   presetsButtonRef={presetsButtonRef}
                   presetsMenuRef={presetsMenuRef}
+                  inspector={inspector}
+                  setInspector={setInspector}
+                  session={activeSession}
+                  usage={phase === 'loading' ? usage : undefined}
+                  onLocalCommand={localCommand}
+                  onResumeQueue={() => void drainQueuedPrompts()}
                   queuedPrompts={queuedPrompts}
                   clearQueuedPrompts={clearQueuedPrompts}
                   aiConfig={aiConfig}

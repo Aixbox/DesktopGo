@@ -38,8 +38,10 @@ export function armGridPointerDrag(params: GridPointerHandlers, event: TilePress
   params.armPointerControllerSession()
   params.dragOriginFocusRef.current = captureDragOriginFocus(event.currentTarget)
   const rect = event.currentTarget.getBoundingClientRect()
+  // Preview gestures always reorder locally, even when dragging out to Explorer is enabled.
+  const preview = Boolean(event.currentTarget.closest?.('[data-layout-preview]'))
   const { dragOutOrigin, captureTarget } = params.prepareDragOut(
-    pressedItem(params.itemById, source),
+    preview ? undefined : pressedItem(params.itemById, source),
     event,
     rect
   )
@@ -47,7 +49,7 @@ export function armGridPointerDrag(params: GridPointerHandlers, event: TilePress
   const pending: PendingDrag = {
     ...source,
     activateOnMove: Boolean(
-      dragOutOrigin || (source.context === 'outer' && params.compactOuterDrop)
+      preview || dragOutOrigin || (source.context === 'outer' && params.compactOuterDrop)
     ),
     pointerId: event.pointerId,
     startX: event.clientX,

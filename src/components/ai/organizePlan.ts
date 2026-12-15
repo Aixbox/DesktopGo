@@ -2,13 +2,23 @@ import type { AiGroup, AiIconInput } from '../../lib/aiOrganize'
 import type { PersistedLayout } from '../icon-grid/model'
 
 export interface OrganizeSnapshot {
+  previewId?: string
+  previewRevision?: number
+  layout?: PersistedLayout
+  websites?: import('../../lib/aiOrganizeSessions').AiWebsiteAddition[]
+  preferences?: string
+  websiteKeys?: Record<string, string>
   version: string
   scope: 'paged' | 'scroll'
   icons: Array<AiIconInput & { folder?: string; category?: string }>
   dock: Array<string | null>
 }
 
-export function validateGroups(value: unknown, icons: AiIconInput[]): AiGroup[] {
+export function validateGroups(
+  value: unknown,
+  icons: AiIconInput[],
+  allowAdditions = false
+): AiGroup[] {
   if (!Array.isArray(value) || !value.length) throw new Error('Expected a non-empty groups array')
   const known = new Set(icons.map(icon => icon.key))
   const assigned = new Set<string>()
@@ -19,8 +29,10 @@ export function validateGroups(value: unknown, icons: AiIconInput[]): AiGroup[] 
     if (size !== undefined && !['1x1', '2x1', '1x2', '2x2'].includes(size)) {
       throw new Error(`Invalid folder_size for ${name}`)
     }
-    if (!Array.isArray(group.icon_keys) || group.icon_keys.length < 2) {
-      throw new Error(`${name} must have at least two icon keys`)
+    if (!Array.isArray(group.icon_keys) || group.icon_keys.length < (allowAdditions ? 1 : 2)) {
+      throw new Error(
+        `${name} must have at least ${allowAdditions ? 'one icon key' : 'two icon keys'}`
+      )
     }
     for (const key of group.icon_keys) {
       if (!known.has(key)) throw new Error(`Unknown icon: ${key}`)

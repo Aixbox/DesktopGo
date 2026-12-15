@@ -14,6 +14,7 @@ mod icons;
 mod imported_files;
 mod launcher_catalog;
 mod launchpad_shortcut;
+mod layout_bridge;
 mod layout_db;
 mod layout_telemetry;
 mod layout_versions;
@@ -129,7 +130,8 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         .manage(launchpad_shortcut::LaunchpadShortcutState::default())
         .manage(TrayState::default())
         .manage(ai::AiRunRegistry::default())
-        .manage(cli::LayoutBridge::default())
+        .manage(cli::CliListener::default())
+        .manage(layout_bridge::LayoutBridge::default())
 }
 
 /// 诊断日志：文件（应用日志目录）+ stdout，Info 级。
@@ -205,8 +207,8 @@ fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
 fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
         cli::cli_status,
-        cli::complete_layout_request,
-        cli::ai_layout_request,
+        layout_bridge::complete_layout_request,
+        layout_bridge::ai_layout_request,
         toggle_window,
         activate_main_window,
         activate_window,
@@ -286,6 +288,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         ai::list_ai_models,
         ai::pi_stream,
         agent::ai_preferences,
+        agent::memory::ai_memory,
         agent::ai_record_draft,
         get_builtin_icon_categories,
         ai_cancel,

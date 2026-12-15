@@ -68,6 +68,7 @@ interface IconGridProps {
   icons: DesktopIcon[]
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  onPreviewChange?: (layout: PersistedLayout) => void
   sidebarCompact?: boolean
   onToggleSidebarCompact?: () => void
   addIconDisabled?: boolean
@@ -82,6 +83,7 @@ export function ScrollableIconGrid({
   icons,
   layoutResetToken,
   previewLayout,
+  onPreviewChange,
   sidebarCompact = false,
   onToggleSidebarCompact = () => {},
   addIconDisabled = false,
@@ -163,6 +165,7 @@ export function ScrollableIconGrid({
     icons,
     layoutResetToken,
     previewLayout,
+    onPreviewChange,
     importPlacementRequest,
     dockEnabled,
     launchpadGridViewMode,

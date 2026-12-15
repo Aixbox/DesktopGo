@@ -1,3 +1,5 @@
+import type { PersistedLayout } from '../components/icon-grid/model'
+import type { AgentUsage } from '../components/ai/agentContext'
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeAiFolderSize, type AiGroup } from './aiOrganize'
 
@@ -12,18 +14,20 @@ export interface AiWebsiteAddition {
 
 const AI_ORGANIZE_SESSIONS_KEY = 'desktopgo.ai.organize.sessions.v1'
 const MAX_AI_ORGANIZE_SESSIONS = 18
-const MAX_AI_ORGANIZE_MESSAGES = 48
+export const MAX_AI_ORGANIZE_MESSAGES = 48
 const MAX_AI_ORGANIZE_SNAPSHOTS = 12
 
 // 思考轨迹只保留尾部若干字符，避免长推理把会话存储撑爆。
 export const MAX_REASONING_TRACE_CHARS = 6000
 
 export type AiOrganizeMessageRole = 'user' | 'assistant'
-export type AiOrganizeMessageStatus = 'running' | 'success' | 'failed'
+export type AiOrganizeMessageStatus = 'running' | 'success' | 'failed' | 'interrupted'
 
 /** 多轮 agent 循环中的一段独立推理（工具调用会切分推理流）。 */
 export interface AiReasoningSegment {
   text: string
+  /** null 为最后一段；旧记录没有该字段，按下标与工具匹配。 */
+  beforeToolId?: string | null
   /** 该段思考耗时（毫秒）。 */
   ms?: number
 }
@@ -31,18 +35,29 @@ export interface AiReasoningSegment {
 /** 多轮 agent 循环中的一次工具调用记录。 */
 export interface AiToolCallRecord {
   id: string
+  /** Provider ID used to match streamed arguments and execution results. */
+  callId?: string
   name: string
   argsText?: string
   resultText?: string
   state: 'success' | 'error'
 }
 
+export type AiReplyPart =
+  | { type: 'text' | 'reasoning'; text: string }
+  | { type: 'tool'; record: AiToolCallRecord }
+
 export interface AiOrganizeMessage {
   id: string
   role: AiOrganizeMessageRole
   content: string
+  /** Ordered display blocks. `content` stays plain text for copying and model history. */
+  parts?: AiReplyPart[]
   createdAt: number
   status?: AiOrganizeMessageStatus
+  usage?: AgentUsage
+  edit?: boolean
+  baseSnapshotId?: string
   runId?: string
   snapshotId?: string
   error?: string
@@ -59,6 +74,9 @@ export interface AiOrganizeMessage {
 export interface AiOrganizeSnapshot {
   id: string
   layoutVersion?: string
+  layout?: PersistedLayout
+  /** Only valid in the current pair of windows; never restored from disk. */
+  sourcePreview?: { id: string; revision: number }
   createdAt: number
   prompt: string
   groups: AiGroup[]
@@ -74,8 +92,14 @@ export interface AiOrganizeSession {
   createdAt: number
   updatedAt: number
   messages: AiOrganizeMessage[]
+  /** Older messages retain text and navigation anchors, not tool traces or layout payloads. */
+  archivedMessages?: AiOrganizeMessage[]
+  archivedTokens?: number
+  contextResetAfter?: string
   snapshots: AiOrganizeSnapshot[]
   activeSnapshotId?: string
+  summary?: string
+  compactedThrough?: string
 }
 
 interface AiOrganizeSessionsPayload {
@@ -154,7 +178,9 @@ const normalizeGroups = (value: unknown): AiGroup[] => {
 }
 
 const MAX_REASONING_SEGMENTS = 12
-const MAX_TOOL_CALLS = 12
+// Only routine successes age out. A later successful retry must not erase the
+// arguments and failure reason needed to understand an earlier attempt.
+const RECENT_TOOL_DETAILS = 12
 
 const normalizeReasoningSegments = (value: unknown): AiReasoningSegment[] | undefined => {
   if (!Array.isArray(value)) return undefined
@@ -162,6 +188,8 @@ const normalizeReasoningSegments = (value: unknown): AiReasoningSegment[] | unde
     .filter(isRecord)
     .map(segment => ({
       text: asString(segment.text),
+      beforeToolId:
+        segment.beforeToolId === null ? null : asString(segment.beforeToolId) || undefined,
       ms:
         typeof segment.ms === 'number' && Number.isFinite(segment.ms) && segment.ms > 0
           ? Math.round(segment.ms)
@@ -176,20 +204,90 @@ const normalizeReasoningSegments = (value: unknown): AiReasoningSegment[] | unde
   return segments.length > 0 ? segments : undefined
 }
 
+function normalizeTool(record: unknown, index: number): AiToolCallRecord | undefined {
+  if (!isRecord(record) || !asString(record.name).trim()) return
+  return {
+    id: asString(record.id, `ai-tool-${index}`),
+    name: asString(record.name).trim(),
+    argsText: asString(record.argsText).slice(0, MAX_REASONING_TRACE_CHARS) || undefined,
+    resultText: asString(record.resultText).slice(0, MAX_REASONING_TRACE_CHARS) || undefined,
+    state: record.state === 'error' ? 'error' : 'success',
+  }
+}
+
+function retainToolDetails(record: AiToolCallRecord, positionFromEnd: number): AiToolCallRecord {
+  if (record.state === 'error' || positionFromEnd <= RECENT_TOOL_DETAILS) return record
+  return { id: record.id, name: record.name, state: record.state }
+}
+
 const normalizeToolCalls = (value: unknown): AiToolCallRecord[] | undefined => {
   if (!Array.isArray(value)) return undefined
   const records = value
-    .filter(isRecord)
-    .map((record, index) => ({
-      id: asString(record.id, `ai-tool-${index}`),
-      name: asString(record.name).trim(),
-      argsText: asString(record.argsText).slice(0, MAX_REASONING_TRACE_CHARS) || undefined,
-      resultText: asString(record.resultText).slice(0, MAX_REASONING_TRACE_CHARS) || undefined,
-      state: record.state === 'error' ? ('error' as const) : ('success' as const),
-    }))
-    .filter(record => record.name.length > 0)
-    .slice(-MAX_TOOL_CALLS)
+    .map(normalizeTool)
+    .filter((record): record is AiToolCallRecord => !!record)
+    .map((record, index, all) => retainToolDetails(record, all.length - index))
   return records.length > 0 ? records : undefined
+}
+
+function normalizeReplyParts(value: unknown): AiReplyPart[] | undefined {
+  if (!Array.isArray(value)) return
+  const parts: AiReplyPart[] = []
+  let reasoning = 0
+  let tools = 0
+  // Bound stored details without losing the positions of earlier tool calls.
+  for (let i = value.length - 1; i >= 0; i--) {
+    const part = value[i]
+    if (!isRecord(part)) continue
+    if (part.type === 'tool') {
+      const record = normalizeTool(part.record, i)
+      if (!record) continue
+      parts.push({ type: 'tool', record: retainToolDetails(record, ++tools) })
+    } else if (part.type === 'text' && typeof part.text === 'string') {
+      parts.push({ type: 'text', text: part.text })
+    } else if (part.type === 'reasoning' && ++reasoning <= MAX_REASONING_SEGMENTS) {
+      const text = asString(part.text).slice(-MAX_REASONING_TRACE_CHARS)
+      if (text.trim()) parts.push({ type: 'reasoning', text })
+    }
+  }
+  return parts.length ? parts.reverse() : undefined
+}
+
+function normalizeUsage(value: unknown): AgentUsage | undefined {
+  if (!isRecord(value) || typeof value.model !== 'string') return
+  const count = (key: string) =>
+    typeof value[key] === 'number' && Number.isFinite(value[key]) ? Math.max(0, value[key]) : 0
+  return {
+    model: value.model,
+    inputTokens: count('inputTokens'),
+    outputTokens: count('outputTokens'),
+    contextWindow: count('contextWindow'),
+    contextTokens: count('contextTokens'),
+    contextEstimated:
+      typeof value.contextEstimated === 'boolean' ? value.contextEstimated : undefined,
+    systemTokens: count('systemTokens'),
+    cachedTokens: count('cachedTokens'),
+    cacheWriteTokens: count('cacheWriteTokens'),
+    totalTokens: count('totalTokens'),
+    requests: count('requests'),
+    compactions: count('compactions'),
+  }
+}
+
+function normalizeDraftLayout(value: unknown): PersistedLayout | undefined {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.items) ||
+    !Array.isArray(value.dockKeys) ||
+    !Array.isArray(value.slots)
+  )
+    return
+  if (
+    value.items.some(
+      item => !isRecord(item) || (item.type === 'folder' && !Array.isArray(item.children))
+    )
+  )
+    return
+  return value as unknown as PersistedLayout
 }
 
 const normalizeMessage = (value: unknown): AiOrganizeMessage | null => {
@@ -199,16 +297,22 @@ const normalizeMessage = (value: unknown): AiOrganizeMessage | null => {
   const content = asString(value.content).trim()
   if (!content) return null
   const status =
-    value.status === 'running' || value.status === 'success' || value.status === 'failed'
-      ? value.status
-      : undefined
+    value.status === 'running' || value.status === 'interrupted'
+      ? 'interrupted'
+      : value.status === 'success' || value.status === 'failed'
+        ? value.status
+        : undefined
 
   return {
     id: asString(value.id, createAiOrganizeId('ai-message')),
     role,
     content,
+    parts: role === 'assistant' ? normalizeReplyParts(value.parts) : undefined,
     createdAt: asNumber(value.createdAt),
     status,
+    edit: value.edit === true || undefined,
+    baseSnapshotId: asString(value.baseSnapshotId) || undefined,
+    usage: normalizeUsage(value.usage),
     runId: asString(value.runId) || undefined,
     snapshotId: asString(value.snapshotId) || undefined,
     error: asString(value.error) || undefined,
@@ -256,6 +360,7 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
   return {
     id: asString(value.id, createAiOrganizeId('ai-snapshot')),
     layoutVersion: asString(value.layoutVersion) || undefined,
+    layout: normalizeDraftLayout(value.layout),
     createdAt: asNumber(value.createdAt),
     prompt: asString(value.prompt),
     groups,
@@ -264,6 +369,45 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
     summary: asString(value.summary) || undefined,
     websiteAdditions: websiteAdditions.length ? websiteAdditions : undefined,
   }
+}
+
+export function archiveMessage({
+  id,
+  role,
+  content,
+  createdAt,
+  status,
+  error,
+}: AiOrganizeMessage): AiOrganizeMessage {
+  return { id, role, content, createdAt, status, error }
+}
+
+function readArchive(value: Record<string, unknown>) {
+  if (Array.isArray(value.archivedMessages))
+    return value.archivedMessages
+      .map(normalizeMessage)
+      .filter((message): message is AiOrganizeMessage => Boolean(message))
+      .map(archiveMessage)
+  // The previous format retained successful pairs with no IDs or timestamps.
+  const turns: AiOrganizeMessage[] = []
+  const legacy = value.earlierTurns
+  if (!Array.isArray(legacy)) return turns
+  for (let i = 0; i + 1 < legacy.length; i += 2) {
+    const user = legacy[i],
+      assistant = legacy[i + 1]
+    if (
+      user?.role !== 'user' ||
+      assistant?.role !== 'assistant' ||
+      !asString(user.content).trim() ||
+      !asString(assistant.content).trim()
+    )
+      continue
+    turns.push(
+      { id: `archive-${i}`, role: 'user', content: user.content, createdAt: 0 },
+      { id: `archive-${i + 1}`, role: 'assistant', content: assistant.content, createdAt: 0 }
+    )
+  }
+  return turns
 }
 
 const normalizeSession = (value: unknown): AiOrganizeSession | null => {
@@ -279,7 +423,10 @@ const normalizeSession = (value: unknown): AiOrganizeSession | null => {
         .map(normalizeSnapshot)
         .filter((snapshot): snapshot is AiOrganizeSnapshot => Boolean(snapshot))
     : []
-  if (messages.length === 0 && snapshots.length === 0) return null
+  const archive = readArchive(value)
+  const overflow = messages.slice(0, -MAX_AI_ORGANIZE_MESSAGES)
+  archive.push(...overflow.map(archiveMessage))
+  if (!archive.length && messages.length === 0 && snapshots.length === 0) return null
 
   const createdAt = asNumber(value.createdAt, now)
   const title = asString(
@@ -294,8 +441,16 @@ const normalizeSession = (value: unknown): AiOrganizeSession | null => {
     createdAt,
     updatedAt: asNumber(value.updatedAt, createdAt),
     messages: messages.slice(-MAX_AI_ORGANIZE_MESSAGES),
+    archivedMessages: archive.length ? archive : undefined,
+    archivedTokens: overflow.reduce(
+      (sum, message) => sum + (message.usage?.totalTokens ?? 0),
+      Math.max(0, asNumber(value.archivedTokens, 0))
+    ),
+    contextResetAfter: asString(value.contextResetAfter) || undefined,
     snapshots: snapshots.slice(-MAX_AI_ORGANIZE_SNAPSHOTS),
     activeSnapshotId,
+    summary: asString(value.summary).slice(0, 3200) || undefined,
+    compactedThrough: asString(value.compactedThrough) || undefined,
   }
 }
 
@@ -322,15 +477,23 @@ export const loadAiOrganizeSessions = async (): Promise<AiOrganizeSession[]> => 
   }
 }
 
+// Rapid card edits and checkpoints share one payload; finish older writes first.
+let pendingSave: Promise<void> = Promise.resolve()
+
 export const saveAiOrganizeSessions = async (sessions: AiOrganizeSession[]) => {
   const payload: AiOrganizeSessionsPayload = {
     sessions: normalizeSessions({ sessions }),
   }
 
-  await invoke('set_layout_payload', {
-    key: AI_ORGANIZE_SESSIONS_KEY,
-    payload: JSON.stringify(payload),
-  })
+  const serialized = JSON.stringify(payload)
+  const write = pendingSave.then(() =>
+    invoke<void>('set_layout_payload', {
+      key: AI_ORGANIZE_SESSIONS_KEY,
+      payload: serialized,
+    })
+  )
+  pendingSave = write.catch(() => {})
+  await write
 }
 
 export const upsertAiOrganizeSession = (

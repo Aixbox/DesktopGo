@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { runInNewContext } from 'node:vm'
 import { createRequire } from 'node:module'
-import ts from 'typescript'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { loadAiOrganizeSessions, saveAiOrganizeSessions } from '../../lib/aiOrganizeSessions.ts'
+import { createAiReplyStream } from './aiReplyStream.ts'
+import * as agentContext from './agentContext.ts'
+import { renderModule } from './renderAiTestModule.js'
+import * as toolLabels from '../chat/toolLabels.ts'
 import * as appearancePolicy from '../../lib/appearancePolicy.ts'
 import * as folderMaterialPolicy from '../../lib/folderMaterialPolicy.ts'
 import * as themePolicy from '../../lib/themePolicy.ts'
@@ -11,23 +16,184 @@ import * as windowPersistent from '../../lib/windowPersistent.ts'
 
 const require = createRequire(import.meta.url)
 
-function renderModule(file, modules, globals = {}) {
-  const exports = {}
-  const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
+function traceMarkup(message, liveParts, expanded = true) {
+  const { ChatAgentTrace } = renderModule('../chat/ChatAgentTrace.tsx', {
+    react: expanded ? require('react') : { useState: () => [false, () => {}] },
+    'lucide-react': { ChevronDown: () => null },
+    '../ai/aiOrganizePanelModel': { formatAiDuration: () => '' },
+    '../ai/AiMarkdown': {
+      AiMarkdown: ({ content, variant = 'answer' }) =>
+        createElement('p', { 'data-variant': variant }, content),
     },
+    './ChatTool': {
+      ChatToolRecord: ({ record }) => createElement('div', null, record.resultText ?? record.name),
+    },
+    './ChainOfThought': { ChainOfThought: ({ text }) => createElement('div', null, text) },
   })
-  const dependencies = {
-    'react/jsx-runtime': require('react/jsx-runtime'),
-    '@/lib/i18n': { translate: text => text },
-    ...modules,
-  }
-  runInNewContext(code.outputText, { exports, require: name => dependencies[name], ...globals })
-  return exports
+  return renderToStaticMarkup(createElement(ChatAgentTrace, { message, liveParts }))
 }
+
+function renderTrace(message, liveParts) {
+  const html = traceMarkup(message, liveParts)
+  return Array.from(html.matchAll(/>([^<>]+)</g), match => match[1])
+}
+
+test('the context badge keeps the last tool request after completion and separates the next input', () => {
+  const { AiInspector } = renderModule('./AiInspector.tsx', {
+    react: require('react'),
+    'lucide-react': { CircleGauge: () => null, Brain: () => null, X: () => null },
+    '../ui/button': { Button: 'button' },
+    '../../lib/aiModelProfile': { resolveModelProfile: () => ({ contextWindow: 200000 }) },
+    './agentContext': agentContext,
+  })
+  const usage = {
+    ...agentContext.initialUsage({ id: 'demo', contextWindow: 200000 }),
+    contextTokens: 3077,
+    systemTokens: 1700,
+    contextEstimated: false,
+    totalTokens: 19521,
+    requests: 7,
+  }
+  const session = {
+    messages: [
+      { role: 'user', content: '整理' },
+      { role: 'assistant', status: 'success', content: 'done', usage },
+    ],
+  }
+  const render = (live, input = '') =>
+    renderToStaticMarkup(
+      createElement(AiInspector, {
+        config: { model: 'demo' },
+        usage: live,
+        input,
+        session,
+        inspector: 'usage',
+      })
+    )
+  assert.match(render(usage), /当前请求上下文 1.5%/)
+  const finished = render(undefined, '新的问题'.repeat(500))
+  assert.match(finished, /最近请求上下文 1.5%/)
+  assert.match(finished, /会话对话轮数<\/dt><dd[^>]*>1<\/dd>/)
+  assert.match(finished, /本次任务模型请求次数<\/dt><dd[^>]*>7<\/dd>/)
+  assert.match(finished, /下一轮预计输入/)
+  assert.ok(finished.includes(usage.totalTokens.toLocaleString()))
+})
+
+test('tool cards stay between text blocks when results arrive out of order, at checkpoints and after reopening', async t => {
+  globalThis.window = { crypto: globalThis.crypto }
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  let saved
+  mockIPC((command, args) => {
+    if (command === 'set_layout_payload') saved = args.payload
+    else return saved
+  })
+  const frames = []
+  const stream = createAiReplyStream(frame => frames.push(frame))
+  const tool = (phase, toolCallId, detail) =>
+    stream.push({ phase, toolName: 'search_icons', toolCallId, detail })
+  const text = token => stream.push({ phase: 'token', token })
+  text('先')
+  text('查找')
+  tool('toolPending', 'first')
+  text('再查一次')
+  tool('toolPending', 'second')
+  tool('toolCall', 'first', 'query A')
+  tool('toolCall', 'second', 'query B')
+  tool('toolResult', 'second', 'B')
+  const checkpoint = stream.snapshot()
+  assert.deepEqual(renderTrace({}, frames.at(-1).parts), [
+    '执行过程',
+    '先查找',
+    'search_icons',
+    '再查一次',
+    'B',
+  ])
+  tool('toolResult', 'first', 'A')
+  stream.push({ phase: 'reasoningToken', token: '核对结果' })
+  text('完成')
+  assert.deepEqual(renderTrace({}, frames.at(-1).parts), [
+    '执行过程',
+    '先查找',
+    'A',
+    '再查一次',
+    'B',
+    '核对结果',
+    '完成▍',
+  ])
+  const message = {
+    id: 'm',
+    role: 'assistant',
+    content: stream.answer(),
+    status: 'success',
+    ...stream.finish(),
+  }
+  await saveAiOrganizeSessions([
+    { id: 'session', title: 'Test', snapshots: [], messages: [message] },
+  ])
+  const [session] = await loadAiOrganizeSessions()
+  assert.deepEqual(renderTrace(session.messages[0]), [
+    '执行过程',
+    '先查找',
+    'A',
+    '再查一次',
+    'B',
+    '核对结果',
+    '最终回复',
+    '完成',
+  ])
+  assert.deepEqual(renderTrace(checkpoint), ['执行过程', '先查找', 'search_icons', '再查一次', 'B'])
+  assert.equal(session.messages[0].content, '先查找再查一次完成')
+})
+
+test('a tool-only reply keeps its fallback text, and legacy history shows each detail just once', () => {
+  const record = { id: '1', name: 'icons_list', resultText: '图标' }
+  const message = { role: 'assistant', content: '已生成草稿。' }
+  assert.deepEqual(renderTrace({ ...message, parts: [{ type: 'tool', record }] }), [
+    '执行过程',
+    '图标',
+    '最终回复',
+    '已生成草稿。',
+  ])
+  assert.deepEqual(
+    renderTrace({
+      ...message,
+      reasoning: '摘要',
+      reasoningSegments: [{ text: '摘要', beforeToolId: '1' }],
+      toolCalls: [record],
+    }),
+    ['执行过程', '摘要', '图标', '最终回复', '已生成草稿。']
+  )
+})
+
+test('activity folds independently of the final answer and unfinished replies are not labelled complete', () => {
+  const message = {
+    status: 'success',
+    content: '先查找\n\n已整理',
+    parts: [
+      { type: 'reasoning', text: '核对分类' },
+      { type: 'text', text: '先查找' },
+      {
+        type: 'tool',
+        record: { id: 'call', name: 'organize_icons', state: 'success', resultText: '分组结果' },
+      },
+      { type: 'text', text: '已整理' },
+    ],
+  }
+  const expanded = traceMarkup(message)
+  assert.match(
+    expanded,
+    /核对分类.*data-variant="progress">先查找.*分组结果.*最终回复.*data-variant="answer">已整理/
+  )
+  const collapsed = traceMarkup(message, undefined, false)
+  assert.doesNotMatch(collapsed, /核对分类|先查找|分组结果/)
+  assert.match(collapsed, /data-variant="answer">已整理/)
+  assert.doesNotMatch(traceMarkup({ ...message, status: 'interrupted' }), /最终回复/)
+  assert.doesNotMatch(traceMarkup({ ...message, status: 'failed' }), /最终回复/)
+  assert.deepEqual(renderTrace({ status: 'success', content: '你好' }), ['你好'])
+})
 
 test('AI opens once in an independent webview and then restores the same window', async () => {
   const calls = []
@@ -375,6 +541,122 @@ test('AI header opens the model configuration directly without returning to the 
   ])
 })
 
+test('plan details stay closed until explicitly opened and the header action edits independently', () => {
+  const calls = []
+  let expanded
+  const { AiOrganizeMessagePreview } = renderModule('./AiOrganizeMessagePreview.tsx', {
+    react: {
+      useId: () => 'plan-details',
+      useState: initial => {
+        expanded ??= initial
+        return [
+          expanded,
+          update => {
+            expanded = update(expanded)
+          },
+        ]
+      },
+    },
+    'lucide-react': require('lucide-react'),
+    '../ui/button': { Button: 'button' },
+    './AiOrganizeSnapshotPreview': {
+      AiOrganizeSnapshotPreview: ({ canEdit }) => (canEdit ? 'Editable groups' : 'Group details'),
+    },
+    './aiOrganizePanelModel': { formatSessionTime: () => '10:00' },
+  })
+  const snapshot = { id: 'plan', groups: [{ icon_keys: ['one', 'two'] }] }
+  const render = (extra = {}) => {
+    const tree = AiOrganizeMessagePreview({
+      snapshot,
+      snapshotIndex: 0,
+      isActive: true,
+      phase: 'preview',
+      groups: [{ iconKeys: ['one', 'two'] }],
+      onInsertEditCommand: plan => calls.push(['edit', plan.id]),
+      onExitEditSnapshot: id => calls.push(['exit', id]),
+      onArrangeLayout: mode => calls.push([mode]),
+      ...extra,
+    })
+    const [header, body] = tree.props.children
+    const [toggle, action] = header.props.children
+    assert.equal(toggle.props['aria-controls'], body.props.id)
+    assert.equal(toggle.props['aria-expanded'], !body.props.hidden)
+    return { toggle: toggle.props, action: action.props, html: renderToStaticMarkup(tree) }
+  }
+  const initial = render()
+  assert.equal(initial.toggle['aria-expanded'], false)
+  assert.match(initial.html, /整理方案/)
+  assert.match(initial.html, /修改布局/)
+  assert.doesNotMatch(initial.html, /Group details/)
+  initial.action.onClick()
+  const editing = render({ editingSnapshotId: 'plan' })
+  assert.equal(editing.toggle['aria-expanded'], false)
+  assert.match(editing.html, /退出修改/)
+  editing.toggle.onClick()
+  const opened = render({ editingSnapshotId: 'plan' })
+  assert.match(opened.html, /Editable groups/)
+  assert.match(opened.html, /紧凑排列/)
+  assert.match(opened.html, /智能排版/)
+  const paged = render({ paged: true })
+  assert.match(paged.html, /四区排版/)
+  assert.match(paged.html, /首页只放文件夹/)
+  assert.doesNotMatch(opened.html, /首页只放文件夹/)
+  assert.doesNotMatch(render({ phase: 'applying' }).html, /紧凑排列/)
+  opened.action.onClick()
+  const historical = render({ isActive: false })
+  assert.match(historical.html, /Group details/)
+  assert.match(historical.html, /在启动台预览/)
+  assert.doesNotMatch(historical.html, /紧凑排列/)
+  historical.toggle.onClick()
+  assert.equal(render().toggle['aria-expanded'], false)
+  assert.equal(render({ phase: 'applying' }).action.disabled, true)
+  assert.equal(render({ phase: 'loading' }).action.disabled, true)
+  assert.deepEqual(calls, [
+    ['edit', 'plan'],
+    ['exit', 'plan'],
+  ])
+})
+
+test('tool rows disclose available details only and distinguish pending, failed and completed calls', () => {
+  const { ChatToolRecord } = renderModule('../chat/ChatTool.tsx', {
+    'lucide-react': require('lucide-react'),
+    './toolLabels': toolLabels,
+  })
+  const render = (record, pending = false) =>
+    renderToStaticMarkup(
+      createElement(ChatToolRecord, {
+        pending,
+        record: { id: 'tool', name: 'search_icons', state: 'success', ...record },
+      })
+    )
+  const pending = render({}, true)
+  assert.match(pending, /搜索图标.*进行中/)
+  assert.doesNotMatch(pending, /<details/)
+  const success = render({ argsText: 'query', resultText: 'found' })
+  assert.match(
+    success,
+    /<details[^>]*><summary.*搜索图标.*<\/summary>.*调用参数.*query.*执行结果.*found/
+  )
+  assert.doesNotMatch(success, /<details[^>]* open/)
+  const failure = render({ state: 'error', resultText: 'invalid input' })
+  assert.match(failure, /失败.*invalid input/)
+  assert.doesNotMatch(failure, /工具调用已完成/)
+  const missing = render({ name: 'organize_icons', state: 'error' }, true)
+  assert.match(
+    missing,
+    /<summary.*整理图标.*失败.*<\/summary>.*失败原因.*organize_icons.*这条记录未保存失败原因/
+  )
+  assert.doesNotMatch(missing, /进行中/)
+  const rejected = render({
+    name: 'organize_icons',
+    state: 'error',
+    argsText: 'group A',
+    resultText: '{"ok":false,"error":"Duplicate icon"}',
+  })
+  assert.match(rejected, /<summary.*失败.*<\/summary>.*失败原因.*Duplicate icon.*调用参数.*group A/)
+  assert.doesNotMatch(render({}), /<summary/)
+})
+
 test('AI group and folder artwork use the local thumbnail and recover from missing images', () => {
   let failed
   const { AiOrganizeSnapshotPreview } = renderModule('./AiOrganizeSnapshotPreview.tsx', {
@@ -384,19 +666,18 @@ test('AI group and folder artwork use the local thumbnail and recover from missi
       scaledRadius: value => value,
       DESKTOP_FOLDER_SURFACE_CLASS: 'folder-icon-surface',
     },
-    './aiOrganizePanelModel': { formatSessionTime: () => '' },
   })
   const source = 'http://dgoicon.localhost/one/48'
   const tree = AiOrganizeSnapshotPreview({
     snapshot: { id: 'plan' },
-    activeSnapshotId: 'plan',
+    isActive: true,
+    canEdit: false,
     groups: [{ id: 'group', folderSize: '1x1', folderName: 'Tools', iconKeys: ['one', 'two'] }],
     iconByKey: new Map([['one', { icon_base64: source }]]),
     resolveIconName: key => key,
   })
   const images = []
   let hasMaterial = false
-  let hasEditAction = false
   const collect = element => {
     if (Array.isArray(element)) return element.forEach(collect)
     if (!element?.props) return
@@ -404,16 +685,12 @@ test('AI group and folder artwork use the local thumbnail and recover from missi
       hasMaterial = true
       assert.equal(element.props.children, undefined)
     }
-    if (element.type === 'button' && element.props.children === '修改布局') {
-      hasEditAction = true
-      assert.match(element.props.className, /rounded-button/)
-    }
     if (element.props.source === source) images.push(element)
     else if (typeof element.type === 'function') collect(element.type(element.props))
     else collect(element.props.children)
   }
   collect(tree)
-  assert.ok(hasMaterial && hasEditAction)
+  assert.ok(hasMaterial)
   assert.equal(images.length, 2)
   for (const { type: render, props } of images) {
     failed = undefined
@@ -432,6 +709,11 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   let timer
   let applyPreview
   let dismissPreview
+  let onFocus
+  let notifyEdit
+  let mirrored
+  let launchpadId
+  const keys = []
   let dismissed = 0
   let applied = 0
   let request = 0
@@ -447,7 +729,12 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       },
       '@tauri-apps/api/window': {
         getCurrentWindow: () => ({
+          onFocusChanged: async callback => {
+            onFocus = () => callback({ payload: true })
+            return () => {}
+          },
           listen: async (name, callback) => {
+            if (name === 'desktopgo:preview-edited') notifyEdit = payload => callback({ payload })
             if (name === 'desktopgo:apply-preview') applyPreview = id => callback({ payload: id })
             if (name === 'desktopgo:dismiss-preview') {
               dismissPreview = key => callback({ payload: key })
@@ -458,13 +745,19 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       },
       '@tauri-apps/api/core': {
         invoke: async (command, args) => {
+          if (args?.action === 'previewStatus') return { id: launchpadId }
           calls.push(args?.action ?? command)
+          if (args?.action === 'showPreview') {
+            keys.push(args.input.previewKey)
+            launchpadId = calls.length
+          }
           return { id: calls.length }
         },
       },
       '../ui/toast': { useToast: () => ({ error: assert.fail }) },
     },
     {
+      crypto: globalThis.crypto,
       window: {
         setTimeout: callback => (timer = callback),
         clearTimeout: () => (timer = null),
@@ -475,13 +768,21 @@ test('AI updates the launchpad without stealing focus during edits and applies o
     cleanups.forEach(dispose => dispose?.())
     cleanups = []
     cursor = 0
-    const draft = { version: 'original', groups: [{ folder_name: name }], websites: [] }
+    const draft = {
+      version: 'original',
+      groups: [{ folder_name: name }],
+      websites: [],
+      layout: mirrored,
+      onSync: layout => {
+        mirrored = layout
+      },
+    }
     return useAiLaunchpadPreview(
       phase,
       'snapshot',
       draft,
       async pending => {
-        await pending
+        assert.equal(await pending, launchpadId)
         applied++
       },
       () => dismissed++
@@ -497,16 +798,27 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   timer()
   await settle()
   assert.deepEqual(calls, ['showPreview', 'activate_main_window', 'showPreview'])
+  const manual = { slots: ['b', 'a'] }
+  notifyEdit({ id: 3, layout: manual, revision: 2 })
+  notifyEdit({ id: 3, layout: { slots: ['a', 'b'] }, revision: 1 })
+  notifyEdit({ id: 1, layout: { slots: [] }, revision: 3 })
+  assert.equal(mirrored, manual)
+  render('preview', 'Utilities')
+  assert.equal(timer, null, 'manual changes are not sent back as a new preview')
   applyPreview(1)
   await settle()
   assert.equal(applied, 0)
   actions.reveal()
-  render('preview', 'Utilities')
-  timer()
   await settle()
-  assert.deepEqual(calls.slice(-2), ['showPreview', 'activate_main_window'])
-  applyPreview(4)
-  applyPreview(4)
+  assert.deepEqual(calls, [
+    'showPreview',
+    'activate_main_window',
+    'showPreview',
+    'activate_main_window',
+  ])
+  assert.equal(keys[0], keys[1])
+  applyPreview(3)
+  applyPreview(3)
   await settle()
   assert.equal(applied, 1)
   render('idle', '')
@@ -515,13 +827,29 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   render('preview', 'Another plan')
   timer()
   await settle()
-  dismissPreview('snapshot:0')
+  assert.notEqual(keys.at(-1), keys[0])
+  dismissPreview(keys[0])
   assert.equal(dismissed, 0)
-  dismissPreview('snapshot:1')
+  await onFocus()
+  assert.equal(dismissed, 0)
+  dismissPreview(keys.at(-1))
   assert.equal(dismissed, 1)
-  applyPreview(7)
+  applyPreview(launchpadId)
   await settle()
   assert.equal(applied, 1)
+  render('preview', 'Another plan')
+  timer()
+  await settle()
+  launchpadId = null
+  await onFocus()
+  assert.equal(dismissed, 2)
+  render('preview', 'Pending')
+  timer()
+  await settle()
+  const edited = render('preview', 'Edited')
+  edited.apply()
+  await settle()
+  assert.equal(applied, 2)
 })
 
 test('settings only requests CLI installation on an explicit click', async () => {

@@ -28,6 +28,22 @@ export default function AiOrganizeWindow() {
   const { hydrateSettings, fetchIcons, icons, customNames } = useIconStore()
 
   useEffect(() => {
+    if (!run?.needsIcons) return
+    let disposed = false
+    void hydrateSettings()
+      .then(() => fetchIcons('ifChanged'))
+      .then(() => {
+        if (!disposed) setError('')
+      })
+      .catch(error => {
+        if (!disposed) setError(String(error))
+      })
+    return () => {
+      disposed = true
+    }
+  }, [run?.needsIcons, hydrateSettings, fetchIcons])
+
+  useEffect(() => {
     const chat = getCurrentWindow()
     let disposed = false
     let shown = false
@@ -46,6 +62,7 @@ export default function AiOrganizeWindow() {
       else console.error('Failed to sync AI window appearance:', appearance.reason)
       if (shown) return
       shown = true
+      setReady(true)
       try {
         await chat.show()
         if (!disposed) await invoke('activate_window', { label: chat.label })
@@ -54,18 +71,8 @@ export default function AiOrganizeWindow() {
       }
     }
 
-    const syncIcons = async () => {
-      await hydrateSettings()
-      await fetchIcons('ifChanged')
-      if (disposed) return
-      setReady(true)
-      setError('')
-    }
     const sync = () => {
       void syncAppearance()
-      void syncIcons().catch(error => {
-        if (!disposed) setError(String(error))
-      })
     }
     const unlistenAppearance = chat.listen<MainWindowAppearanceSyncPayload>(
       MAIN_WINDOW_APPEARANCE_SYNC_EVENT,
@@ -84,7 +91,7 @@ export default function AiOrganizeWindow() {
       void unlistenAppearance.then(dispose => dispose())
       void unlistenFocus.then(dispose => dispose())
     }
-  }, [fetchIcons, hydrateSettings])
+  }, [])
 
   return (
     <main

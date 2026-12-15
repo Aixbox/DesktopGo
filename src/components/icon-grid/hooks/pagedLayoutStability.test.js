@@ -269,9 +269,17 @@ test('AI previews hydrate the visible grid without reading or persisting a layou
     },
   })
   context.after(() => grid.dispose())
-  grid.update({ previewLayout: layout })
+  let draft
+  grid.update({ previewLayout: layout, onPreviewChange: next => (draft = next) })
   await grid.settle()
   assert.equal(grid.value.items.find(item => item.kind === 'folder').name, 'Work')
+  const slots = [...grid.value.outerSlots]
+  slots[1] = slots[0]
+  slots[0] = null
+  grid.value.setOuterSlots(slots)
+  await grid.settle()
+  assert.equal(draft.slots[1], 'a')
+  assert.equal(layout.slots[0], 'a')
   const edited = structuredClone(layout)
   edited.items[1].name = 'New group'
   grid.update({ previewLayout: edited })

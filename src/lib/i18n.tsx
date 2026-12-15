@@ -844,7 +844,7 @@ const EN_MESSAGES: Record<string, string> = {
   '还没有可选模型，请先到设置页填写模型名称。':
     'No models to switch yet. Fill in a model name in Settings first.',
   按用途整理: 'Organize by use',
-  '生成稳定、克制的常用分类。': 'Create stable, restrained common categories.',
+  '按用途分组，常用入口优先，分区排版。': 'Group by use and prioritize frequent shortcuts in separate rows.',
   工作优先: 'Work first',
   '先收拢开发、办公、设计和系统工具。':
     'Group development, office, design, and system tools first.',

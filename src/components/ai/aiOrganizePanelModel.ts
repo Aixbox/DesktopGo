@@ -1,39 +1,24 @@
 import { translate } from '@/lib/i18n'
 import { normalizeAiFolderSize, type AiGroup } from '@/lib/aiOrganize'
-import { createAiOrganizeId, type AiOrganizeSession } from '@/lib/aiOrganizeSessions'
+import { createAiOrganizeId } from '@/lib/aiOrganizeSessions'
 import type { FolderSize } from '@/components/icon-grid/model'
 
 export type AiOrganizePhase = 'idle' | 'loading' | 'preview' | 'applying'
-export type AiOrganizeRunStatus =
-  | 'idle'
-  | 'running'
-  | 'success'
-  | 'failed'
-  | 'notConfigured'
-  | 'empty'
-  | 'applying'
-
-export const MAX_AGENT_EVENTS = 80
-export const MAX_CONVERSATION_CONTEXT_MESSAGES = 8
-
-/** 用户停止生成时后端返回的哨兵错误，需与 Rust 侧 AI_RUN_CANCELLED_MESSAGE 完全一致。 */
-export const AI_RUN_CANCELLED = '已停止生成。'
-
-const MAX_PROMPT_CONTEXT_CHARS = 2600
 
 export const PROMPT_PRESETS = [
   {
     id: 'balanced',
     label: '按用途整理',
-    description: '生成稳定、克制的常用分类。',
-    prompt: '按软件用途整理图标，优先生成稳定清晰的常用分类，文件夹名称保持简短。',
+    description: '按用途分组，常用入口优先，分区排版。',
+    prompt:
+      '按用途整理启动台图标，合并用途相同的分类，保留独立的常用入口。分页首页按四区排版：上方左右放文件夹，下方左右放独立图标，横竖都留白。检查首页和尾页。',
   },
   {
     id: 'work',
     label: '工作优先',
     description: '先收拢开发、办公、设计和系统工具。',
     prompt:
-      '优先整理开发、办公、设计、系统工具等工作类软件；娱乐和游戏类单独收拢，不要和工作工具混在一起。',
+      '优先整理开发、办公、设计、系统工具等工作类软件，智能排版时把工作入口和相关分类优先放在首页。娱乐和游戏单独收拢。',
   },
   {
     id: 'compact',
@@ -75,12 +60,8 @@ export interface AiAgentEvent {
   detail?: string
   token?: string
   toolName?: string
-  usage?: {
-    inputTokens: number
-    outputTokens: number
-    cachedTokens: number
-    totalTokens: number
-  }
+  toolCallId?: string
+  usage?: import('./agentContext').AgentUsage
   at: number
 }
 
@@ -107,16 +88,6 @@ export const summarizeGroups = (aiGroups: AiGroup[]) => {
     .join('，')
 }
 
-export const createAssistantMessageContent = (groupsCount: number, promptLabel?: string) => {
-  const prefix = promptLabel ? `${promptLabel}：` : ''
-  if (groupsCount === 0) {
-    return `${prefix}${translate('这次没有生成可用分组，可以换一个要求继续调整。')}`
-  }
-  return `${prefix}${translate('已生成 {count} 个分组，可继续调整或在启动台预览。', {
-    count: groupsCount,
-  })}`
-}
-
 export const formatSessionTime = (value: number) =>
   new Intl.DateTimeFormat(undefined, {
     month: '2-digit',
@@ -124,90 +95,6 @@ export const formatSessionTime = (value: number) =>
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value))
-
-export const buildConversationPrompt = ({
-  basePrompt,
-  instruction,
-  session,
-  currentGroups,
-}: {
-  basePrompt: string
-  instruction: string
-  session?: AiOrganizeSession
-  currentGroups: EditableAiGroup[]
-}) => {
-  const sections: string[] = []
-  const normalizedBasePrompt = basePrompt.trim()
-  if (normalizedBasePrompt) sections.push(normalizedBasePrompt)
-
-  sections.push(`本轮用户要求：${instruction.trim()}`)
-
-  if (currentGroups.length > 0) {
-    sections.push(
-      `当前预览分组，后续调整请参考但不必机械保留：${JSON.stringify(toAiGroups(currentGroups))}`
-    )
-  }
-
-  if (session) {
-    const recentMessages = session.messages
-      .slice(-MAX_CONVERSATION_CONTEXT_MESSAGES)
-      .map(message => `${message.role === 'user' ? '用户' : '助手'}：${message.content}`)
-      .join('\n')
-    if (recentMessages) sections.push(`最近对话：\n${recentMessages}`)
-
-    const activeSnapshot = session.snapshots.find(
-      snapshot => snapshot.id === session.activeSnapshotId
-    )
-    if (activeSnapshot) {
-      sections.push(
-        `上一版布局摘要：${activeSnapshot.summary ?? summarizeGroups(activeSnapshot.groups)}`
-      )
-    }
-  }
-
-  return sections.join('\n\n').slice(0, MAX_PROMPT_CONTEXT_CHARS)
-}
-
-export const isStreamPhase = (phase: string) => phase === 'token' || phase === 'reasoningToken'
-
-export const getAgentEventLabel = (event: AiAgentEvent): string => {
-  switch (event.phase) {
-    case 'started':
-      return translate('AI Agent 正在准备图标清单')
-    case 'context':
-      return translate('已读取历史整理偏好')
-    case 'model':
-      return translate('正在请求模型生成草稿')
-    case 'token':
-      return translate('模型正在流式生成草稿')
-    case 'reasoningToken':
-      return translate('模型正在深度思考')
-    case 'reasoning':
-      return translate('模型正在规划整理策略')
-    case 'request':
-      return translate('模型请求已发出')
-    case 'toolCall':
-      return translate('正在校验整理结果')
-    case 'toolResult':
-      return translate('工具调用已完成')
-    case 'usage':
-      return translate('模型用量已返回')
-    case 'draft':
-      return translate('整理草稿已生成')
-    case 'saved':
-      return translate('整理草稿已保存')
-    case 'fallback':
-      return event.message ? translate(event.message) : translate('请求失败，正在降级重试')
-    case 'error':
-      return event.message ? translate(event.message) : translate('运行过程中出现问题')
-    case 'failed':
-      return event.message ? translate(event.message) : translate('AI Agent 请求失败')
-    case 'done':
-      return translate('AI Agent 已完成分析')
-    default:
-      return event.message
-  }
-}
 
 /** 毫秒时长格式化：不足 1 分钟显示 "8s"，超过显示 "2m 5s"。 */
 export const formatAiDuration = (ms: number) => {

@@ -52,9 +52,19 @@ const components: Components = {
   td: ({ children }) => <td className="border border-border/70 px-2 py-1 align-top">{children}</td>,
 }
 
-export function AiMarkdown({ content }: { content: string }) {
+export function AiMarkdown({
+  content,
+  variant = 'answer',
+}: {
+  content: string
+  variant?: 'progress' | 'answer'
+}) {
+  const typography =
+    variant === 'progress'
+      ? 'text-[13px] leading-5 text-muted-foreground [&_li]:leading-5 [&_strong]:font-medium'
+      : 'text-sm leading-6 text-foreground'
   return (
-    <div className="text-sm text-foreground [&>*:last-child]:mb-0">
+    <div className={`min-w-0 break-words [&>*:last-child]:mb-0 ${typography}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {content}
       </ReactMarkdown>

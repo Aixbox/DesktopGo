@@ -2,9 +2,10 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StreamFn } from '@earendil-works/pi-agent-core'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { AiConfig } from '../../lib/aiConfigStore'
+import { resolveModelProfile } from '../../lib/aiModelProfile'
 
 type Chunk =
-  | { kind: 'head'; status: number; mime: string }
+  | { kind: 'head'; status: number; mime: string; headers?: Record<string, string> }
   | { kind: 'data'; bytes: number[] }
   | { kind: 'end' }
 
@@ -40,7 +41,7 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
           resolve(
             new Response(responseBody, {
               status: chunk.status,
-              headers: { 'content-type': chunk.mime },
+              headers: { ...chunk.headers, 'content-type': chunk.mime },
             })
           )
         } else if (chunk.kind === 'data') stream.enqueue(Uint8Array.from(chunk.bytes))
@@ -69,6 +70,7 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
 }
 
 export function piConnection(config: AiConfig, transport?: typeof fetch) {
+  const profile = resolveModelProfile(config)
   const api =
     config.provider === 'anthropic'
       ? 'anthropic-messages'
@@ -82,27 +84,42 @@ export function piConnection(config: AiConfig, transport?: typeof fetch) {
     name: config.model.trim(),
     baseUrl: config.baseUrl.trim().replace(/\/(chat\/completions|responses|v1\/messages)\/?$/, ''),
     input: ['text'],
-    reasoning: config.reasoningEffort !== 'none',
+    reasoning: profile.reasoning ?? config.reasoningEffort !== 'none',
+    // Required by Pi's Model type. DesktopGo tracks token counts only.
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 128000,
-    maxTokens: 16384,
+    contextWindow: profile.contextWindow,
+    maxTokens: profile.maxTokens,
   }
   const streamFn: StreamFn = async (current, context, options) => {
+    // Pi reserves 4096 tokens unconditionally. The application already budgets a
+    // proportional margin and fits the complete request, including tool schemas.
+    // Avoid a one-token completion on a 4K local model.
+    const fitted =
+      options?.maxTokens && current.contextWindow < 32768
+        ? {
+            ...current,
+            contextWindow: 0,
+            maxTokens: Math.min(current.maxTokens, options.maxTokens),
+          }
+        : current
     const settings = {
       ...options,
+      maxRetries: 2,
+      maxRetryDelayMs: 30000,
+      cacheRetention: config.cacheRetention ?? 'short',
       apiKey: 'desktopgo-local',
       fetch: transport ?? nativeFetch(config, api),
     }
     if (api === 'anthropic-messages') {
       const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')
-      return streamSimple({ ...current, api } as Model<typeof api>, context, settings)
+      return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
     }
     if (api === 'openai-responses') {
       const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-responses')
-      return streamSimple({ ...current, api } as Model<typeof api>, context, settings)
+      return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
     }
     const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions')
-    return streamSimple({ ...current, api } as Model<typeof api>, context, settings)
+    return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
   }
   return { model, streamFn }
 }

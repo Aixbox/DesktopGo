@@ -102,7 +102,8 @@ DesktopGo 是一个使用 Tauri 2 + React 19 + Rust 构建的 Windows 桌面启�
 - 使用 Pi Agent Core 和 Pi AI，支持 OpenAI Responses、Chat Completions、Anthropic Messages 及支持工具调用的兼容网关
 - 流式回复，可查看工具调用并停止生成。分组和网页快捷方式先在对话中生成草稿，确认「应用布局」后才写入当前分页或滚动布局
 - 内置“图标分类知识库”，分类条目可编辑，内置条目支持删除与恢复
-- 支持会话与快照保留，面板切换间不丢上下文
+- 内置助手无需安装 CLI。普通聊天不读取启动台布局；可按名称搜索图标、移动到指定页或 Dock、修改文件夹，手动拖动后继续调整
+- 输入 `/usage` 查看上下文、Token 和缓存统计，`/compact` 压缩历史，`/memory` 管理偏好，`/retry` 从上次有效草稿继续，`/clear` 新建会话
 
 ### DesktopGo CLI
 

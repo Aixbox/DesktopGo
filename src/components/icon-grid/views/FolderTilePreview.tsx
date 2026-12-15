@@ -220,11 +220,13 @@ export function FolderTilePreview(props: FolderTilePreviewProps) {
             transition={transition}
             onPointerDown={event => {
               // Stacked miniatures open/drag the folder; only direct app shortcuts own the press.
-              if (direct) event.stopPropagation()
+              if (direct && !event.currentTarget.closest('[data-layout-preview]'))
+                event.stopPropagation()
             }}
             onClick={event => {
               event.stopPropagation()
-              if (direct && !selectionMode) onLaunchIcon(child.icon.path)
+              if (direct && !selectionMode && !event.currentTarget.closest('[data-layout-preview]'))
+                onLaunchIcon(child.icon.path)
               else onOpenFolder(folder.id)
             }}
           >

@@ -31,7 +31,7 @@ async fn receive(client: &mut NamedPipeServer) -> io::Result<Vec<u8>> {
 async fn handle(app: tauri::AppHandle, mut client: NamedPipeServer) -> io::Result<()> {
     let data = receive(&mut client).await?;
     let result = match parse(&data) {
-        Ok((action, input)) => super::dispatch(&app, action, input).await,
+        Ok((action, input)) => crate::layout_bridge::dispatch(&app, action, input).await,
         Err(error) => Err(error),
     };
     respond(client, result).await

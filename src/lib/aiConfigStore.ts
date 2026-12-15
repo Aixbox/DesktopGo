@@ -1,4 +1,5 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
+import { cleanLimits, type ModelLimits } from './aiModelProfile'
 
 const STORE_PATH = import.meta.env?.DEV ? 'dev/aiConfig.json' : 'aiConfig.json'
 const KEY = 'aiConfig'
@@ -32,6 +33,9 @@ export interface AiConfig {
   reasoningEffort: AiReasoningEffort
   enabled: boolean
   modelOptions: string[]
+  limits: Record<string, ModelLimits>
+  modelMetadata: Record<string, ModelLimits>
+  cacheRetention: 'none' | 'short' | 'long'
 }
 
 export const DEFAULT_AI_CONFIG: AiConfig = {
@@ -44,6 +48,9 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   reasoningEffort: 'none',
   enabled: false,
   modelOptions: [],
+  limits: {},
+  modelMetadata: {},
+  cacheRetention: 'short',
 }
 
 const asString = (value: unknown, fallback: string): string =>
@@ -94,6 +101,9 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
     ),
     enabled: asBoolean(source.enabled, DEFAULT_AI_CONFIG.enabled),
     modelOptions: asModelOptions(source.modelOptions),
+    limits: cleanLimits(source.limits),
+    modelMetadata: cleanLimits(source.modelMetadata),
+    cacheRetention: asOption(source.cacheRetention, ['none', 'short', 'long'], 'short'),
   }
 }
 
@@ -120,8 +130,14 @@ export function getAiModelOptions(config: AiConfig): string[] {
   return [model, ...config.modelOptions]
 }
 
-export function mergeAiModels(config: AiConfig, fetched: string[]) {
-  const models = asModelOptions(fetched)
+export interface DiscoveredModel {
+  id: string
+  context_window?: number
+  max_output_tokens?: number
+}
+
+export function mergeAiModels(config: AiConfig, fetched: Array<string | DiscoveredModel>) {
+  const models = asModelOptions(fetched.map(row => (typeof row === 'string' ? row : row.id)))
   if (!models.length) return null
   const current = config.model.trim()
   const keepCurrent =
@@ -130,7 +146,19 @@ export function mergeAiModels(config: AiConfig, fetched: string[]) {
       config.modelOptions.length > 0 ||
       models.includes(current))
   const model = keepCurrent ? current : models[0]
-  return { model, modelOptions: asModelOptions([model, ...config.modelOptions, ...models]) }
+  const selection = {
+    model,
+    modelOptions: asModelOptions([model, ...config.modelOptions, ...models]),
+  }
+  if (fetched.every(row => typeof row === 'string')) return selection
+  const metadata = Object.fromEntries(
+    fetched.flatMap(row =>
+      typeof row === 'string'
+        ? []
+        : [[row.id, { contextWindow: row.context_window, maxTokens: row.max_output_tokens }]]
+    )
+  )
+  return { ...selection, modelMetadata: cleanLimits(metadata) }
 }
 
 export function watchAiConfig(update: (config: AiConfig) => void) {

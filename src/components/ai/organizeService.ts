@@ -7,6 +7,7 @@ import {
   buildPersistedLayout,
   hydrateItems,
   readLayoutStrict,
+  serializeItems,
   writePersistedLayout,
 } from '../icon-grid/services/layoutStore'
 import { prepareOrganizedLayout, writeAiOrganizeLayoutState } from './aiOrganizeLayout'
@@ -14,6 +15,8 @@ import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { PersistedLayout } from '../icon-grid/model'
 import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
 import { placeAiWebsiteIcon } from './aiWebsitePlacement'
+import { replacePreviewWebsiteKeys } from './previewWebsiteKeys'
+import { checkDraft } from './draftLayout'
 import {
   createPlanStore,
   listIcons,
@@ -33,6 +36,7 @@ export interface LayoutRequest {
     | 'restore'
     | 'snapshot'
     | 'showPreview'
+    | 'previewStatus'
     | 'clearPreview'
     | 'commit'
   input: {
@@ -41,6 +45,10 @@ export interface LayoutRequest {
     groups?: unknown
     planId?: string
     previewKey?: string
+    previewId?: string
+    snapshotId?: string
+    sourcePreview?: { id: string; revision: number }
+    layout?: PersistedLayout
     version?: string
     websites?: AiWebsiteAddition[]
   }
@@ -49,6 +57,9 @@ export interface LayoutRequest {
 const plans = createPlanStore()
 
 export interface LaunchpadPreview {
+  previewRevision?: number
+  version: string
+  websites: AiWebsiteAddition[]
   scope: LaunchpadGridViewMode
   layout: PersistedLayout
   icons: DesktopIcon[]
@@ -62,6 +73,7 @@ interface Environment {
   }
   refresh: () => void
   showPreview: (preview: LaunchpadPreview) => void
+  currentPreview: (id: string) => LaunchpadPreview
   defaultScrollGroupName: (index: number) => string
 }
 
@@ -125,7 +137,12 @@ function organizeItems(state: State, groups: AiGroup[], placements: WebsitePlace
   }
 }
 
-function buildPreview(state: State, groups: AiGroup[], websites: AiWebsiteAddition[]) {
+function buildPreview(
+  state: State,
+  groups: AiGroup[],
+  websites: AiWebsiteAddition[],
+  edited?: PersistedLayout
+) {
   const icons = [...state.icons]
   const placements = websites.map(addition => {
     const url = normalizeWebsiteUrl(addition.url)
@@ -145,6 +162,19 @@ function buildPreview(state: State, groups: AiGroup[], websites: AiWebsiteAdditi
     }
     return { icon, addition }
   })
+  if (edited) {
+    checkDraft(
+      edited,
+      icons.map(icon => icon.id)
+    )
+    return {
+      scope: state.snapshot.scope,
+      layout: edited,
+      icons,
+      version: state.snapshot.version,
+      websites,
+    }
+  }
   const prepared = prepareOrganizedLayout(organizeItems(state, groups, placements))
   const layout = buildPersistedLayout(
     prepared.items,
@@ -158,15 +188,17 @@ function buildPreview(state: State, groups: AiGroup[], websites: AiWebsiteAdditi
     prepared.hotseat
   )
   if (prepared.scrollGroups) layout.scrollGroupItemsExplicit = true
-  return { scope: prepared.scope, layout, icons }
+  return { scope: prepared.scope, layout, icons, version: state.snapshot.version, websites }
 }
 
-async function commit(state: State, groups: AiGroup[], websites: AiWebsiteAddition[] = []) {
+async function commitPreview(state: State, id: string) {
+  const preview = state.environment.currentPreview(id)
+  requireVersion(state.snapshot, preview.version)
   const created: string[] = []
-  const placements = []
+  const replacements = new Map<string, string>()
   let icons = state.icons
   try {
-    for (const addition of websites) {
+    for (const addition of preview.websites) {
       let icon = findWebsiteIcon(icons, addition.url)
       if (!icon) {
         const result = await createAiWebsiteIcon(addition)
@@ -175,10 +207,15 @@ async function commit(state: State, groups: AiGroup[], websites: AiWebsiteAdditi
         if (!icon) throw new Error('网页图标创建失败。')
         if (result.imported_count > 0) created.push(icon.id)
       }
-      placements.push({ addition, icon })
+      const temporary = findWebsiteIcon(preview.icons, addition.url)
+      if (!temporary) throw new Error('网页图标创建失败。')
+      if (temporary.id !== icon.id) replacements.set(temporary.id, icon.id)
     }
     requireVersion((await readState(state.environment)).snapshot, state.snapshot.version)
-    await writeAiOrganizeLayoutState(organizeItems(state, groups, placements))
+    const edited = state.environment.currentPreview(id)
+    const layout = replacePreviewWebsiteKeys(edited.layout, replacements)
+    await writePersistedLayout(layout, preview.scope, state.layout?.revision ?? 0, true)
+    return layout
   } catch (error) {
     if (created.length) await invoke('delete_icons', { targets: created.map(id => ({ id })) })
     throw error
@@ -190,7 +227,33 @@ export async function organize({ action, input }: LayoutRequest, environment: En
   const state = await readState(environment)
   const { snapshot, layout } = state
   if (action === 'list') return listIcons(snapshot, input.cursor, input.limit)
-  if (action === 'snapshot') return snapshot
+  if (action === 'snapshot') {
+    const live = input.previewId ? environment.currentPreview(input.previewId) : null
+    if (live) requireVersion(snapshot, live.version)
+    const icons = live?.icons ?? state.icons
+    const websiteKeys = Object.fromEntries(
+      icons
+        .filter(icon => icon.item_type === 'website')
+        .map(icon => [normalizeWebsiteUrl(icon.target_path), icon.id])
+    )
+    const draft = live?.layout ?? {
+      ...layout,
+      items: serializeItems(state.items),
+      slots: layout?.slots ?? [],
+      dockKeys: snapshot.dock,
+      placements: undefined,
+      checksum: undefined,
+    }
+    return {
+      ...snapshot,
+      previewId: input.previewId,
+      previewRevision: live?.previewRevision,
+      layout: draft,
+      websiteKeys,
+      websites: live?.websites,
+      icons: live ? buildAiIconInputs(icons, environment.current().customNames) : snapshot.icons,
+    }
+  }
   if (action === 'get') {
     return {
       ...snapshot,
@@ -213,25 +276,45 @@ export async function organize({ action, input }: LayoutRequest, environment: En
       await writePersistedLayout(plan.baseline, snapshot.scope, layout?.revision ?? 0)
       plans.remove(id)
     } else {
-      await commit(state, plan.groups)
+      await writeAiOrganizeLayoutState(organizeItems(state, plan.groups, []))
       plan.appliedVersion = (await readState(environment)).snapshot.version
     }
     environment.refresh()
     return { ok: true, action, planId: id }
   }
   requireVersion(snapshot, input.version)
-  const websites = action === 'commit' || action === 'showPreview' ? (input.websites ?? []) : []
+  if (action === 'commit') {
+    if (!input.previewId) throw new Error('预览已取消。')
+    const applied = await commitPreview(state, input.previewId)
+    const originalFolders = new Map(
+      state.items.filter(item => item.kind === 'folder').map(item => [item.id, item])
+    )
+    const groups = applied.items.flatMap(item => {
+      if (item.type !== 'folder') return []
+      const original = originalFolders.get(item.id)
+      if (
+        original?.name === item.name &&
+        original.size === item.size &&
+        original.children.length === item.children.length &&
+        original.children.every((child, index) => child.key === item.children[index])
+      )
+        return []
+      return [{ folder_name: item.name, folder_size: item.size, icon_keys: item.children }]
+    })
+    environment.refresh()
+    return { ok: true, groups }
+  }
+  const websites = action === 'showPreview' ? (input.websites ?? []) : []
+  if (action === 'showPreview' && input.layout) {
+    environment.showPreview(buildPreview(state, [], websites, input.layout))
+    return { ok: true }
+  }
   const groups =
     websites.length && Array.isArray(input.groups) && !input.groups.length
       ? []
       : validateGroups(input.groups, snapshot.icons)
   if (action === 'showPreview') {
     environment.showPreview(buildPreview(state, groups, websites))
-    return { ok: true }
-  }
-  if (action === 'commit') {
-    await commit(state, groups, websites)
-    environment.refresh()
     return { ok: true }
   }
   if (action !== 'preview' && action !== 'validate') throw new Error('Unsupported action')
