@@ -621,6 +621,9 @@ test('tool rows disclose available details only and distinguish pending, failed 
   const { ChatToolRecord } = renderModule('../chat/ChatTool.tsx', {
     'lucide-react': require('lucide-react'),
     './toolLabels': toolLabels,
+    '@/lib/i18n': {
+      translate: (text, params) => text.replace(/[{](\w+)[}]/g, (_, key) => params[key]),
+    },
   })
   const render = (record, pending = false) =>
     renderToStaticMarkup(
@@ -638,6 +641,28 @@ test('tool rows disclose available details only and distinguish pending, failed 
     /<details[^>]*><summary.*搜索图标.*<\/summary>.*调用参数.*query.*执行结果.*found/
   )
   assert.doesNotMatch(success, /<details[^>]* open/)
+  const page = render({
+    name: 'icons_list',
+    argsText: '{"cursor":60,"limit":100}',
+    resultText: '{"ok":true,"count":99,"total":159,"nextCursor":null}',
+  })
+  assert.match(page, /第 61–159 项，共 159 项。模型收到每项的编号、名称/)
+  const layout = render({
+    name: 'get_layout',
+    resultText: JSON.stringify({
+      grid: {
+        page: 2,
+        height: 4,
+        columns: 3,
+        startRow: 3,
+        rows: ['f1 f1 i120', '. . .'],
+        labels: { f1: '办公' },
+      },
+    }),
+  })
+  assert.match(layout, /第 2 页 · 3 列 × 4 行/)
+  assert.match(layout, /<pre[^>]*> 3 +f1 +f1 +i120\n 4 +\. +\. +\.<\/pre>/)
+  assert.match(layout, /f1 办公/)
   const failure = render({ state: 'error', resultText: 'invalid input' })
   assert.match(failure, /失败.*invalid input/)
   assert.doesNotMatch(failure, /工具调用已完成/)

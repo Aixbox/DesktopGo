@@ -7,6 +7,7 @@ import {
 import type { Api, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AiConfig } from '../../lib/aiConfigStore'
+import { MAX_REASONING_TRACE_CHARS } from '../../lib/aiOrganizeSessions'
 import type { AiAgentEvent } from './aiOrganizePanelModel'
 import type { OrganizeSnapshot } from './organizePlan'
 import { createPiTools } from './piTools'
@@ -57,6 +58,44 @@ function systemPrompt(run: AgentRun) {
 
 type Emit = (phase: string, data?: Partial<AiAgentEvent>) => void
 
+// The model receives the full tool content. Only the saved chat trace is bounded.
+function traceResult(event: Extract<AgentEvent, { type: 'tool_execution_end' }>) {
+  const result = event.result?.details
+  if (event.isError) {
+    const error = event.result?.content?.find(
+      (part: { type: string }) => part.type === 'text'
+    )?.text
+    return JSON.stringify({ ok: false, error: error ?? result?.error })
+  }
+  if (result?.icons) {
+    const examples = result.icons
+      .slice(0, 3)
+      .map(({ key, name }: { key: string; name: string }) => [key, name].join(' '))
+    return JSON.stringify({
+      ok: true,
+      count: result.icons.length,
+      total: result.total,
+      nextCursor: result.nextCursor,
+      examples,
+    })
+  }
+  if (result?.preferences !== undefined) return JSON.stringify({ ok: true })
+  const detail = JSON.stringify(result)
+  if (!result?.grid || detail.length <= MAX_REASONING_TRACE_CHARS) return detail
+  const { scope, itemsPerPage, occupiedCells, grid } = result
+  const summary = { scope, itemsPerPage, occupiedCells, grid, truncated: true }
+  const reduced = JSON.stringify(summary)
+  if (reduced.length <= MAX_REASONING_TRACE_CHARS) return reduced
+  const { page, columns, height, startRow, rows } = grid
+  const compact = JSON.stringify({
+    scope,
+    grid: { page, columns, height, startRow, rows },
+    truncated: true,
+  })
+  if (compact.length <= MAX_REASONING_TRACE_CHARS) return compact
+  return JSON.stringify({ scope, page, columns, height, truncated: true })
+}
+
 function relay(event: AgentEvent, emit: Emit, separator: string) {
   if (event.type === 'turn_start') emit('model')
   if (event.type === 'message_update') {
@@ -78,28 +117,10 @@ function relay(event: AgentEvent, emit: Emit, separator: string) {
       detail: JSON.stringify(event.args),
     })
   } else if (event.type === 'tool_execution_end') {
-    const result = event.result?.details
-    const summary = event.isError
-      ? {
-          ok: false,
-          error:
-            event.result?.content?.find((part: { type: string }) => part.type === 'text')?.text ??
-            result?.error,
-        }
-      : result?.icons
-        ? {
-            ok: true,
-            count: result.icons.length,
-            total: result.total,
-            nextCursor: result.nextCursor,
-          }
-        : result?.preferences !== undefined
-          ? { ok: true }
-          : result
     emit('toolResult', {
       toolName: event.toolName,
       toolCallId: event.toolCallId,
-      detail: JSON.stringify(summary),
+      detail: traceResult(event),
     })
   }
   return false

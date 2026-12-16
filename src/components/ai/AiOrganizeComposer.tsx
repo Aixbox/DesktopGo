@@ -19,8 +19,8 @@ import {
   type AiReasoningEffort,
 } from '@/lib/aiConfigStore'
 import {
-  PROMPT_PRESETS,
   getComposerCommandLabel,
+  getPromptPresets,
   type AiComposerCommand,
   type AiOrganizePhase,
   type QueuedAiPrompt,
@@ -355,21 +355,19 @@ export function AiOrganizeComposer({
               animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0, scale: 1 }}
               exit={prefersReducedMotion ? undefined : { opacity: 0, y: 4, scale: 0.98 }}
               transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute bottom-[calc(100%+0.5rem)] right-0 z-20 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-border/85 bg-popover p-1.5 shadow-xl"
+              className="absolute bottom-[calc(100%+0.5rem)] right-0 z-20 max-h-[max(8rem,calc(100vh-18rem))] w-[min(360px,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border border-border/85 bg-popover p-1.5 shadow-xl"
             >
-              {PROMPT_PRESETS.map(preset => (
+              {getPromptPresets(phase === 'preview').map(preset => (
                 <button
-                  key={preset.id}
+                  key={preset.key}
                   type="button"
                   onClick={() => onSelectPreset(preset.prompt)}
-                  title={translate(preset.description)}
+                  title={preset.description}
                   className="block w-full rounded-sm px-2.5 py-2 text-left transition-colors hover:bg-accent hover:text-foreground"
                 >
-                  <div className="text-xs font-medium text-foreground">
-                    {translate(preset.label)}
-                  </div>
+                  <div className="text-xs font-medium text-foreground">{preset.title}</div>
                   <div className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted-foreground">
-                    {translate(preset.description)}
+                    {preset.description}
                   </div>
                 </button>
               ))}

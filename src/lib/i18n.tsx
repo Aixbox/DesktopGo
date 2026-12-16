@@ -844,15 +844,6 @@ const EN_MESSAGES: Record<string, string> = {
   未配置模型: 'No model configured',
   '还没有可选模型，请先到设置页填写模型名称。':
     'No models to switch yet. Fill in a model name in Settings first.',
-  按用途整理: 'Organize by use',
-  '按用途分组，常用入口优先，分区排版。': 'Group by use and prioritize frequent shortcuts in separate rows.',
-  工作优先: 'Work first',
-  '先收拢开发、办公、设计和系统工具。':
-    'Group development, office, design, and system tools first.',
-  精简分组: 'Compact groups',
-  '只保留确定的大类，避免过度整理。': 'Keep only confident broad groups and avoid over-organizing.',
-  调整当前预览: 'Refine preview',
-  '参考已有预览继续优化。': 'Continue improving from the current preview.',
   新的整理对话: 'New organize chat',
   '正在根据你的要求生成新的整理预览...':
     'Generating a new organization preview from your request...',

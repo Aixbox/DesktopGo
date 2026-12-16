@@ -12,6 +12,7 @@ export interface OrganizeSnapshot {
   scope: 'paged' | 'scroll'
   icons: Array<AiIconInput & { folder?: string; category?: string }>
   dock: Array<string | null>
+  dockEnabled?: boolean
 }
 
 export function validateGroups(

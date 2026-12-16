@@ -2,7 +2,11 @@ import type { AgentTool, AgentToolParams } from '@earendil-works/pi-agent-core'
 import { arr, int, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import type { AiWebsiteAddition } from '../../lib/aiOrganizeSessions'
 import { normalizeWebsiteUrl } from '../../lib/websiteIcon'
+import type { PersistedLayout } from '../icon-grid/model'
+import { getDockItemKeys } from '../icon-grid/domain/dock'
+import { areSlotsEqual } from '../icon-grid/domain/slots'
 import { listIcons, type OrganizeSnapshot } from './organizePlan'
+import { createGridReferences, layoutSummary, placementFeedback } from './agentGrid'
 import { categoryKey, isPlaceholderName, validateCategoryRename } from './draftFolders'
 import {
   changeLayout,
@@ -90,76 +94,6 @@ function locations(snapshot: OrganizeSnapshot) {
   return places
 }
 
-function homeSummary(snapshot: OrganizeSnapshot) {
-  const { columns, pageSize, slots, items, coordinates } = initialLayout(snapshot)
-  if (!slots || !columns || !pageSize || snapshot.scope !== 'paged') return undefined
-  const types = new Map(
-    items.map(item =>
-      item.type === 'icon'
-        ? ([item.key, 'I'] as const)
-        : ([`${item.type}:${item.id}`, item.type === 'folder' ? 'F' : 'W'] as const)
-    )
-  )
-  const cells = Array<string>(pageSize).fill('.')
-  const counts = { folders: 0, icons: 0, widgets: 0 }
-  slots.slice(0, pageSize).forEach((id, index) => {
-    if (!id) return
-    const type = types.get(id)
-    if (type === 'F') counts.folders++
-    if (type === 'I') counts.icons++
-    if (type === 'W') counts.widgets++
-    cells[index] = type ?? '?'
-  })
-  for (const entry of coordinates ?? []) {
-    for (const cell of entry.cells) {
-      if (cell.page === 0 && cell.row * columns + cell.col < pageSize)
-        cells[cell.row * columns + cell.col] = types.get(entry.id) ?? '?'
-    }
-  }
-  const rows = Array.from({ length: Math.ceil(pageSize / columns) }, (_, i) =>
-    cells.slice(i * columns, (i + 1) * columns).join('')
-  )
-  return {
-    ...counts,
-    foldersOnly: counts.folders > 0 && cells.every(cell => cell === '.' || cell === 'F'),
-    rows,
-  }
-}
-
-function pageSummary(snapshot: OrganizeSnapshot) {
-  const layout = initialLayout(snapshot)
-  const { columns, pageSize, slots } = layout
-  if (snapshot.scope === 'scroll')
-    return {
-      grids: layout.scrollGroups?.map(grid => ({ name: grid.name, items: grid.itemIds.length })),
-    }
-  if (!slots || !pageSize) return {}
-  const itemsPerPage = Array<number>(Math.ceil(slots.length / pageSize)).fill(0)
-  slots.forEach((id, index) => {
-    if (id) itemsPerPage[Math.floor(index / pageSize)]++
-  })
-  const occupiedCells = itemsPerPage.map(() => 0)
-  for (const entry of layout.coordinates ?? []) {
-    for (const cell of entry.cells) occupiedCells[cell.page]++
-  }
-  return {
-    columns,
-    pageSize,
-    itemsPerPage,
-    occupiedCells: layout.coordinates?.length ? occupiedCells : undefined,
-  }
-}
-
-function firstRow(snapshot: OrganizeSnapshot) {
-  const layout = initialLayout(snapshot)
-  const order = layout.slots
-  if (snapshot.scope === 'scroll' || !order || !layout.columns) return undefined
-  const refs = new Map(snapshot.icons.map((icon, index) => [icon.key, `i${index + 1}`]))
-  return order
-    .slice(0, layout.columns)
-    .map(id => (id ? (refs.get(id) ?? (id.startsWith('folder:') ? id : 'widget')) : null))
-}
-
 function readIcons(
   snapshot: OrganizeSnapshot,
   args: { cursor?: number; limit?: number; query?: string },
@@ -213,6 +147,25 @@ function resolveKeys(snapshot: OrganizeSnapshot, keys: string[]) {
   })
 }
 
+function ungroupedOnGrid(layout: PersistedLayout) {
+  const pinned = new Set(layout.dockKeys)
+  return layout.items.filter(item => item.type === 'icon' && !pinned.has(item.key)).length
+}
+
+// Bulk edits can also affect a pinned folder indirectly by reusing its name
+// or taking one of its children. Check the proposed layout before saving it.
+function checkDock(before: PersistedLayout, after: PersistedLayout) {
+  const pinned = getDockItemKeys(before.dockKeys)
+  const message = 'Keep the Dock intact. Exclude dock:true icons and folders from grouping.'
+  if (!areSlotsEqual(pinned, getDockItemKeys(after.dockKeys))) throw new Error(message)
+  for (const item of before.items) {
+    if (item.type !== 'folder' || !pinned.includes('folder:' + item.id)) continue
+    const next = after.items.find(entry => entry.type === 'folder' && entry.id === item.id)
+    if (next?.type !== 'folder' || !areSlotsEqual(item.children, next.children))
+      throw new Error(message)
+  }
+}
+
 function websiteAddition(
   args: AgentToolParams<typeof websiteParameters>,
   websites: AiWebsiteAddition[]
@@ -242,6 +195,7 @@ function createDraftState(options: ToolOptions) {
   let snapshot: OrganizeSnapshot | undefined
   let draft: LayoutDraft | undefined
   const submitted = new Set<string>()
+  const gridRefs = createGridReferences()
   const automaticFolders = new Set<string>()
   let selectedStyle: AgentToolParams<typeof arrangeParameters>['style']
   let original: OrganizeSnapshot | undefined
@@ -266,9 +220,13 @@ function createDraftState(options: ToolOptions) {
       websites.push(site)
     } else if (change.keys) change.keys = resolveKeys(state, change.keys)
     const layout = changeLayout(state, change)
-    if (!change.groups && !change.arrange && !change.compact) automaticFolders.clear()
-    snapshot = { ...state, layout, dock: layout.dockKeys, icons, websites }
-    draft = {
+    const movesToDock = change.destination === 'dock' || change.website?.placement === 'dock'
+    if (movesToDock && state.dockEnabled === false)
+      throw new Error('The Dock is disabled. Ask the user to enable it in settings first.')
+    if (!movesToDock && change.destination !== 'grid' && !change.moveFolder) {
+      checkDock(initialLayout(current), layout)
+    }
+    const nextDraft = {
       layout,
       version: state.version,
       websites,
@@ -276,14 +234,20 @@ function createDraftState(options: ToolOptions) {
         ? { id: state.previewId, revision: state.previewRevision ?? 0 }
         : undefined,
     }
-    await options.checkpoint?.(draft)
+    await options.checkpoint?.(nextDraft)
+    draft = nextDraft
+    if (!change.groups && !change.arrange && !change.compact) automaticFolders.clear()
+    if (change.placement || change.compact) selectedStyle = undefined
+    snapshot = { ...state, layout, dock: layout.dockKeys, icons, websites }
     const groups = draftGroups(layout)
+    const feedback =
+      change.placement && placementFeedback(layout, change.placement, options.pageLimit)
     return {
       ok: true,
       folders: groups.length,
       assigned: groups.flatMap(g => g.icon_keys).length,
-      ...pageSummary(snapshot),
-      home: change.arrange ? homeSummary(snapshot) : undefined,
+      ungroupedOnGrid: ungroupedOnGrid(layout),
+      ...layoutSummary(snapshot, Boolean(change.arrange), feedback),
     }
   }
   async function organize(args: AgentToolParams<typeof groupParameters>) {
@@ -364,15 +328,22 @@ function createDraftState(options: ToolOptions) {
       layoutVersion: snapshot?.version,
     }
   }
-  return { load, apply, organize, arrange, result }
+  return { load, apply, organize, arrange, result, gridRefs }
 }
 
-function editingTools({ apply, load, arrange }: ReturnType<typeof createDraftState>) {
+function editingTools({ apply, load, arrange, gridRefs }: ReturnType<typeof createDraftState>) {
   return [
+    tool(
+      'place_items',
+      '按网格排版',
+      'Paged only. Horizontal runs from 1-based page, row, column. Each grid key once, automatic widths. Move swaps together. Others stay fixed. Empty pages collapse.',
+      obj({ runs: arr(obj({ page: int(), row: int(), column: int(), keys: arr(str()) })) }),
+      async ({ runs }) => apply({ placement: { runs, refs: gridRefs(await load()) } })
+    ),
     tool(
       'arrange_layout',
       '智能排版',
-      'Keep groups and Dock. Paged styles: zones = folders above icons in four blocks with row/column gaps; folders_only = reserve page one for folders, move everything else to later pages. balanced = prioritize direct access. priority: ordered top-level keys or folder IDs.',
+      'Presets keep groups and Dock. Paged: zones = four blocks, folders_only = only folders on page one. balanced = prioritize top-level keys or folder IDs in order.',
       arrangeParameters,
       arrange
     ),
@@ -386,7 +357,7 @@ function editingTools({ apply, load, arrange }: ReturnType<typeof createDraftSta
     tool(
       'move_folder',
       '移动文件夹',
-      'Move a whole folder by ID or unique name to a page or scroll grid. Page and position start at 1.',
+      'Move a folder by ID or unique name to a page or scroll grid. Start at 1. Move Dock folders only on explicit request.',
       obj({ folder: str(), page: int(), position: opt(int()) }),
       async ({ folder, ...args }) => apply({ ...args, moveFolder: folder })
     ),
@@ -442,7 +413,7 @@ function editingTools({ apply, load, arrange }: ReturnType<typeof createDraftSta
     tool(
       'move_icons',
       '移动图标',
-      'Move icons to a folder by name, a grid page or the dock. Page and position start at 1.',
+      'Move icons to a folder, grid or Dock. Page and position start at 1. Change the Dock only on explicit request.',
       obj({
         ...move,
         destination: oneOf(['folder', 'grid', 'dock']),
@@ -454,14 +425,14 @@ function editingTools({ apply, load, arrange }: ReturnType<typeof createDraftSta
     tool(
       'move_to_dock',
       '调整固定栏',
-      'Move or reorder icons in the dock. Position starts at 1.',
+      'Only on explicit request, move or reorder icons in the Dock. Position starts at 1.',
       obj(move),
       async args => apply({ destination: 'dock', keys: args.icon_keys, position: args.position })
     ),
     tool(
       'move_to_page',
       '移动到指定页面',
-      'Move icons to a page or scroll grid. Page and position start at 1. Batches spill into later pages. For a folder-only home use arrange_layout with folders_only.',
+      'Move icons to a page or scroll grid. Start at 1. Batches spill into later pages. Move Dock icons only on explicit request.',
       obj({ ...move, page: int() }),
       async args =>
         apply({
@@ -504,12 +475,13 @@ export function createPiTools(options: ToolOptions) {
     tool(
       'get_layout',
       '读取布局',
-      'List folders, counts and home.rows: F folder, I icon, W widget, . empty. Use search_icons with folder ID for members.',
-      obj(paging),
+      'Page or scroll grid from 1. i icon, f folder, w widget, . empty. Repeated keys span cells. Continue nextRow via start_row. cursor is for folders.',
+      obj({ ...paging, page: opt(int()), start_row: opt(int()) }),
       async args => {
         const snapshot = await load()
         const layout = initialLayout(snapshot)
         const places = locations(snapshot)
+        const refs = state.gridRefs(snapshot)
         const folders = layout.items.filter(item => item.type === 'folder')
         const counts = new Map<string, number>()
         for (const folder of folders) {
@@ -517,15 +489,23 @@ export function createPiTools(options: ToolOptions) {
           counts.set(key, (counts.get(key) ?? 0) + 1)
         }
         const start = args.cursor ?? 0
-        const limit = Math.min(args.limit ?? 50, options.pageLimit ?? 100)
+        // Leave room for the grid on small models. Folder details have their own cursor.
+        const folderLimit = options.pageLimit && options.pageLimit <= 6 ? 1 : options.pageLimit
+        const limit = Math.min(args.limit ?? 50, folderLimit ?? 100)
         listIcons(snapshot, start, limit)
         const end = start + limit
         return {
           scope: snapshot.scope,
-          ...pageSummary(snapshot),
-          firstRowAnchors: firstRow(snapshot),
-          home: homeSummary(snapshot),
+          dockEnabled: snapshot.dockEnabled,
+          ungroupedOnGrid: ungroupedOnGrid(layout),
+          ...layoutSummary(snapshot, true, {
+            refs,
+            page: args.page ?? 1,
+            startRow: args.start_row,
+            pageLimit: options.pageLimit,
+          }),
           folders: folders.slice(start, end).map(f => ({
+            key: refs.get('folder:' + f.id),
             id: `folder:${f.id}`,
             name: f.name,
             size: f.size,
@@ -541,7 +521,7 @@ export function createPiTools(options: ToolOptions) {
     tool(
       'organize_icons',
       '整理图标',
-      'Group and balance all pages. Append batches; same category adds to its folder. Replace resets this run.',
+      'Group in batches. Exclude dock:true icons and folders. Same name reuses a folder. Replace resets this run. Check get_layout, then use place_items for pages.',
       groupParameters,
       state.organize
     ),
@@ -588,22 +568,29 @@ export function createPiTools(options: ToolOptions) {
       }
     ),
   ]
-  const minimal = options.pageLimit && options.pageLimit <= 4
-  const available = minimal
-    ? tools.filter(t =>
-        [
-          'icons_list',
-          'search_icons',
-          'organize_icons',
-          'get_user_preferences',
-          'arrange_layout',
-          'compact_layout',
-          'get_layout',
-          'move_folder',
-          'merge_folders',
-          'rename_folder',
-        ].includes(t.name)
-      )
-    : tools
+  const available =
+    options.pageLimit && options.pageLimit <= 4
+      ? tools.flatMap(tool => {
+          const description = compactToolDescriptions[tool.name]
+          return description ? [{ ...tool, description }] : []
+        })
+      : tools
   return { result: state.result, tools: available }
+}
+
+// Leave room for the latest tool response in a small context window.
+const compactToolDescriptions: Record<string, string> = {
+  icons_list: 'Read icons. Follow nextCursor.',
+  search_icons: 'Search icons or folder ID.',
+  organize_icons: 'Append groups outside Dock. Reuse names. Replace resets this run.',
+  get_user_preferences: 'Read preferences.',
+  arrange_layout: 'Order top-level keys or folder IDs. Zones and folders_only need pages.',
+  place_items: 'Paged horizontal runs from 1. Each key once. Move swaps together.',
+  compact_layout: 'Pack from first page.',
+  get_layout: 'Read page or grid from 1. Continue nextRow via start_row.',
+  move_to_dock: 'Explicit Dock requests only. Position from 1.',
+  move_to_page: 'Move to page or grid from 1. Preserve Dock unless requested.',
+  move_folder: 'Move a folder by ID. Start at 1.',
+  merge_folders: 'Merge folders by ID.',
+  rename_folder: 'Rename a folder.',
 }

@@ -7,7 +7,7 @@ import { createCanonicalLayoutSnapshot } from '../icon-grid/domain/canonicalLayo
 import { prepareMeasuredPagedLayout } from '../icon-grid/domain/pagedLayoutHydration.ts'
 import { hydrateItems } from '../icon-grid/services/layoutStore.ts'
 
-function fixture(count, columns = 6, rows = 4, frequent = []) {
+function fixture(count, columns = 6, rows = 4, frequent = [], options = {}) {
   const icons = Array.from({ length: count }, (_, i) => ({
     key: `app-${i + 1}`,
     name: `App ${i + 1}`,
@@ -29,12 +29,140 @@ function fixture(count, columns = 6, rows = 4, frequent = []) {
     load: async () => snapshot,
     signal: new AbortController().signal,
     frequent,
+    ...options,
   })
   const call = async (name, args = {}) =>
     (await state.tools.find(t => t.name === name).execute(name, args)).details
   const draft = () => state.result().draft.layout
   return { call, draft, ids, snapshot, layout }
 }
+
+test('a named grid preserves the footprints of old layouts without coordinates on every page', async () => {
+  const { layout, ids, snapshot, call } = fixture(10, 6, 3)
+  layout.items = [
+    { type: 'folder', id: 'work', name: '工作', children: ids.slice(0, 2), size: '2x2' },
+    { type: 'folder', id: 'play', name: '娱乐', children: ids.slice(2, 4), size: '1x1' },
+    { type: 'widget', id: 'time', provider: 'clock', label: '时钟', spanX: 2, spanY: 1 },
+    ...layout.items.slice(4),
+  ]
+  layout.items[3].size = '1x2'
+  layout.slots = Array(54).fill(null)
+  layout.slots[0] = 'folder:work'
+  layout.slots[2] = 'folder:play'
+  layout.slots[5] = ids[4]
+  layout.slots[36] = 'widget:time'
+  layout.slots.splice(42, 3, ids[5], ids[6], ids[7])
+  layout.slots[50] = ids[8]
+  layout.dockKeys = [ids[9]]
+  snapshot.icons[4].target_leaf = 'private.exe'
+  const report = await call('get_layout')
+  assert.deepEqual(report.itemsPerPage, [3, 0, 5])
+  assert.deepEqual(report.occupiedCells, [7, 0, 6])
+  assert.deepEqual(report.home.rows, ['FFF..I', 'FF...I', '......'])
+  assert.deepEqual(report.grid.rows, ['f1 f1 f2 . . i5', 'f1 f1 . . . i5', '. . . . . .'])
+  assert.deepEqual(report.grid.labels, { f1: '工作', f2: '娱乐', i5: 'App 5' })
+  assert.equal(report.folders[1].key, 'f2')
+  assert.deepEqual(report.grid.spans, { f1: '2x2', i5: '1x2' })
+  assert.deepEqual(report.grid.emptyColumns, [4, 5])
+  assert.deepEqual(report.grid.emptyRows, [3])
+  assert.deepEqual(report.grid.isolated, ['i5'])
+  assert.doesNotMatch(JSON.stringify(report.grid), /app-|private.exe|App 10/)
+  assert.deepEqual((await call('get_layout', { page: 2 })).grid.emptyRows, [1, 2, 3])
+  const { grid } = await call('get_layout', { page: 3 })
+  assert.equal(grid.rows[0], 'w1 w1 . . . .')
+  assert.equal(grid.labels.w1, '时钟')
+  assert.equal(grid.spans.w1, '2x1')
+  await assert.rejects(call('get_layout', { page: 4 }), /Invalid page/)
+  await assert.rejects(call('get_layout', { start_row: 0 }), /start_row/)
+  const placed = await call('place_items', {
+    runs: [
+      { page: 3, row: 1, column: 1, keys: ['f1', 'i6', 'i7', 'i8'] },
+      { page: 1, row: 1, column: 1, keys: ['w1'] },
+    ],
+  })
+  assert.deepEqual(placed.itemsPerPage, [3, 5])
+  assert.equal(placed.grid.page, 2)
+  assert.equal(placed.grid.rows[0], 'f1 f1 i6 i7 i8 .')
+  assert.deepEqual((await call('get_layout', { page: 2 })).grid, placed.grid)
+})
+
+test('free layout can reshape a page atomically without a template or accidental moves', async () => {
+  const { layout, call, draft, ids } = fixture(15, 13, 5)
+  layout.dockKeys = [ids[14]]
+  layout.slots[14] = null
+  await call('create_folder', { folder_name: '开发', folder_size: '2x2', icon_keys: ['i1', 'i2'] })
+  const initial = await call('get_layout')
+  const folder = initial.folders[0]
+  const placed = await call('place_items', {
+    runs: [
+      { page: 1, row: 2, column: 2, keys: [folder.key, 'i3', 'i4', 'i5'] },
+      { page: 1, row: 3, column: 4, keys: ['i6', 'i7', 'i8'] },
+      { page: 1, row: 2, column: 9, keys: ['i9', 'i10', 'i11'] },
+      { page: 1, row: 3, column: 9, keys: ['i12', 'i13', 'i14'] },
+    ],
+  })
+  assert.deepEqual(placed.grid.rows.slice(1, 3), [
+    '. f1 f1 i3 i4 i5 . . i9 i10 i11 . .',
+    '. f1 f1 i6 i7 i8 . . i12 i13 i14 . .',
+  ])
+  assert.deepEqual(placed.grid.emptyColumns, [1, 7, 8, 12, 13])
+  assert.deepEqual(placed.grid.isolated, [])
+  const before = structuredClone(draft())
+  const run = (column, ...keys) => ({ page: 1, row: 3, column, keys })
+  for (const [runs, message] of [
+    [[run(3, 'i3')], /overlaps f1.*row 3, column 3/],
+    [[run(7, 'i3'), run(7, 'i4')], /overlaps i3/],
+    [[run(7, 'i3'), run(8, 'i3')], /Duplicate grid keys: i3/],
+    [[run(7, 'f1', 'f1'), run(2, 'i4', 'i4')], /Duplicate grid keys: f1, i4/],
+    [[run(13, 'i3', 'i4')], /does not fit/],
+    [[run(13, 'f1')], /does not fit/],
+    [[run(0, 'i3')], /Invalid page/],
+    [[{ ...run(2, 'f1'), row: 5 }], /does not fit/],
+    [[{ ...run(2, 'i3'), page: 3000000 }], /Invalid page/],
+    [[run(7, 'i15')], /Unknown grid key/],
+    [[run(7, 'i1')], /Unknown grid key/],
+    [[run(7, 'w9')], /Unknown grid key/],
+  ]) {
+    await assert.rejects(call('place_items', { runs }), message)
+    assert.deepEqual(draft(), before)
+  }
+  await call('place_items', { runs: [run(4, 'i7', 'i6')] })
+  const expected = [...before.slots]
+  expected.splice(29, 2, ids[6], ids[5])
+  assert.deepEqual(draft().slots, expected)
+  assert.deepEqual(draft().dockKeys, [ids[14]])
+  assert.deepEqual(draft().items, before.items)
+  checkDraft(createCanonicalLayoutSnapshot(draft()), ids)
+  const hydrated = prepareMeasuredPagedLayout({
+    layout: draft(),
+    items: hydrateItems(
+      ids.map(id => ({ id })),
+      draft().items
+    ),
+    slots: draft().slots,
+    dockKeys: draft().dockKeys,
+    geometry: { key: 'grid', columns: 13, rows: 5 },
+  })
+  assert.deepEqual(hydrated.slots, expected)
+})
+
+test('small model reads keep absolute rows and distinguish an enclosed hole from a gutter', async () => {
+  const { call, layout } = fixture(24, 5, 5, [], { pageLimit: 4 })
+  layout.slots.splice(12, 0, null)
+  layout.slots.pop()
+  const { grid } = await call('get_layout')
+  const next = await call('get_layout', { start_row: grid.nextRow })
+  const center = await call('get_layout', { start_row: next.grid.nextRow })
+  assert.equal(center.grid.startRow, 3)
+  assert.deepEqual(center.grid.rows, ['i11 i12 . i13 i14'])
+  assert.deepEqual(center.grid.holes, [[3, 3]])
+  assert.deepEqual(center.grid.isolated, [])
+  const placed = await call('place_items', {
+    runs: [{ page: 1, row: 3, column: 3, keys: ['i24'] }],
+  })
+  assert.equal(placed.grid.startRow, 3)
+  assert.deepEqual(placed.grid.holes, [])
+})
 
 test('usage is opt-out and local; new wide folders expose frequent children, including later batches', async () => {
   const entries = {
@@ -121,7 +249,9 @@ test('wide categories form two even rows and a full page falls back to filling g
       icon_keys: Array.from({ length: 6 }, (_, j) => `i${i * 6 + j + 1}`),
     })),
   })
-  const zones = (await call('get_layout')).home
+  const initial = (await call('get_layout')).home
+  assert.deepEqual(initial.rows.slice(0, 3), ['IIIII.', 'FFFF..', 'FFFF..'])
+  const zones = (await call('arrange_layout', { style: 'zones' })).home
   assert.deepEqual(zones.rows.slice(0, 3), ['FF..FF', 'FF..FF', '......'])
   await call('arrange_layout', { style: 'balanced' })
   const smart = draft()
@@ -159,6 +289,9 @@ test('smart scroll order stays inside each named grid, including priority items'
     ]
   )
   checkDraft(createCanonicalLayoutSnapshot(draft()), ids)
+  const { grid } = await call('get_layout', { page: 2 })
+  assert.deepEqual(grid.rows, ['i6 i8 i5 i7'])
+  await assert.rejects(call('place_items', { runs: [] }), /Scroll grids/)
   await assert.rejects(call('arrange_layout', { style: 'folders_only' }), /paged layout/)
 })
 
@@ -173,7 +306,8 @@ test('nine folders form two upper blocks and loose icons form two lower blocks w
   const { call, draft, layout, ids } = fixture(103, 12, 6)
   layout.dockKeys = [ids[102]]
   layout.slots[102] = null
-  const report = await call('organize_icons', { groups: nineFolders() })
+  await call('organize_icons', { groups: nineFolders() })
+  const report = await call('arrange_layout', { style: 'zones' })
   assert.deepEqual(report.home.rows, [
     '..FFF..FF...',
     '..FF...FF...',
@@ -253,7 +387,8 @@ test('a dedicated folder page is created when the whole draft previously fit on 
   const groups = nineFolders()
   groups[0].folder_size = '2x2'
   groups[1].folder_size = '1x2'
-  const { home } = await call('organize_icons', { groups })
+  await call('organize_icons', { groups })
+  const { home } = await call('arrange_layout', { style: 'zones' })
   assert.ok(home.rows.every(row => row[5] === '.'))
   const lastFolderRow = home.rows.map(row => row.includes('F')).lastIndexOf(true)
   const firstIconRow = home.rows.findIndex(row => row.includes('I'))

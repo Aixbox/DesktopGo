@@ -172,6 +172,72 @@ for (const scope of ['paged', 'scroll']) {
     assert.deepEqual(committed.items[0].children, ['web', 'one', 'two'])
     assert.equal(JSON.stringify(committed).includes(key), false)
   })
+
+  test(`${scope}: a requested Dock position survives preview, commit and reload`, async context => {
+    globalThis.window = { crypto: globalThis.crypto }
+    setLayoutHistoryPaused(true)
+    context.after(() => {
+      setLayoutHistoryPaused(false)
+      clearMocks()
+      delete globalThis.window
+    })
+    const db = new Map()
+    mockIPC((command, args) => {
+      if (command === 'get_layout_payload') return db.get(args.key) ?? null
+      if (command === 'set_layout_payload') return void db.set(args.key, args.payload)
+      throw new Error(command)
+    })
+    const current = { launchpadGridViewMode: scope, icons, customNames: {}, dockEnabled: false }
+    let preview
+    const run = (action, input = {}) =>
+      organize(
+        { action, input },
+        {
+          current: () => current,
+          showPreview: next => {
+            preview = next
+          },
+          currentPreview: () => preview,
+          refresh: () => {},
+        }
+      )
+    const tools = () =>
+      createPiTools({
+        signal: new AbortController().signal,
+        load: () => run('snapshot'),
+        pageLimit: 4,
+      })
+    const pin = agent =>
+      agent.tools
+        .find(tool => tool.name === 'move_to_dock')
+        .execute('pin', { icon_keys: ['i2'], position: 1 })
+    const disabled = tools()
+    await assert.rejects(pin(disabled), /Dock is disabled/)
+    assert.equal(disabled.result().draft, undefined)
+    current.dockEnabled = true
+    const items = hydrateLayout(icons, null).items
+    await writeLayout(
+      items,
+      ['one', 'two', 'three', null],
+      ['four'],
+      4,
+      2,
+      'grid',
+      undefined,
+      scope
+    )
+    const agent = tools()
+    await pin(agent)
+    const { draft } = agent.result()
+    await run('showPreview', draft)
+    assert.deepEqual(preview.layout.dockKeys, ['two', 'four'])
+    assert.deepEqual((await readLayoutStrict(scope)).dockKeys, ['four'])
+    await run('commit', { version: draft.version, previewId: 'preview' })
+    const saved = await readLayoutStrict(scope)
+    assert.deepEqual(saved.dockKeys, ['two', 'four'])
+    assert.ok(!saved.slots.includes('two'))
+    assert.ok(!saved.scrollGroups?.some(grid => grid.itemIds.includes('two')))
+  })
 }
 
 test('both the four-zone gutters and a folder-only home survive preview, commit and reload', async context => {

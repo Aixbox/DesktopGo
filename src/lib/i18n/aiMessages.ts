@@ -79,6 +79,15 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   移动图标: 'Move icons',
   紧凑排列: 'Compact layout',
   智能排版: 'Smart layout',
+  按网格排版: 'Arrange on grid',
+  '已读取第 {start}–{end} 项，共 {total} 项。': 'Read items {start}–{end} of {total}.',
+  '模型收到每项的编号、名称及可用的类型、分类和位置信息。':
+    'The model received each key and name, plus available type, category and placement details.',
+  '第 {page} 页 · {columns} 列 × {height} 行': 'Page {page} · {columns} columns × {height} rows',
+  '第 {page} 个网格 · {columns} 列 × {height} 行':
+    'Grid {page} · {columns} columns × {height} rows',
+  'i 图标 · f 文件夹 · w 组件 · . 空位': 'i icon · f folder · w widget · . empty',
+  查看记录数据: 'Show recorded data',
   四区排版: 'Four zones',
   首页只放文件夹: 'Folders only on page one',
   '上方放文件夹，下方放独立图标，左右留出间隔':
@@ -139,6 +148,8 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   '已深度思考 {time}': 'Thought for {time}',
   整理方案: 'Organization plan',
   修改布局: 'Edit layout',
+  '基于此版网格微调排版，保留手动调整，复查对齐和留白。':
+    'Refine this grid, preserve my manual edits and check alignment and spacing.',
   退出修改: 'Exit editing',
   将此布局加入修改上下文: 'Use this layout as the basis for your next edit',
   工具调用: 'Tool call',
@@ -148,8 +159,31 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   '这条记录未保存失败原因。': 'No failure reason was saved for this call.',
   '工具未返回失败原因。': 'The tool did not return a failure reason.',
   '{count} 个网页': '{count} websites',
+  快捷提示: 'Quick prompts',
+  只美化排版: 'Polish layout',
+  '保留分组，对齐图标和文件夹。': 'Align icons and folders. Keep groups intact.',
+  '只移动外层图标和文件夹，保留分组、名称、大小和固定栏。按实际网格把相关入口排在一起，沿组件或大文件夹的边缘对齐，成片留白。逐页复查，修正空洞和落单的图标，生成预览。':
+    'Move only top-level icons and folders. Keep groups, names, sizes and the Dock intact. Use the actual grid to cluster related shortcuts, align them with widgets or large folders and keep whitespace continuous. Review each page, fix stray gaps and isolated icons, and create a preview.',
+  按用途整理: 'Organize by use',
+  '同类归组，相关入口排在一起。': 'Group by use and keep related shortcuts close.',
+  '按用途给图标分组，合并同类文件夹，常用入口可直接打开。分组后重看网格，把文件夹和相关图标排成边缘对齐的区块。空间充足时在区块之间留白。逐页复查，收拢零散的尾行，生成预览。':
+    'Group by purpose, merge similar groups and keep frequent shortcuts directly accessible. Read the grid again after grouping. Align folders and related icons in blocks, leaving space between blocks where room permits. Review each page, balance sparse last rows and create a preview.',
+  工作优先: 'Work first',
+  '首屏按工作流程排列常用工具。': 'Put work tools first, in workflow order.',
+  '首屏优先放工作入口，按工作流程让配套工具相邻，娱乐和游戏单独归组。分组后按实际网格对齐各行起点。逐页复查，减少同一任务来回翻页，生成预览。':
+    'Prioritize work shortcuts on the first screen. Put tools used together next to each other in workflow order. Group entertainment and games separately. Recheck the grid after grouping and align the start of each row. Review all pages, reduce page switches within a task and create a preview.',
+  精简分组: 'Fewer groups',
+  '合并零碎分类，减少翻页。': 'Merge small groups and reduce page turns.',
+  '按用途把图标归入少数大类，合并相近的小分组，难归类的图标保持独立。分组后重看网格，同尺寸文件夹尽量成排，独立图标就近对齐。复查空隙和尾页，能整组前移就少用一页，生成预览。':
+    'Sort icons into a few clear categories and merge related small groups. Leave ambiguous icons outside folders. Read the grid again, line up folders of the same size and align loose icons nearby. Check gaps and the last page. Move whole groups forward when that saves a page, then create a preview.',
+  全部归入文件夹: 'Group all icons',
+  '按分类收纳全部网格图标，保留固定栏。': 'Group all grid icons by category. Keep the Dock intact.',
+  '逐页读取图标库，按分类把网格中的所有图标归入文件夹，包括常用入口。保留固定栏（Dock）的图标、顺序和文件夹内容。沿用网格中的同类文件夹，缺少分类时参考名称和用途，单独成类的图标并入最相关的大类。按网格对齐文件夹，复查所有页面，补齐遗漏后生成预览。':
+    'Read all pages of the icon library. Group every grid icon into folders by category, including frequent shortcuts. Preserve the Dock icons, their order and the contents of Dock folders. Reuse matching grid folders. Infer missing categories from names and uses, and place single items in the closest broader category. Align folders on the grid, review every page and group any missed icons before creating a preview.',
   调整当前方案: 'Refine plan',
-  '参考已有方案继续优化。': 'Refine the current plan.',
+  '保留手动调整，修正错位和分散的入口。': 'Keep manual edits. Fix gaps and misalignment.',
+  '以当前预览为准，保留我的手动调整。检查网格，纠正明显的归类错误，缩短过长的文件夹名。只微调受影响的区域，让同类入口靠拢、边缘对齐。对照原方案复查留白和尾行，生成新预览。':
+    'Start from the current preview and keep my manual edits. Inspect the grid, correct obvious grouping mistakes and shorten long folder names. Adjust only affected areas to bring related items together and align edges. Compare spacing and last rows with the original plan and create a new preview.',
   '正在生成新的整理方案…': 'Generating a new organization plan…',
   模型配置: 'Model settings',
   获取模型: 'Fetch models',

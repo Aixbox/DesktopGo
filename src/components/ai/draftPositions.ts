@@ -10,6 +10,7 @@ import { buildAiOrganizeLayoutWrite } from './aiOrganizeLayout'
 import type { DraftChange } from './draftLayout'
 import { layoutSections, smartSlots, type Arrangement } from './smartLayout'
 import { zonedSlots } from './zonedLayout'
+import { placeGridRuns } from './gridPlacement'
 
 // Catalog order can differ from the user's visual order. Keep the current order
 // within each kind and append newly created folders after the preceding batch.
@@ -126,17 +127,9 @@ function arrangedPositions(
   const sections = layoutSections(outer, layout.slots, columns ?? 6, arrange)
   if (!columns || !pageSize) return { slots: sections.flat().map(getId), columns, pageSize }
   const grid = getLayoutNormalizationMetrics(outer, columns, pageSize)
-  const automatic =
-    !scroll &&
-    !style &&
-    !priority?.length &&
-    grid.columns >= 5 &&
-    grid.pageSize >= grid.columns * 3 &&
-    outer.filter(item => item.kind === 'folder').length >= 2
-  const slots =
-    explicitZones || automatic
-      ? zonedSlots(sections.flat(), grid, style === 'folders_only')
-      : undefined
+  const slots = explicitZones
+    ? zonedSlots(sections.flat(), grid, style === 'folders_only')
+    : undefined
   return { slots: slots ?? smartSlots(sections, grid, Boolean(priority?.length)), ...grid }
 }
 
@@ -146,6 +139,12 @@ export function draftPositions(
   change: DraftChange,
   scroll: boolean
 ) {
+  if (change.placement) {
+    if (scroll)
+      throw new Error('Scroll grids use order, not coordinates. Use arrange_layout with priority.')
+    const slots = placeGridRuns(layout, outer, change.placement)
+    return { slots, columns: layout.columns, pageSize: layout.pageSize, grids: undefined }
+  }
   const { grids, keys, page, position } = moveOnGrid(layout, outer, change, scroll)
   if (change.arrange) return { ...arrangedPositions(layout, outer, change.arrange, scroll), grids }
   const items = change.compact ? compactOrder(outer, layout.slots) : outer

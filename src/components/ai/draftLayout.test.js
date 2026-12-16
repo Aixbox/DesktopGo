@@ -187,6 +187,40 @@ test('an old sparse draft compacts whole folders and fills narrow gaps around la
 })
 
 for (const scope of ['paged', 'scroll']) {
+  test(`${scope}: grouping excludes the Dock and its folder contents even when checking every icon`, async () => {
+    const { call, saved, layout, ids } = fixture(scope)
+    layout.dockKeys.push('folder:work')
+    layout.slots[0] = null
+    layout.scrollGroups?.[0].itemIds.shift()
+    const initial = await call('get_layout')
+    assert.equal(initial.ungroupedOnGrid, 4)
+    assert.equal(initial.folders[0].dock, true)
+    const { icons } = await call('icons_list')
+    assert.deepEqual(
+      icons.filter(icon => icon.dock).map(icon => icon.key),
+      ['i1', 'i2', 'i4', 'i8']
+    )
+
+    const group = (folder_name, icon_keys) =>
+      call('organize_icons', { groups: [{ folder_name, icon_keys }] })
+    await assert.rejects(group('Music', ['i3', 'i8']), /Dock/)
+    await assert.rejects(group('Music', ['i3', 'i1']), /Dock/)
+    await assert.rejects(group('Tools', ['i3', 'i5']), /Dock/)
+    assert.equal(saved.length, 0)
+
+    const organized = await group('Music', ['i3', 'i5', 'i6', 'i7'])
+    assert.equal(organized.ungroupedOnGrid, 0)
+    assert.equal((await call('get_layout')).ungroupedOnGrid, 0)
+    assert.deepEqual(saved[0].layout.dockKeys, [ids[7], 'folder:work'])
+    assert.deepEqual(
+      saved[0].layout.items.find(item => item.id === 'work').children,
+      layout.items[0].children
+    )
+    await assert.rejects(call('dissolve_folder', { folder: 'folder:work' }), /Dock/)
+    assert.equal(saved.length, 1)
+    checkDraft(saved[0].layout, ids)
+  })
+
   test(`${scope}: move intact folders between pages and merge only the selected duplicates`, async () => {
     const { call, saved, ids, layout } = fixture(scope)
     await call('create_folder', { folder_name: 'Music', icon_keys: ['i6', 'i7'] })

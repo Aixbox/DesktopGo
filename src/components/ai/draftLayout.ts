@@ -6,6 +6,7 @@ import { reconcileHotseatEntries } from '../icon-grid/domain/hotseatLayout'
 import { validatePersistedLayout } from '../icon-grid/domain/layoutValidation'
 import { buildPersistedLayout, hydrateItems } from '../icon-grid/services/layoutStore'
 import { draftPositions } from './draftPositions'
+import type { GridPlacement } from './gridPlacement'
 import type { Arrangement } from './smartLayout'
 import { folderOf, groupDraftItems, mergeFolders } from './draftFolders'
 import type { OrganizeSnapshot } from './organizePlan'
@@ -30,6 +31,7 @@ export interface DraftChange {
   groups?: AiGroup[]
   compact?: boolean
   arrange?: Arrangement
+  placement?: GridPlacement
   mergeFrom?: string[]
   website?: AiWebsiteAddition
 }
@@ -65,7 +67,7 @@ function layoutKeys(layout: PersistedLayout) {
   )
 }
 
-function draftItems(layout: PersistedLayout) {
+export function draftItems(layout: PersistedLayout) {
   const icons = layoutKeys(layout).map(id => ({
     id,
     name: id,
@@ -182,7 +184,7 @@ function changeItems(snapshot: OrganizeSnapshot, base: PersistedLayout, change: 
       items: groupDraftItems(original, change.groups, snapshot.icons, change.arrange, base.columns),
       dockKeys,
     }
-  if (change.compact || change.arrange || change.moveFolder !== undefined)
+  if (change.compact || change.arrange || change.placement || change.moveFolder !== undefined)
     return { items: original, dockKeys }
   if (change.website) {
     const id = change.keys![0]

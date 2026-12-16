@@ -5,34 +5,61 @@ import type { FolderSize } from '@/components/icon-grid/model'
 
 export type AiOrganizePhase = 'idle' | 'loading' | 'preview' | 'applying'
 
-export const PROMPT_PRESETS = [
+const promptPresets = [
   {
-    id: 'balanced',
-    label: '按用途整理',
-    description: '按用途分组，常用入口优先，分区排版。',
+    key: 'layout',
+    title: '只美化排版',
+    description: '保留分组，对齐图标和文件夹。',
     prompt:
-      '按用途整理启动台图标，合并用途相同的分类，保留独立的常用入口。分页首页按四区排版：上方左右放文件夹，下方左右放独立图标，横竖都留白。检查首页和尾页。',
+      '只移动外层图标和文件夹，保留分组、名称、大小和固定栏。按实际网格把相关入口排在一起，沿组件或大文件夹的边缘对齐，成片留白。逐页复查，修正空洞和落单的图标，生成预览。',
   },
   {
-    id: 'work',
-    label: '工作优先',
-    description: '先收拢开发、办公、设计和系统工具。',
+    key: 'balanced',
+    title: '按用途整理',
+    description: '同类归组，相关入口排在一起。',
     prompt:
-      '优先整理开发、办公、设计、系统工具等工作类软件，智能排版时把工作入口和相关分类优先放在首页。娱乐和游戏单独收拢。',
+      '按用途给图标分组，合并同类文件夹，常用入口可直接打开。分组后重看网格，把文件夹和相关图标排成边缘对齐的区块。空间充足时在区块之间留白。逐页复查，收拢零散的尾行，生成预览。',
   },
   {
-    id: 'compact',
-    label: '精简分组',
-    description: '只保留确定的大类，避免过度整理。',
-    prompt: '只创建很确定的大分组，不确定的图标保持未分组，避免把桌面整理得过碎。',
+    key: 'work',
+    title: '工作优先',
+    description: '首屏按工作流程排列常用工具。',
+    prompt:
+      '首屏优先放工作入口，按工作流程让配套工具相邻，娱乐和游戏单独归组。分组后按实际网格对齐各行起点。逐页复查，减少同一任务来回翻页，生成预览。',
   },
   {
-    id: 'refine',
-    label: '调整当前方案',
-    description: '参考已有方案继续优化。',
-    prompt: '参考当前方案继续优化：减少同类分散，修正明显不合适的归类，文件夹名称更短。',
+    key: 'compact',
+    title: '精简分组',
+    description: '合并零碎分类，减少翻页。',
+    prompt:
+      '按用途把图标归入少数大类，合并相近的小分组，难归类的图标保持独立。分组后重看网格，同尺寸文件夹尽量成排，独立图标就近对齐。复查空隙和尾页，能整组前移就少用一页，生成预览。',
+  },
+  {
+    key: 'allFolders',
+    title: '全部归入文件夹',
+    description: '按分类收纳全部网格图标，保留固定栏。',
+    prompt:
+      '逐页读取图标库，按分类把网格中的所有图标归入文件夹，包括常用入口。保留固定栏（Dock）的图标、顺序和文件夹内容。沿用网格中的同类文件夹，缺少分类时参考名称和用途，单独成类的图标并入最相关的大类。按网格对齐文件夹，复查所有页面，补齐遗漏后生成预览。',
+  },
+  {
+    key: 'refine',
+    title: '调整当前方案',
+    description: '保留手动调整，修正错位和分散的入口。',
+    prompt:
+      '以当前预览为准，保留我的手动调整。检查网格，纠正明显的归类错误，缩短过长的文件夹名。只微调受影响的区域，让同类入口靠拢、边缘对齐。对照原方案复查留白和尾行，生成新预览。',
   },
 ] as const
+
+export function getPromptPresets(hasPreview = false) {
+  return promptPresets
+    .filter(preset => hasPreview || preset.key !== 'refine')
+    .map(preset => ({
+      key: preset.key,
+      title: translate(preset.title),
+      description: translate(preset.description),
+      prompt: translate(preset.prompt),
+    }))
+}
 
 export interface EditableAiGroup {
   id: string
@@ -108,3 +135,5 @@ export const isNearScrollBottom = (element: HTMLElement, threshold = 48) =>
   element.scrollHeight - element.scrollTop - element.clientHeight <= threshold
 
 export const getComposerCommandLabel = () => translate('修改布局')
+
+export const getEditPrompt = () => translate('基于此版网格微调排版，保留手动调整，复查对齐和留白。')
