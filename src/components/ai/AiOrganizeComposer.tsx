@@ -308,7 +308,6 @@ export function AiOrganizeComposer({
               session={session}
               usage={usage}
               config={aiConfig}
-              input={composerValue}
               busy={phase === 'loading' || phase === 'applying'}
               onLocalCommand={onLocalCommand}
             />

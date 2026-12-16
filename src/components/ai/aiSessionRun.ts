@@ -64,6 +64,7 @@ export function forkBefore(
     archivedMessages: session.archivedMessages,
     archivedTokens: session.archivedTokens,
     snapshots,
+    contextResetAfter: session.contextResetAfter,
     summary: hasSummary ? session.summary : undefined,
     compactedThrough: hasSummary ? session.compactedThrough : undefined,
     activeSnapshotId: snapshots[snapshots.length - 1]?.id,
@@ -122,7 +123,7 @@ export function beginSessionRun(
   }
   let history = base
   function onCompactHistory(keep: number) {
-    history = compactSession(base, keep)
+    if (keep < messages.length - 1) history = compactSession(base, keep)
   }
   function update(
     patch: Partial<AiOrganizeMessage>,
@@ -132,11 +133,12 @@ export function beginSessionRun(
     const next = { ...assistant, ...patch, usage, snapshotId: snapshot?.id }
     return {
       ...running,
-      contextResetAfter: undefined,
+      contextResetAfter: history.contextResetAfter,
       summary: history.summary,
       compactedThrough: history.compactedThrough,
       updatedAt: Date.now(),
-      messages: [...running.messages.slice(0, -1), next],
+      archivedMessages: history.archivedMessages,
+      messages: [...history.messages, user, next],
       activeSnapshotId: snapshot?.id ?? base.activeSnapshotId,
       snapshots: snapshot ? [...base.snapshots, snapshot].slice(-12) : base.snapshots,
     }

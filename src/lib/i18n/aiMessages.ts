@@ -36,7 +36,7 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   清空记忆: 'Clear memory',
   模型: 'Model',
   会话对话轮数: 'Conversation turns',
-  本次任务模型请求次数: 'Model calls this task',
+  会话模型请求次数: 'Model calls in this conversation',
   '每条开始执行的消息算一轮。读取工具结果后，模型可能在同一轮内继续请求。':
     'Each started user message counts as one turn. Tool results can lead to more model calls in the same turn.',
   对话轮次: 'Conversation turns',
@@ -54,20 +54,18 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   缓存读取: 'Cache reads',
   缓存写入: 'Cache writes',
   缓存命中率: 'Cache hit rate',
-  本次任务压缩次数: 'Compactions this task',
-  '预计占用达到 {percent}% 时自动压缩上下文。':
-    'Context is compacted automatically at {percent}% estimated usage.',
-  '本次任务 Token': 'Task tokens',
+  会话自动压缩次数: 'Automatic compactions in this conversation',
+  '单次请求预计占用达到窗口的 {percent}% 时自动压缩。':
+    'Context is compacted when a request is estimated to reach {percent}% of the window.',
   '会话累计 Token': 'Conversation tokens',
+  '早期归档仅保存了 Token 总量，分项统计仅含有明细的记录。':
+    'Older archives contribute to the token total. Breakdowns include records with available details.',
   '用量来自服务商，未上报的用量不计入合计。': 'Totals include only usage reported by the provider.',
   上下文与用量: 'Context and usage',
   整理记忆: 'Layout memory',
-  当前请求上下文: 'Current request context',
-  最近请求上下文: 'Last request context',
-  下一轮预计输入: 'Estimated next input',
-  '（估算）': ' (estimated)',
-  '最近请求含工具结果和回复。下一轮预计输入 {tokens} Token，不重复发送临时工具结果。':
-    'The last request includes tool results and the reply. The next input is estimated at {tokens} tokens, excluding temporary tool results.',
+  上下文: 'Context',
+  '等待当前模型上报完整用量。': 'Waiting for a complete usage report from this model.',
+  '模型上下文窗口上限未知。': 'The context window size is unknown.',
   压缩上下文: 'Compact context',
   搜索图标: 'Search icons',
   读取当前草稿: 'Read current draft',

@@ -38,13 +38,21 @@ function renderTrace(message, liveParts) {
   return Array.from(html.matchAll(/>([^<>]+)</g), match => match[1])
 }
 
-test('the context badge keeps the last tool request after completion and separates the next input', () => {
+test('the conversation bar shows only measured context and totals count every turn', () => {
   const { AiInspector } = renderModule('./AiInspector.tsx', {
     react: require('react'),
     'lucide-react': { CircleGauge: () => null, Brain: () => null, X: () => null },
     '../ui/button': { Button: 'button' },
-    '../../lib/aiModelProfile': { resolveModelProfile: () => ({ contextWindow: 200000 }) },
+    '../../lib/aiModelProfile': {
+      resolveModelProfile: config =>
+        config.unknown
+          ? { contextWindow: 8192, source: 'estimate' }
+          : { contextWindow: 200000, source: 'provider' },
+    },
     './agentContext': agentContext,
+    '@/lib/i18n': {
+      translate: (text, params) => text.replace(/[{](\w+)[}]/g, (_, key) => params[key]),
+    },
   })
   const usage = {
     ...agentContext.initialUsage({ id: 'demo', contextWindow: 200000 }),
@@ -52,31 +60,77 @@ test('the context badge keeps the last tool request after completion and separat
     systemTokens: 1700,
     contextEstimated: false,
     totalTokens: 19521,
+    inputTokens: 18000,
+    outputTokens: 1521,
+    cachedTokens: 3000,
     requests: 7,
   }
   const session = {
     messages: [
+      { role: 'user', content: '上次整理' },
+      {
+        role: 'assistant',
+        status: 'success',
+        content: '已整理',
+        usage: {
+          ...usage,
+          model: 'previous',
+          inputTokens: 2000,
+          outputTokens: 200,
+          cachedTokens: 1000,
+          totalTokens: 2200,
+          requests: 2,
+        },
+      },
       { role: 'user', content: '整理' },
       { role: 'assistant', status: 'success', content: 'done', usage },
     ],
   }
-  const render = (live, input = '') =>
+  const render = (live, unknown = false) =>
     renderToStaticMarkup(
       createElement(AiInspector, {
-        config: { model: 'demo' },
+        config: { model: 'demo', unknown },
         usage: live,
-        input,
         session,
         inspector: 'usage',
       })
     )
-  assert.match(render(usage), /当前请求上下文 1.5%/)
-  const finished = render(undefined, '新的问题'.repeat(500))
-  assert.match(finished, /最近请求上下文 1.5%/)
-  assert.match(finished, /会话对话轮数<\/dt><dd[^>]*>1<\/dd>/)
-  assert.match(finished, /本次任务模型请求次数<\/dt><dd[^>]*>7<\/dd>/)
-  assert.match(finished, /下一轮预计输入/)
-  assert.ok(finished.includes(usage.totalTokens.toLocaleString()))
+  const legacy = render()
+  assert.match(legacy, /<dialog[^>]*window-portal-overlay[^>]*backdrop:bg-transparent/)
+  assert.doesNotMatch(legacy, /<dialog[^>]*shadow-xl/)
+  assert.match(legacy, /<dialog[^>]*><div[^>]*overflow-y-auto[^>]*shadow-xl/)
+  assert.match(legacy, /上下文 1.5%/)
+  assert.match(legacy, /<progress[^>]*aria-label="上下文"[^>]*max="200000"[^>]*value="3077"/)
+  assert.doesNotMatch(legacy, /估算|临时工具结果|模型请求占用/)
+  for (const contextEstimated of [true, undefined]) {
+    const pending = render({ ...usage, contextEstimated })
+    assert.match(pending, /上下文 1.5%/)
+    const missing = render({ ...usage, model: 'unmeasured', contextEstimated })
+    assert.match(missing, /上下文 —/)
+    assert.match(missing, /等待当前模型上报完整用量/)
+    assert.doesNotMatch(missing, /<progress|估算/)
+  }
+  const unknownLimit = render(undefined, true)
+  assert.ok(unknownLimit.includes(usage.contextTokens.toLocaleString() + ' Token'))
+  assert.match(unknownLimit, /窗口上限未知/)
+  assert.doesNotMatch(unknownLimit, /<progress|8,192|8192/)
+  const live = render({ ...usage, contextTokens: 10000 })
+  assert.match(live, /上下文 5%/)
+  assert.match(live, /10k\/200k \(5%\)/)
+  const compact = render({ ...usage, contextTokens: 37900 })
+  assert.match(compact, /37.9k\/200k \(19%\)/)
+  assert.equal((compact.match(/<progress/g) ?? []).length, 1)
+  session.messages[3].content = '回复'.repeat(500)
+  const finished = render()
+  assert.match(finished, /上下文 1.5%/)
+  assert.doesNotMatch(finished, /会话保留|估算/)
+  assert.match(finished, /会话对话轮数<\/dt><dd[^>]*>2<\/dd>/)
+  assert.match(finished, /会话模型请求次数<\/dt><dd[^>]*>9<\/dd>/)
+  assert.match(finished, /缓存命中率<\/dt><dd[^>]*>20.0%<\/dd>/)
+  assert.ok(finished.includes((21721).toLocaleString()))
+  assert.ok(finished.includes((20000).toLocaleString()))
+  assert.ok(finished.includes((1721).toLocaleString()))
+  assert.ok(finished.includes(usage.contextTokens.toLocaleString()))
 })
 
 test('tool cards stay between text blocks when results arrive out of order, at checkpoints and after reopening', async t => {

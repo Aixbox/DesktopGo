@@ -347,6 +347,26 @@ for (const [provider, compatibleProtocol, endpoint] of [
     const { run } = makeRun([])
     run.config = { ...config, customPrompt: '音乐工具单独归类。' }
     run.snapshotId = 'editable-draft'
+    const contextMessages = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'call_history', name: 'get_layout', arguments: { page: 1 } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'call_history',
+        toolName: 'get_layout',
+        content: [{ type: 'text', text: 'saved-grid-content' }],
+        isError: false,
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'read the grid' }] },
+    ]
+    run.messages.unshift(
+      { role: 'user', content: 'read the layout' },
+      { role: 'assistant', content: 'read the grid', contextMessages }
+    )
     let request
     const connection = piConnection(
       { ...config, provider, compatibleProtocol },
@@ -362,6 +382,10 @@ for (const [provider, compatibleProtocol, endpoint] of [
     assert.equal(new URL(request.url).pathname, endpoint)
     const body = await request.json()
     assert.equal(body.stream, true)
+    const transcript = JSON.stringify(body.messages ?? body.input)
+    assert.equal(transcript.match(/saved-grid-content/g)?.length, 1)
+    assert.equal(transcript.match(/read the grid/g)?.length, 1)
+    assert.equal(transcript.match(/call_history/g)?.length, 2)
     const prompt = JSON.stringify(body.system ?? body.instructions ?? body.messages ?? body.input)
     assert.match(prompt, /默认智能排版/)
     assert.match(prompt, /place_items/)

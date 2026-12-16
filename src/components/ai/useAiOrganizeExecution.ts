@@ -141,6 +141,7 @@ export function useAiOrganizeExecution(params: Params) {
       setError(null)
       setPhase('loading')
       let content = ''
+      let contextMessages: AiOrganizeMessage['contextMessages']
       let warning: string | undefined
       try {
         await commitSession(execution.running)
@@ -165,6 +166,7 @@ export function useAiOrganizeExecution(params: Params) {
           task.controller
         )
         content = result.content
+        contextMessages = result.contextMessages
         warning = result.warning
         if (result.draft) snapshot = draftSnapshot(result.draft, task.id, instruction)
       } catch (caught) {
@@ -180,6 +182,7 @@ export function useAiOrganizeExecution(params: Params) {
         {
           ...stream.finish(),
           status,
+          contextMessages: status === 'success' ? contextMessages : undefined,
           content:
             content ||
             stream.answer() ||

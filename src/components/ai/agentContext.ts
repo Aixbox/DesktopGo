@@ -1,10 +1,16 @@
 import type { Api, Model, Message, Usage } from '@earendil-works/pi-ai'
-import { estimateContextTokens, estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
+import {
+  calculateContextTokens,
+  estimateContextTokens,
+  estimateMessageTokens,
+} from '@earendil-works/pi-ai/utils/estimate'
 import type { AiOrganizeMessage, AiOrganizeSession } from '../../lib/aiOrganizeSessions'
+import { turnContext, type AiContextMessage } from '../../lib/aiTurnContext'
 
 export interface ChatTurn {
   role: string
   content: string
+  contextMessages?: AiContextMessage[]
 }
 export interface AgentUsage {
   model: string
@@ -43,16 +49,19 @@ export function accountUsage(total: AgentUsage, usage: Usage, completion?: Messa
   total.outputTokens += usage.output
   total.cachedTokens += usage.cacheRead
   total.cacheWriteTokens += usage.cacheWrite
-  // Only the latest request occupies the window. Never substitute cumulative
-  // task usage, or count a local output estimate as provider-reported usage.
-  const reported = Math.max(usage.totalTokens, input + usage.output)
+  // Each usage report already accounts for the session history sent to the model.
+  // The aggregate counts repeated input, so only this report measures the window.
+  const reported = calculateContextTokens(usage)
   total.totalTokens += reported
   const missingInput = reported <= usage.output
   const missingOutput =
     reported === input && completion?.role === 'assistant' && completion.content.length > 0
-  total.contextEstimated = missingInput || missingOutput
-  total.contextTokens = missingInput ? total.contextTokens + usage.output : reported
-  if (missingOutput) total.contextTokens += weight(completion)
+  // An incomplete report or a smaller usage sample must not erase a confirmed
+  // prefix. prepareRequest resets this value when it actually shortens history.
+  const confirmed = total.contextEstimated === false ? total.contextTokens : 0
+  const valid = !missingInput && !missingOutput && Number.isSafeInteger(reported)
+  total.contextTokens = valid ? Math.max(confirmed, reported) : confirmed
+  total.contextEstimated = !total.contextTokens
 }
 
 export function estimateText(text: string) {
@@ -73,13 +82,18 @@ function isCompletedPair(user: AiOrganizeMessage | undefined, reply: AiOrganizeM
 // Work in complete user/assistant pairs. An interrupted reply, error placeholder or
 // queued instruction must not become a successful previous turn.
 export function completedTurns(messages: AiOrganizeMessage[]) {
-  const turns: Array<Pick<AiOrganizeMessage, 'role' | 'content'>> = []
+  const turns: ChatTurn[] = []
   for (const [i, msg] of messages.entries()) {
     const user = messages[i - 1]
     if (isCompletedPair(user, msg)) {
+      const contextMessages = turnContext(msg)
       turns.push(
         { role: 'user', content: user.content },
-        { role: 'assistant', content: msg.content }
+        {
+          role: 'assistant',
+          content: msg.content,
+          ...(contextMessages?.length ? { contextMessages } : {}),
+        }
       )
     }
   }
@@ -130,66 +144,100 @@ export function sessionTurns(session: AiOrganizeSession) {
 }
 
 export function sessionUsage(session: AiOrganizeSession | null, live?: AgentUsage) {
-  let totalTokens = session?.archivedTokens ?? 0
-  let last: AgentUsage | undefined
-  for (const message of session?.messages ?? []) {
-    if (!message.usage || message.status === 'running' || message.usage === live) continue
-    totalTokens += message.usage.totalTokens
-    last = message.usage
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens: 0,
+    requests: 0,
+    compactions: 0,
   }
-  return { latest: live ?? last, totalTokens: totalTokens + (live?.totalTokens ?? 0) }
+  let last: AgentUsage | undefined
+  function add(usage: AgentUsage) {
+    totals.inputTokens += usage.inputTokens ?? 0
+    totals.outputTokens += usage.outputTokens ?? 0
+    totals.cachedTokens += usage.cachedTokens ?? 0
+    totals.cacheWriteTokens += usage.cacheWriteTokens ?? 0
+    totals.totalTokens += usage.totalTokens ?? 0
+    totals.requests += usage.requests ?? 0
+    totals.compactions += usage.compactions ?? 0
+    last = usage
+  }
+  for (const message of session?.archivedMessages ?? []) {
+    if (message.usage) add(message.usage)
+  }
+  // Older archives only have a total. Newer archived messages also carry
+  // breakdowns, already included in archivedTokens when the pair was evicted.
+  const legacyTokens = Math.max(0, (session?.archivedTokens ?? 0) - totals.totalTokens)
+  totals.totalTokens += legacyTokens
+  for (const message of session?.messages ?? []) {
+    if (!message.usage || (live && message.status === 'running') || message.usage === live) continue
+    add(message.usage)
+  }
+  if (live) add(live)
+  return { latest: last, ...totals, legacyTokens }
 }
 
-// The next run replays conversation text, not the previous run's transient tool
-// results. Keep that forecast separate from the last measured request.
+// A usage report for a growing prefix already covers the previous turns. Adding
+// the reports together would count the same history again on every model call.
 export function contextReadout(
   session: AiOrganizeSession | null,
   model: string | undefined,
-  windowSize: number,
+  limit: number | undefined,
   live?: AgentUsage
 ) {
-  const last = sessionUsage(session).latest
-  const sameModel = last?.model === model ? last : undefined
-  const lastId = session?.messages[session.messages.length - 1]?.id
-  const reset = session?.contextResetAfter && session.contextResetAfter === lastId
-  const saved = !reset && sameModel?.contextWindow === windowSize ? sameModel : undefined
-  const current = live ?? saved
-  const limit = live?.contextWindow || windowSize
-  const system = live?.systemTokens ?? sameModel?.systemTokens ?? 0
-  const next = session
-    ? sessionTurns(session).reduce(
-        (sum, turn) => sum + estimateText(turn.content) + 8,
-        system +
-          (session.summary
-            ? estimateText(`早期对话摘要（仅供参考）：${session.summary}已收到历史摘要。`) + 16
-            : 0)
-      )
-    : 0
-  const source = !current?.contextTokens ? 'next' : live ? 'live' : 'last'
-  return {
-    source,
-    limit,
-    next,
-    used: current?.contextTokens || next,
-    estimated: current?.contextEstimated ?? true,
+  let used: number | undefined
+  let windowSize: number | undefined
+  function include(report: AgentUsage) {
+    if (report.model !== model || (limit !== undefined && report.contextWindow !== limit)) {
+      used = undefined
+      return
+    }
+    if (report.compactions > 0 || windowSize !== report.contextWindow) used = undefined
+    windowSize = report.contextWindow
+    if (
+      report.contextEstimated === false &&
+      Number.isSafeInteger(report.contextTokens) &&
+      report.contextTokens > 0
+    )
+      used = Math.max(used ?? 0, report.contextTokens)
   }
+  for (const message of transcriptMessages(session)) {
+    if (message.usage && !(live && message.status === 'running')) include(message.usage)
+    if (session?.contextResetAfter && message.id === session.contextResetAfter) used = undefined
+  }
+  if (live) include(live)
+  return { limit, used }
 }
 
 export function compactSession(session: AiOrganizeSession, keep = 4): AiOrganizeSession {
   const messages = contextHistory(session)
   const turns = completedTurns(messages)
-  const removed = turns.length - keep
-  if (removed <= 0) return session
+  const removed = Math.max(0, turns.length - keep)
+  // Even a single exchange can contain many pages of tool results. A manual
+  // compact can release those pages while retaining the question and answer.
+  if (!removed && !turns.some(turn => turn.contextMessages?.length)) return session
   let remaining = removed
   let through = session.compactedThrough
-  for (let i = 1; remaining > 0 && i < messages.length; i++) {
+  const release = new Set<string>()
+  for (let i = 1; i < messages.length; i++) {
+    if (removed && !remaining) break
     if (!isCompletedPair(messages[i - 1], messages[i])) continue
+    release.add(messages[i].id)
+    if (!remaining) continue
     through = messages[i].id
     remaining -= 2
   }
+  const compact = (message: AiOrganizeMessage) =>
+    release.has(message.id) && turnContext(message)?.length
+      ? { ...message, contextMessages: [] }
+      : message
   return {
     ...session,
-    summary: summarize(turns.slice(0, removed), session.summary),
+    messages: session.messages.map(compact),
+    archivedMessages: session.archivedMessages?.map(compact),
+    summary: removed ? summarize(turns.slice(0, removed), session.summary) : session.summary,
     compactedThrough: through,
     contextResetAfter: session.messages[session.messages.length - 1]?.id,
   }
@@ -204,20 +252,34 @@ export function historyMessages(turns: ChatTurn[], model: Model<Api>): Message[]
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   }
-  return turns.map(({ role, content }, timestamp) =>
-    role === 'assistant'
-      ? {
-          role: 'assistant',
-          content: [{ type: 'text', text: content }],
+  const messages: Message[] = []
+  for (const { role, content, contextMessages } of turns) {
+    if (role !== 'assistant') {
+      messages.push({ role: 'user', content, timestamp: messages.length })
+      continue
+    }
+    const plain: AiContextMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: content }],
+    }
+    for (const message of contextMessages?.length ? contextMessages : [plain]) {
+      const timestamp = messages.length
+      if (message.role === 'toolResult') {
+        messages.push({ ...message, timestamp })
+      } else {
+        messages.push({
+          ...message,
           api: model.api,
           provider: model.provider,
           model: model.id,
           usage: zero,
-          stopReason: 'stop',
+          stopReason: message.content.some(block => block.type === 'toolCall') ? 'toolUse' : 'stop',
           timestamp,
-        }
-      : { role: 'user', content, timestamp }
-  )
+        })
+      }
+    }
+  }
+  return messages
 }
 
 function weight(message: Message) {
@@ -246,14 +308,19 @@ function toolSummary(message: Message): Message {
   const text = message.content.find(item => item.type === 'text')?.text
   if (!text || text.length < 320) return message
   try {
-    const { nextCursor, total, scope, icons } = JSON.parse(text)
+    const { nextCursor, total, scope, icons, grid, itemsPerPage } = JSON.parse(text)
     const brief = {
       scope,
       total,
       nextCursor,
       count: icons?.length,
       compressed: true,
-      note: '按需用 search_icons 或 get_current_draft 重新查询。',
+      itemsPerPage,
+      page: grid?.page,
+      nextRow: grid?.nextRow,
+      note: grid
+        ? '用 get_layout(page, start_row) 重新核对当前网格、名称和占格。'
+        : '按需用 search_icons 或 get_current_draft 重新查询。',
     }
     return { ...message, content: [{ type: 'text', text: JSON.stringify(brief) }] }
   } catch {
@@ -309,23 +376,32 @@ function fitToolBatches(recent: Message[], budget: number) {
 function fitHistory(history: Message[], budget: number, force: boolean, model: Model<Api>) {
   let remaining = history.length
   let room = budget
+  let retainedHistory = 0
   const summaryReserve = Math.min(900, Math.floor(budget * 0.15))
-  if (!force && totalWeight(history) <= budget) return { kept: history, remaining: 0 }
-  while (remaining >= 2 && (!force || remaining === history.length)) {
-    const size = weight(history[remaining - 2]) + weight(history[remaining - 1])
+  if (!force && totalWeight(history) <= budget) return { kept: history }
+  // Every user message starts an indivisible turn, including all of its calls,
+  // results and the final reply. Count retained user/assistant pairs for storage.
+  while (remaining && (!force || remaining === history.length)) {
+    let start = remaining - 1
+    while (start > 0 && history[start].role !== 'user') start--
+    const size = totalWeight(history.slice(start, remaining))
     if (size > room - summaryReserve) break
-    remaining -= 2
+    remaining = start
+    retainedHistory += 2
     room -= size
   }
   const kept = history.slice(remaining)
   if (remaining > 0 && room > 100) {
-    const earlier = history.slice(0, remaining).map(m => ({
-      role: m.role,
-      content:
-        typeof m.content === 'string'
-          ? m.content
-          : m.content.map(item => (item.type === 'text' ? item.text : '')).join(''),
-    }))
+    const earlier = history
+      .slice(0, remaining)
+      .filter(message => message.role === 'user' || message.role === 'assistant')
+      .map(m => ({
+        role: m.role,
+        content:
+          typeof m.content === 'string'
+            ? m.content
+            : m.content.map(item => (item.type === 'text' ? item.text : '')).join(''),
+      }))
     const summary = summarize(earlier).slice(0, Math.floor((room - 60) / 2))
     const digest = historyMessages(
       [
@@ -337,7 +413,7 @@ function fitHistory(history: Message[], budget: number, force: boolean, model: M
     if (totalWeight(digest) < Math.min(room, totalWeight(history.slice(0, remaining))))
       kept.unshift(...digest)
   }
-  return { kept, remaining }
+  return { kept, retainedHistory: remaining ? retainedHistory : undefined }
 }
 
 function clearPreviousUsage(message: Message): Message {
@@ -391,7 +467,12 @@ export function fitContext(messages: Message[], model: Model<Api>, force = false
   const pinned = systemTokens + weight(current)
   const tools = fitToolBatches(messages.slice(latest + 1), target - pinned)
   const required = pinned + tools.tokens
-  const { kept, remaining } = fitHistory(history, Math.max(0, target - required), force, model)
+  const { kept, retainedHistory } = fitHistory(
+    history,
+    Math.max(0, target - required),
+    force,
+    model
+  )
   const tokens = required + totalWeight(kept)
   const compacted = tokens < totalWeight(messages)
   if ((compacted ? outputLimit(tokens) : unchanged.maxTokens) < minimumOutput) {
@@ -406,6 +487,6 @@ export function fitContext(messages: Message[], model: Model<Api>, force = false
     systemTokens,
     compacted: true,
     maxTokens: outputLimit(tokens),
-    retainedHistory: remaining ? history.length - remaining : undefined,
+    retainedHistory,
   }
 }

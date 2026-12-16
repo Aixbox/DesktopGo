@@ -8,6 +8,7 @@ import type { Api, Model } from '@earendil-works/pi-ai'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AiConfig } from '../../lib/aiConfigStore'
 import { MAX_REASONING_TRACE_CHARS } from '../../lib/aiOrganizeSessions'
+import { captureTurnContext } from '../../lib/aiTurnContext'
 import type { AiAgentEvent } from './aiOrganizePanelModel'
 import type { OrganizeSnapshot } from './organizePlan'
 import { createPiTools } from './piTools'
@@ -174,10 +175,10 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
       run.signal.throwIfAborted()
       const fit = fitContext(context.messages, run.model, force)
       force = false
-      usage.contextTokens = fit.tokens
-      usage.contextEstimated = true
       usage.systemTokens = fit.systemTokens
       if (fit.compacted) {
+        usage.contextTokens = 0
+        usage.contextEstimated = true
         usage.compactions++
         if (fit.retainedHistory !== undefined) run.onCompactHistory?.(fit.retainedHistory)
         // The live loop and agent.continue() use separate transcripts. Keep both
@@ -275,6 +276,7 @@ export async function executePiAgent(run: AgentRun) {
     return {
       ...result,
       content: content || '已生成整理草稿。',
+      contextMessages: captureTurnContext(guard.agent.state.messages),
       run_id: runId,
       usage: guard.usage,
       warning,

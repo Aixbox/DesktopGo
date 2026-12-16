@@ -155,7 +155,7 @@ To rearrange an existing draft without regrouping, preview it, expand the plan a
 
 | Command | Action |
 | --- | --- |
-| `/usage` | Show the last request’s context, estimated next input, task tokens, cache usage and conversation totals. You can also click the percentage under the input. |
+| `/usage` | View conversation context, cumulative tokens, model calls and cache reads and writes. You can also click the percentage under the input. |
 | `/compact` | Summarize older turns locally without deleting the transcript. |
 | `/memory` | Edit layout rules, review past drafts and remove individual or all memories. Only applied layouts inform preferences. |
 | `/retry` | Resume an interrupted task from its last validated draft. Regenerating a successful answer starts a branch. |
@@ -167,7 +167,11 @@ The assistant continues while the model requests tools. Icon count, tool rounds,
 
 Up to ten messages can wait in the queue. After a failure or cancellation, resume or clear the queue. Switching conversations clears it.
 
-The percentage shows the current request during generation and the last request after completion, including its tool results and the reply. The next input may be smaller because temporary tool results are not replayed. Manual compaction or a model change switches the percentage to an estimate for the new context. Conversation tokens accumulate separately, even when history is compacted or archived.
+The **Context** bar at the top of `/usage` and the indicator below the input show the same conversation context. The bar shows tokens used, the model window and the percentage used. Hover for exact counts. The assistant carries questions, answers, tool calls and results from completed turns into the next turn. After compaction, it continues from the summary and retained messages.
+
+For the same conversation and model window, the bar uses the highest complete count reported by the provider since the last compaction. It holds that value while requests are pending or reports are lower. Switching models or compacting history starts a new measurement. A dash means a complete count is unavailable. When the window size is unknown, the indicator shows only the token count. Older conversations can reuse saved tool records up to the point where the original data was truncated.
+
+Usage accumulates across the conversation, including model calls, input, output, cache reads and writes, and automatic compactions. Each started user message counts as one turn. A turn can include several model calls. Totals survive compaction and archiving. Older archives that recorded only token totals contribute to the conversation token total.
 
 The assistant checks context before each request. At 85% estimated usage it compacts older turns and tool results, aiming for about 65% while retaining your latest request and the most recent batch of tool results. If the provider reports an earlier overflow, it tries to reduce the context and retries once. Only reductions in input count as task compactions. Use `/compact` to summarize older turns manually. Each conversation keeps the latest 48 detailed messages. Earlier turns remain available as text after compaction. If the new request alone is too large, shorten it or switch models.
 
