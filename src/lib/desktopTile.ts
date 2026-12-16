@@ -6,7 +6,7 @@ type TileResult = { Ok: boolean } | { Err: string }
 
 function requestTileMode(
   command: 'get_desktop_tile_enabled' | 'set_desktop_tile_enabled',
-  args: { enabled?: boolean } = {}
+  args: { enabled?: boolean; openQuickImport?: boolean } = {}
 ): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const onResult = new Channel<TileResult>(result => {
@@ -20,8 +20,8 @@ function requestTileMode(
 
 export const getDesktopTileEnabled = () => requestTileMode('get_desktop_tile_enabled')
 
-export const setDesktopTileEnabled = (enabled: boolean) =>
-  requestTileMode('set_desktop_tile_enabled', { enabled })
+export const setDesktopTileEnabled = (enabled: boolean, openQuickImport = false) =>
+  requestTileMode('set_desktop_tile_enabled', { enabled, openQuickImport })
 
 /** 屏幕物理坐标；后端统一转换桌面子窗口的客户区坐标。 */
 export const setMainWindowPosition = (position: { x: number; y: number }) =>

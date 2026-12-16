@@ -20,7 +20,16 @@ Install steps:
 3. If Everything is not installed on your machine yet, keep the "Install Everything" option enabled.
 4. After installation, press `Ctrl+Space` to open DesktopGo.
 
-On first launch, preview the grid layout, icon size, and Dock, then choose whether to focus the search box when the launchpad opens. Select **Save and open** to start using the launchpad or **Save and choose apps** to pick installed apps in Quick import. **Skip setup** keeps your current settings.
+On first launch, use the tabs at the top to jump between six steps.
+
+1. **Appearance** — Choose a preset and preview its colors and wallpaper.
+2. **Layout** — Set the grid mode, tile mode, icon size, and Dock visibility.
+3. **Icons** — Choose whether to move files when you drop them into the launchpad and select the destination folder. By default, DesktopGo adds shortcuts and leaves the files in place.
+4. **Shortcut** — Record or type a shortcut, set launch on startup, and choose what gets focus when the launchpad opens.
+5. **AI organize** — Compare example layouts. Select **Configure model** for the built-in assistant, save in Settings, and close Settings to continue. For an external agent, install DesktopGo CLI. Both actions are optional and take effect immediately.
+6. **Import** — Select **Save and choose apps** to open Quick import and pick the apps to add.
+
+Choices on the first four pages carry over between steps. Select **Save and open** at any time to apply them or **Skip setup** to discard unsaved choices.
 
 To run setup again, right-click an empty area of the launchpad, open **Settings**, and select **Reopen setup guide** at the top right of the first page.
 
@@ -60,9 +69,9 @@ Notes:
 ### 🔎 Search Files and Apps
 
 - The top search box is the main search entry point.
-- The default source is Everything, which can search files, folders, and apps.
+- The default **All** tab searches shortcuts and local files together.
 - Typing opens the search panel automatically.
-- You can switch between "Everything Search" and "Icon Library Search" at the top of the panel.
+- At the top of the search panel, select **Shortcuts** to find apps or **Files** to search files and folders with Everything.
 
 ## 🧠 3. Search Panel
 

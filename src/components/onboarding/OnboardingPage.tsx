@@ -1,12 +1,17 @@
 import { useState, type PointerEventHandler } from 'react'
-import { ArrowRight, Grid2X2, Minus, PanelLeft, Search, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Minus, X } from 'lucide-react'
+import { emit } from '@tauri-apps/api/event'
+import { applyAppearance } from '@/lib/appearance'
+import { matchesAppearance } from '@/lib/appearancePresets'
+import { applyTheme } from '@/lib/theme'
+import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '@/lib/windowPersistent'
 import { LogoIcon } from '@/components/Logo'
-import { formatShortcutForDisplay } from '@/components/settings/shortcut'
 import { Button } from '@/components/ui/button'
-import { SegmentedControl, SwitchButton } from '@/components/ui/setting-components'
 import { useI18n } from '@/lib/i18n'
 import { finishOnboarding, type OnboardingState } from '@/lib/onboarding'
 import { useIconStore } from '@/stores/iconStore'
+import { GuideContent } from './GuideContent'
+import { guideSteps } from './guideSteps'
 import { LaunchpadPreview } from './LaunchpadPreview'
 import './onboarding.css'
 
@@ -20,6 +25,146 @@ interface OnboardingPageProps {
 
 type Action = 'skip' | 'enter' | 'import'
 
+interface NavigationProps {
+  index: number
+  saving: Action | null
+  onNavigate: (index: number) => void
+  complete: (action: Action) => Promise<void>
+}
+
+type HeaderProps = NavigationProps &
+  Pick<OnboardingPageProps, 'onDragStart' | 'onMinimize' | 'onClose'>
+
+function GuideHeader({
+  index,
+  saving,
+  onNavigate,
+  complete,
+  onDragStart,
+  onMinimize,
+  onClose,
+}: HeaderProps) {
+  const { t } = useI18n()
+  return (
+    <header className="onboarding-header" onPointerDown={onDragStart}>
+      <div className="flex items-center gap-2.5 font-semibold tracking-tight">
+        <LogoIcon size={28} className="pointer-events-none" />
+        DesktopGo
+      </div>
+      <nav aria-label={t('引导步骤')} className="onboarding-nav">
+        {guideSteps.map((step, position) => (
+          <button
+            key={step.id}
+            type="button"
+            aria-current={index === position ? 'step' : undefined}
+            disabled={!!saving}
+            onClick={() => onNavigate(position)}
+          >
+            {t(step.label)}
+          </button>
+        ))}
+      </nav>
+      <div className="flex items-center gap-1">
+        <Button
+          variant="ghost"
+          className="mr-2 text-muted-foreground"
+          disabled={!!saving}
+          title={t('跳过引导并放弃未保存的选择')}
+          onClick={() => void complete('skip')}
+        >
+          {t('跳过引导')}
+        </Button>
+        <Button variant="ghost" size="icon" aria-label={t('最小化')} onClick={onMinimize}>
+          <Minus />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="hover:bg-red-500/12 hover:text-red-500"
+          aria-label={t('关闭')}
+          onClick={onClose}
+        >
+          <X />
+        </Button>
+      </div>
+    </header>
+  )
+}
+
+interface ActionsProps extends NavigationProps {
+  saveError: string
+  onSkipOnce: () => void
+}
+
+function GuideActions({
+  index,
+  saving,
+  onNavigate,
+  complete,
+  saveError,
+  onSkipOnce,
+}: ActionsProps) {
+  const { t } = useI18n()
+  const last = index === guideSteps.length - 1
+  return (
+    <footer className="onboarding-actions">
+      <div className="mx-auto w-full max-w-[29rem]">
+        {saveError && (
+          <p
+            role="alert"
+            className="mb-3 max-h-24 overflow-auto break-words text-sm text-destructive"
+          >
+            {t('设置保存失败，请稍后重试。')} {saveError}
+            <button className="ml-2 underline" onClick={onSkipOnce}>
+              {t('仅本次跳过')}
+            </button>
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {index > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('上一步')}
+              title={t('上一步')}
+              disabled={!!saving}
+              onClick={() => onNavigate(index - 1)}
+            >
+              <ArrowLeft />
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            className="h-11 grow px-3"
+            disabled={!!saving}
+            onClick={() => void complete('enter')}
+          >
+            {saving === 'enter' ? t('保存中...') : t('保存并进入')}
+          </Button>
+          {last ? (
+            <Button
+              className="h-11 grow-[2] px-3"
+              disabled={!!saving}
+              onClick={() => void complete('import')}
+            >
+              {saving === 'import' ? t('保存中...') : t('保存并选择应用')}
+            </Button>
+          ) : (
+            <Button
+              className="h-11 grow-[2] px-3"
+              disabled={!!saving}
+              onClick={() => onNavigate(index + 1)}
+            >
+              {t('下一步')}
+              <ArrowRight />
+            </Button>
+          )}
+        </div>
+      </div>
+    </footer>
+  )
+}
+
 export default function OnboardingPage({
   initial,
   onDragStart,
@@ -27,25 +172,34 @@ export default function OnboardingPage({
   onClose,
   onComplete,
 }: OnboardingPageProps) {
-  const { t } = useI18n()
+  const [index, setIndex] = useState(0)
   const [draft, setDraft] = useState(initial.preferences)
   const [saving, setSaving] = useState<Action | null>(null)
-  const [saveFailed, setSaveFailed] = useState(false)
+  const [saveError, setSaveError] = useState('')
 
   const complete = async (action: Action) => {
     if (saving) return
     setSaving(action)
-    setSaveFailed(false)
+    setSaveError('')
     try {
-      await finishOnboarding(initial.preferences, action === 'skip' ? undefined : draft)
+      await finishOnboarding(
+        initial.preferences,
+        action === 'skip' ? undefined : draft,
+        action === 'import'
+      )
     } catch (error) {
       console.error('Failed to save onboarding preferences:', error)
-      setSaveFailed(true)
+      setSaveError(error instanceof Error ? error.message : String(error))
       setSaving(null)
       return
     }
 
     if (action !== 'skip') {
+      if (!matchesAppearance(initial.preferences.appearance, draft.appearance)) {
+        applyTheme(draft.appearance.themeMode)
+        applyAppearance(draft.appearance)
+        void emit(MAIN_WINDOW_APPEARANCE_SYNC_EVENT, {}).catch(console.error)
+      }
       const { hydrateSettings, fetchIcons, iconSize } = useIconStore.getState()
       await hydrateSettings().catch(error => console.error('Failed to refresh preferences:', error))
       if (useIconStore.getState().iconSize !== iconSize) void fetchIcons()
@@ -53,165 +207,29 @@ export default function OnboardingPage({
     onComplete(action === 'import')
   }
 
+  const navigation = { index, onNavigate: setIndex, saving, complete }
   return (
     <main
       className="onboarding h-full select-none bg-background text-foreground"
       aria-labelledby="welcome-title"
     >
-      <header
-        className="onboarding-header flex items-center justify-between"
-        onPointerDown={onDragStart}
-      >
-        <div className="flex items-center gap-2.5 font-semibold tracking-tight">
-          <LogoIcon size={28} className="pointer-events-none" />
-          DesktopGo
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            className="mr-2 text-muted-foreground"
-            disabled={!!saving}
-            onClick={() => void complete('skip')}
-          >
-            {t('跳过引导')}
-          </Button>
-          <Button variant="ghost" size="icon" aria-label={t('最小化')} onClick={onMinimize}>
-            <Minus />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="hover:bg-red-500/12 hover:text-red-500"
-            aria-label={t('关闭')}
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </div>
-      </header>
-
-      <figure className="onboarding-demo">
-        <LaunchpadPreview preferences={draft} />
-        <figcaption className="flex flex-col items-center gap-2.5 text-center">
-          <div className="flex flex-wrap items-center justify-center gap-3 text-sm font-medium">
-            <span className="inline-flex items-center gap-1.5">
-              {formatShortcutForDisplay(initial.shortcut)
-                .split(' + ')
-                .map((key, index) => (
-                  <span key={key} className="inline-flex items-center gap-1.5">
-                    {index > 0 && <span className="text-muted-foreground">+</span>}
-                    <kbd>{key}</kbd>
-                  </span>
-                ))}
-            </span>
-            {t('随时呼出启动台')}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {t('右键点击启动台空白处，即可打开设置。')}
-          </p>
-        </figcaption>
-      </figure>
-
-      <section className="onboarding-setup">
-        <div className="mx-auto w-full max-w-[29rem]">
-          <h1
-            id="welcome-title"
-            className="text-[clamp(1.6rem,2.6vw,2.1rem)] font-semibold leading-tight tracking-tight"
-          >
-            {t('设置你的启动台')}
-          </h1>
-          <p className="mt-2.5 text-sm leading-6 text-muted-foreground">
-            {t('从这里打开常用应用，快速查找文件和文件夹。')}
-          </p>
-
-          <fieldset className="onboarding-options" disabled={!!saving}>
-            <div className="onboarding-row">
-              {t('网格模式')}
-              <SegmentedControl
-                ariaLabel={t('网格模式')}
-                value={draft.launchpadGridViewMode}
-                onChange={launchpadGridViewMode => setDraft({ ...draft, launchpadGridViewMode })}
-                options={[
-                  { value: 'paged', label: t('分页网格'), icon: <Grid2X2 size={15} /> },
-                  { value: 'scroll', label: t('侧栏滚动'), icon: <PanelLeft size={15} /> },
-                ]}
-              />
-            </div>
-            <div className="onboarding-row">
-              {t('图标大小')}
-              <SegmentedControl
-                ariaLabel={t('图标大小')}
-                value={draft.iconSize}
-                onChange={iconSize => setDraft({ ...draft, iconSize })}
-                options={[
-                  { value: 'small', label: t('小') },
-                  { value: 'medium', label: t('中') },
-                  { value: 'large', label: t('大') },
-                ]}
-              />
-            </div>
-            <div className="onboarding-row">
-              {t('打开启动台时')}
-              <SegmentedControl
-                ariaLabel={t('打开启动台时')}
-                value={draft.launchpadOpenFocusTarget}
-                onChange={launchpadOpenFocusTarget =>
-                  setDraft({ ...draft, launchpadOpenFocusTarget })
-                }
-                options={[
-                  { value: 'launchpad', label: t('显示图标'), icon: <Grid2X2 size={15} /> },
-                  { value: 'search', label: t('聚焦搜索栏'), icon: <Search size={15} /> },
-                ]}
-              />
-            </div>
-            <label className="onboarding-row cursor-pointer">
-              <span>
-                {t('显示 Dock 栏')}
-                <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">
-                  {t('把常用图标拖到底部，切换页面时也能看到。')}
-                </span>
-              </span>
-              <SwitchButton
-                checked={draft.dockEnabled}
-                onChange={dockEnabled => setDraft({ ...draft, dockEnabled })}
-              />
-            </label>
-          </fieldset>
-
-          <div className="onboarding-actions">
-            {saveFailed ? (
-              <p role="alert" className="mb-4 text-sm text-destructive">
-                {t('设置保存失败，请稍后重试。')}
-                <button className="ml-2 underline" onClick={() => onComplete(false)}>
-                  {t('仅本次跳过')}
-                </button>
-              </p>
-            ) : (
-              <p className="mb-4 text-sm leading-6 text-muted-foreground">
-                {t('从已安装的应用中选择要导入的图标，也可以稍后拖入文件或快捷方式。')}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <Button
-                variant="outline"
-                className="h-11 grow"
-                disabled={!!saving}
-                onClick={() => void complete('enter')}
-              >
-                {saving === 'enter' ? t('保存中...') : t('保存并进入')}
-              </Button>
-              <Button
-                className="h-11 grow-[2]"
-                disabled={!!saving}
-                onClick={() => void complete('import')}
-              >
-                {saving === 'import' ? t('保存中...') : t('保存并选择应用')}
-                <ArrowRight />
-              </Button>
-            </div>
-          </div>
-        </div>
-      </section>
+      <GuideHeader
+        {...navigation}
+        onDragStart={onDragStart}
+        onMinimize={onMinimize}
+        onClose={onClose}
+      />
+      <div key={guideSteps[index].id} className="onboarding-body">
+        <LaunchpadPreview topic={guideSteps[index].id} preferences={draft} />
+        <GuideContent
+          initial={initial}
+          index={index}
+          saving={!!saving}
+          draft={draft}
+          setDraft={setDraft}
+        />
+        <GuideActions {...navigation} saveError={saveError} onSkipOnce={() => onComplete(false)} />
+      </div>
     </main>
   )
 }

@@ -27,13 +27,26 @@ test('acknowledging a switch does not complete the switch or a concurrent mode r
   const changeRequest = requests.get('set_desktop_tile_enabled')
   const readRequest = requests.get('get_desktop_tile_enabled')
   assert.equal(changeRequest.enabled, false)
+  assert.equal(changeRequest.openQuickImport, false)
   assert.notEqual(changeRequest.onResult.id, readRequest.onResult.id)
   readRequest.onResult.onmessage({ Ok: false })
   await read
   assert.deepEqual(observed, [['read', false]])
   changeRequest.onResult.onmessage({ Ok: false })
   await change
-  assert.deepEqual(observed, [['read', false], ['changed', false]])
+  assert.deepEqual(observed, [
+    ['read', false],
+    ['changed', false],
+  ])
+})
+
+test('onboarding can request quick import in a replacement window', async t => {
+  mockCommands(t, (command, { enabled, openQuickImport, onResult }) => {
+    assert.equal(command, 'set_desktop_tile_enabled')
+    assert.equal(openQuickImport, true)
+    onResult.onmessage({ Ok: enabled })
+  })
+  assert.equal(await setDesktopTileEnabled(true, true), true)
 })
 
 test('a surviving caller receives the native failure and can retry on a fresh channel', async t => {

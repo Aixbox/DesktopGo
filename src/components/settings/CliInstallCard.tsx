@@ -12,7 +12,7 @@ interface CliStatus {
   current: boolean
 }
 
-export function CliInstallCard() {
+export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) {
   const [status, setStatus] = useState<CliStatus>()
   const [pending, setPending] = useState(true)
   const [error, setError] = useState('')
@@ -49,6 +49,48 @@ export function CliInstallCard() {
     }
   }
 
+  const installButton = (
+    <Button
+      variant={compact ? 'outline' : 'default'}
+      onClick={install}
+      disabled={pending || status?.current}
+    >
+      <Terminal className="size-4" />
+      {translate(
+        pending
+          ? '请稍候…'
+          : status?.current
+            ? 'CLI 已安装'
+            : status?.installed
+              ? '更新 CLI'
+              : '安装 CLI'
+      )}
+    </Button>
+  )
+  if (compact) {
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium">DesktopGo CLI</h2>
+          {installButton}
+        </div>
+        <p role="status" className="text-xs leading-5 text-muted-foreground">
+          {status?.current
+            ? translate('保持 DesktopGo 运行，在新终端中执行')
+            : translate(
+                '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。'
+              )}
+          {status?.current && <code className="ml-1 select-text">desktopgo-cli --help</code>}
+        </p>
+        {error && (
+          <p role="alert" className="break-all text-xs text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+    )
+  }
+
   return (
     <SettingCard
       settingId="ai-cli"
@@ -72,18 +114,7 @@ export function CliInstallCard() {
             </p>
           )}
         </div>
-        <Button onClick={install} disabled={pending || status?.current}>
-          <Terminal className="size-4" />
-          {translate(
-            pending
-              ? '请稍候…'
-              : status?.current
-                ? 'CLI 已安装'
-                : status?.installed
-                  ? '更新 CLI'
-                  : '安装 CLI'
-          )}
-        </Button>
+        {installButton}
       </div>
       <div className="space-y-1.5 border-t border-border/70 pt-3">
         <div className="flex items-center justify-between gap-3">

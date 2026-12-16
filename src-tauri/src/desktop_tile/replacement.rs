@@ -41,13 +41,21 @@ fn close_previous(window: WebviewWindow) -> Result<Option<PhysicalPosition<i32>>
     Ok(position)
 }
 
-fn replacement_page(tile: bool, positioned: bool) -> String {
+fn replacement_page(tile: bool, positioned: bool, open_quick_import: bool) -> String {
     let target = if tile { "tile" } else { "regular" };
     let placement = if positioned { "positioned" } else { "centered" };
-    format!("index.html?replacementMode={target}&replacementPlacement={placement}")
+    let mut page = format!("index.html?replacementMode={target}&replacementPlacement={placement}");
+    if open_quick_import {
+        page.push_str("&quickImport=1");
+    }
+    page
 }
 
-pub(super) fn replace(app: &AppHandle, enabled: bool) -> Result<bool, String> {
+pub(super) fn replace(
+    app: &AppHandle,
+    enabled: bool,
+    open_quick_import: bool,
+) -> Result<bool, String> {
     // 只有进入磁贴依赖 Explorer。宿主失效时依然允许退出。
     if enabled {
         super::host::find()?;
@@ -59,14 +67,18 @@ pub(super) fn replace(app: &AppHandle, enabled: bool) -> Result<bool, String> {
         .flatten();
     let state = app.state::<crate::MainWindowState>();
     state.pending_show.store(true, Ordering::SeqCst);
-    let page = replacement_page(enabled, position.is_some());
+    let page = replacement_page(enabled, position.is_some(), open_quick_import);
     let window = match crate::window::build_main_window(app, &page) {
         Ok(window) => window,
         Err(error) => {
             log::error!("Failed to create replacement window: {error}");
-            crate::window::open_main_window(app, &replacement_page(enabled, false)).map_err(
-                |restore| format!("{error}; failed to restore the previous window mode: {restore}"),
-            )?;
+            crate::window::open_main_window(
+                app,
+                &replacement_page(enabled, false, open_quick_import),
+            )
+            .map_err(|restore| {
+                format!("{error}; failed to restore the previous window mode: {restore}")
+            })?;
             return Err(error);
         }
     };
@@ -88,4 +100,21 @@ pub(super) fn replace(app: &AppHandle, enabled: bool) -> Result<bool, String> {
     })
     .map_err(|e| e.to_string())?;
     receive.recv().map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replacement_page;
+
+    #[test]
+    fn only_requested_replacements_start_quick_import() {
+        assert_eq!(
+            replacement_page(true, true, true),
+            "index.html?replacementMode=tile&replacementPlacement=positioned&quickImport=1"
+        );
+        assert_eq!(
+            replacement_page(false, false, false),
+            "index.html?replacementMode=regular&replacementPlacement=centered"
+        );
+    }
 }

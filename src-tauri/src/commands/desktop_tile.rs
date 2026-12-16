@@ -26,10 +26,16 @@ pub fn get_desktop_tile_enabled(app_handle: tauri::AppHandle, on_result: TileRes
 pub fn set_desktop_tile_enabled(
     app_handle: tauri::AppHandle,
     enabled: bool,
+    open_quick_import: Option<bool>,
     on_result: TileResult,
 ) {
     tauri::async_runtime::spawn(async move {
-        let result = crate::desktop_tile::set_enabled(app_handle, enabled).await;
+        let result = crate::desktop_tile::set_enabled(
+            app_handle,
+            enabled,
+            open_quick_import.unwrap_or(false),
+        )
+        .await;
         if let Err(error) = &result {
             log::error!("Failed to set desktop tile mode to {enabled}: {error}");
         }

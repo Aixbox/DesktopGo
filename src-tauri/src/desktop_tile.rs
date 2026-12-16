@@ -59,7 +59,11 @@ fn publish(window: &WebviewWindow, enabled: bool) {
     }
 }
 
-pub(crate) async fn set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+pub(crate) async fn set_enabled(
+    app: tauri::AppHandle,
+    enabled: bool,
+    open_quick_import: bool,
+) -> Result<bool, String> {
     let state = app.state::<crate::MainWindowState>();
     let _request = state.desktop_tile_requests.lock().await;
     if enabled == state.desktop_tile_enabled.load(Ordering::SeqCst) {
@@ -71,7 +75,7 @@ pub(crate) async fn set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<
     state
         .desktop_tile_transitioning
         .store(true, Ordering::SeqCst);
-    let result = set_window_mode(&app, enabled).await;
+    let result = set_window_mode(&app, enabled, open_quick_import).await;
     state
         .desktop_tile_transitioning
         .store(false, Ordering::SeqCst);
@@ -81,17 +85,23 @@ pub(crate) async fn set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<
     result
 }
 
-async fn set_window_mode(app: &tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+async fn set_window_mode(
+    app: &tauri::AppHandle,
+    enabled: bool,
+    open_quick_import: bool,
+) -> Result<bool, String> {
     #[cfg(windows)]
     {
         let handle = app.clone();
-        tauri::async_runtime::spawn_blocking(move || replacement::replace(&handle, enabled))
-            .await
-            .map_err(|e| format!("Failed to replace main window: {e}"))?
+        tauri::async_runtime::spawn_blocking(move || {
+            replacement::replace(&handle, enabled, open_quick_import)
+        })
+        .await
+        .map_err(|e| format!("Failed to replace main window: {e}"))?
     }
     #[cfg(not(windows))]
     {
-        let _ = (app, enabled);
+        let _ = (app, enabled, open_quick_import);
         Err("Desktop tile mode is only supported on Windows".into())
     }
 }

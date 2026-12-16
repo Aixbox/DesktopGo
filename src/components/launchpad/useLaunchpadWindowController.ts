@@ -39,10 +39,13 @@ import { clearRoundedIcons } from '../icon-grid/services/roundedIcon'
 
 const launchUrl = new URL(window.location.href)
 const replacementMode = launchUrl.searchParams.get('replacementMode')
+export const openImportOnReplacement =
+  Boolean(replacementMode) && launchUrl.searchParams.get('quickImport') === '1'
 const preservePosition = launchUrl.searchParams.get('replacementPlacement') === 'positioned'
 if (replacementMode) {
   launchUrl.searchParams.delete('replacementMode')
   launchUrl.searchParams.delete('replacementPlacement')
+  launchUrl.searchParams.delete('quickImport')
   window.history.replaceState(window.history.state, '', launchUrl)
 }
 const EXTERNAL_SHOW_CLICK_GUARD_MS = 350
@@ -240,6 +243,7 @@ export function useLaunchpadWindowController({
       const target = await getSetting('launchpadOpenFocusTarget')
       window.requestAnimationFrame(() => {
         if (!launchpadSurfaceRef.current) return
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
         if (target === 'search') {
           searchInputRef.current?.focus({ preventScroll: true })
           return

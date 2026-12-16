@@ -37,7 +37,8 @@ pub fn start(app: &tauri::AppHandle) {
 
 #[tauri::command]
 pub async fn cli_status(window: tauri::Window, install: bool) -> Reply {
-    if window.label() != "settings" {
+    // 安装按钮位于设置窗口及主窗口的启动引导中。
+    if !matches!(window.label(), "main" | "settings") {
         return Err("Open Settings to install the CLI".into());
     }
     #[cfg(windows)]

@@ -34,7 +34,10 @@ import { LaunchpadSearchBar } from '@/components/launchpad/LaunchpadSearchBar'
 import { LaunchpadSelectionToolbar } from '@/components/launchpad/LaunchpadSelectionToolbar'
 import { useLaunchpadIconImportController } from '@/components/launchpad/useLaunchpadIconImportController'
 import { useLaunchpadSurfaceInteractions } from '@/components/launchpad/useLaunchpadSurfaceInteractions'
-import { useLaunchpadWindowController } from '@/components/launchpad/useLaunchpadWindowController'
+import {
+  openImportOnReplacement,
+  useLaunchpadWindowController,
+} from '@/components/launchpad/useLaunchpadWindowController'
 import { useGridGeometryKey } from '@/components/icon-grid/hooks/useGridGeometryKey'
 import { getPagedGridGeometrySuffix } from '@/components/icon-grid/domain/pagedGridMetrics'
 import { LayoutLibraryDrawer } from '@/components/layout-library/LayoutLibraryDrawer'
@@ -162,7 +165,7 @@ export function Launchpad() {
     setSearchPanelSession(current => current ?? 0)
     setIsSearchPanelOpen(true)
   }, [])
-  const [isQuickImportOpen, setIsQuickImportOpen] = useState(false)
+  const [isQuickImportOpen, setIsQuickImportOpen] = useState(openImportOnReplacement)
   const iconImport = useLaunchpadIconImportController({
     dropEnabled: !onboarding && !isQuickImportOpen,
     icons,
