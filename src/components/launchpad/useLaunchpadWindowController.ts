@@ -227,6 +227,8 @@ export function useLaunchpadWindowController({
       if (disposed) return
       await invoke('notify_main_window_ready')
       notifiedReady.current = true
+      // A replacement webview can accept draft restoration after settings and icons load.
+      if (!disposed) await getCurrentWindow().emitTo('ai', 'desktopgo:launchpad-ready')
     })().catch(error => console.error('Failed to notify launchpad readiness:', error))
     return () => {
       disposed = true

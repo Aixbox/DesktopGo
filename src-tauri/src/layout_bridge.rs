@@ -1,6 +1,6 @@
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{atomic::Ordering, Mutex};
 use tauri::{Emitter, Manager};
 use tokio::sync::oneshot;
 
@@ -50,7 +50,20 @@ pub async fn ai_layout_request(window: tauri::Window, action: String, input: Val
     {
         return Err("Unsupported layout request".into());
     }
-    dispatch(window.app_handle(), &action, input).await
+    let app = window.app_handle();
+    if action == "showPreview" {
+        // A replacement WebView has the same label before it has a layout listener.
+        // Keep this one request on the same window until it acknowledges the draft.
+        let state = app.state::<crate::MainWindowState>();
+        let Ok(_guard) = state.desktop_tile_requests.try_lock() else {
+            return Ok(serde_json::json!({ "busy": true }));
+        };
+        if !state.ready.load(Ordering::SeqCst) {
+            return Ok(serde_json::json!({ "busy": true }));
+        }
+        return dispatch(app, &action, input).await;
+    }
+    dispatch(app, &action, input).await
 }
 
 #[tauri::command]

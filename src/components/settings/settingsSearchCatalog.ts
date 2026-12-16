@@ -348,7 +348,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'ai-cli',
         label: '安装 CLI',
         englishLabel: 'Install DesktopGo CLI',
-        keywords: ['命令行', '终端', 'Agent', 'PATH', 'desktopgo-cli'],
+        keywords: ['命令行', '终端', 'Agent', 'PATH', 'desktopgo-cli', '复制提示词', 'copy prompt'],
       },
       {
         id: 'ai-provider',

@@ -38,13 +38,21 @@ function renderTrace(message, liveParts) {
   return Array.from(html.matchAll(/>([^<>]+)</g), match => match[1])
 }
 
-test('the context badge keeps the last tool request after completion and separates the next input', () => {
+test('the conversation bar shows only measured context and totals count every turn', () => {
   const { AiInspector } = renderModule('./AiInspector.tsx', {
     react: require('react'),
     'lucide-react': { CircleGauge: () => null, Brain: () => null, X: () => null },
     '../ui/button': { Button: 'button' },
-    '../../lib/aiModelProfile': { resolveModelProfile: () => ({ contextWindow: 200000 }) },
+    '../../lib/aiModelProfile': {
+      resolveModelProfile: config =>
+        config.unknown
+          ? { contextWindow: 8192, source: 'estimate' }
+          : { contextWindow: 200000, source: 'provider' },
+    },
     './agentContext': agentContext,
+    '@/lib/i18n': {
+      translate: (text, params) => text.replace(/[{](\w+)[}]/g, (_, key) => params[key]),
+    },
   })
   const usage = {
     ...agentContext.initialUsage({ id: 'demo', contextWindow: 200000 }),
@@ -52,31 +60,77 @@ test('the context badge keeps the last tool request after completion and separat
     systemTokens: 1700,
     contextEstimated: false,
     totalTokens: 19521,
+    inputTokens: 18000,
+    outputTokens: 1521,
+    cachedTokens: 3000,
     requests: 7,
   }
   const session = {
     messages: [
+      { role: 'user', content: '上次整理' },
+      {
+        role: 'assistant',
+        status: 'success',
+        content: '已整理',
+        usage: {
+          ...usage,
+          model: 'previous',
+          inputTokens: 2000,
+          outputTokens: 200,
+          cachedTokens: 1000,
+          totalTokens: 2200,
+          requests: 2,
+        },
+      },
       { role: 'user', content: '整理' },
       { role: 'assistant', status: 'success', content: 'done', usage },
     ],
   }
-  const render = (live, input = '') =>
+  const render = (live, unknown = false) =>
     renderToStaticMarkup(
       createElement(AiInspector, {
-        config: { model: 'demo' },
+        config: { model: 'demo', unknown },
         usage: live,
-        input,
         session,
         inspector: 'usage',
       })
     )
-  assert.match(render(usage), /当前请求上下文 1.5%/)
-  const finished = render(undefined, '新的问题'.repeat(500))
-  assert.match(finished, /最近请求上下文 1.5%/)
-  assert.match(finished, /会话对话轮数<\/dt><dd[^>]*>1<\/dd>/)
-  assert.match(finished, /本次任务模型请求次数<\/dt><dd[^>]*>7<\/dd>/)
-  assert.match(finished, /下一轮预计输入/)
-  assert.ok(finished.includes(usage.totalTokens.toLocaleString()))
+  const legacy = render()
+  assert.match(legacy, /<dialog[^>]*window-portal-overlay[^>]*backdrop:bg-transparent/)
+  assert.doesNotMatch(legacy, /<dialog[^>]*shadow-xl/)
+  assert.match(legacy, /<dialog[^>]*><div[^>]*overflow-y-auto[^>]*shadow-xl/)
+  assert.match(legacy, /上下文 1.5%/)
+  assert.match(legacy, /<progress[^>]*aria-label="上下文"[^>]*max="200000"[^>]*value="3077"/)
+  assert.doesNotMatch(legacy, /估算|临时工具结果|模型请求占用/)
+  for (const contextEstimated of [true, undefined]) {
+    const pending = render({ ...usage, contextEstimated })
+    assert.match(pending, /上下文 1.5%/)
+    const missing = render({ ...usage, model: 'unmeasured', contextEstimated })
+    assert.match(missing, /上下文 —/)
+    assert.match(missing, /等待当前模型上报完整用量/)
+    assert.doesNotMatch(missing, /<progress|估算/)
+  }
+  const unknownLimit = render(undefined, true)
+  assert.ok(unknownLimit.includes(usage.contextTokens.toLocaleString() + ' Token'))
+  assert.match(unknownLimit, /窗口上限未知/)
+  assert.doesNotMatch(unknownLimit, /<progress|8,192|8192/)
+  const live = render({ ...usage, contextTokens: 10000 })
+  assert.match(live, /上下文 5%/)
+  assert.match(live, /10k\/200k \(5%\)/)
+  const compact = render({ ...usage, contextTokens: 37900 })
+  assert.match(compact, /37.9k\/200k \(19%\)/)
+  assert.equal((compact.match(/<progress/g) ?? []).length, 1)
+  session.messages[3].content = '回复'.repeat(500)
+  const finished = render()
+  assert.match(finished, /上下文 1.5%/)
+  assert.doesNotMatch(finished, /会话保留|估算/)
+  assert.match(finished, /会话对话轮数<\/dt><dd[^>]*>2<\/dd>/)
+  assert.match(finished, /会话模型请求次数<\/dt><dd[^>]*>9<\/dd>/)
+  assert.match(finished, /缓存命中率<\/dt><dd[^>]*>20.0%<\/dd>/)
+  assert.ok(finished.includes((21721).toLocaleString()))
+  assert.ok(finished.includes((20000).toLocaleString()))
+  assert.ok(finished.includes((1721).toLocaleString()))
+  assert.ok(finished.includes(usage.contextTokens.toLocaleString()))
 })
 
 test('tool cards stay between text blocks when results arrive out of order, at checkpoints and after reopening', async t => {
@@ -621,6 +675,9 @@ test('tool rows disclose available details only and distinguish pending, failed 
   const { ChatToolRecord } = renderModule('../chat/ChatTool.tsx', {
     'lucide-react': require('lucide-react'),
     './toolLabels': toolLabels,
+    '@/lib/i18n': {
+      translate: (text, params) => text.replace(/[{](\w+)[}]/g, (_, key) => params[key]),
+    },
   })
   const render = (record, pending = false) =>
     renderToStaticMarkup(
@@ -638,6 +695,28 @@ test('tool rows disclose available details only and distinguish pending, failed 
     /<details[^>]*><summary.*搜索图标.*<\/summary>.*调用参数.*query.*执行结果.*found/
   )
   assert.doesNotMatch(success, /<details[^>]* open/)
+  const page = render({
+    name: 'icons_list',
+    argsText: '{"cursor":60,"limit":100}',
+    resultText: '{"ok":true,"count":99,"total":159,"nextCursor":null}',
+  })
+  assert.match(page, /第 61–159 项，共 159 项。模型收到每项的编号、名称/)
+  const layout = render({
+    name: 'get_layout',
+    resultText: JSON.stringify({
+      grid: {
+        page: 2,
+        height: 4,
+        columns: 3,
+        startRow: 3,
+        rows: ['f1 f1 i120', '. . .'],
+        labels: { f1: '办公' },
+      },
+    }),
+  })
+  assert.match(layout, /第 2 页 · 3 列 × 4 行/)
+  assert.match(layout, /<pre[^>]*> 3 +f1 +f1 +i120\n 4 +\. +\. +\.<\/pre>/)
+  assert.match(layout, /f1 办公/)
   const failure = render({ state: 'error', resultText: 'invalid input' })
   assert.match(failure, /失败.*invalid input/)
   assert.doesNotMatch(failure, /工具调用已完成/)
@@ -713,6 +792,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   let notifyEdit
   let mirrored
   let launchpadId
+  let closedKey = null
+  let ready
   const keys = []
   let dismissed = 0
   let applied = 0
@@ -724,7 +805,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       react: {
         useEffect: effect => cleanups.push(effect()),
         useEffectEvent: callback => callback,
-        useState: () => [request, update => (request = update(request))],
+        useState: initial =>
+          initial === 0 ? [request, update => (request = update(request))] : [initial, () => {}],
         useRef: current => (refs[cursor++] ??= { current }),
       },
       '@tauri-apps/api/window': {
@@ -734,6 +816,7 @@ test('AI updates the launchpad without stealing focus during edits and applies o
             return () => {}
           },
           listen: async (name, callback) => {
+            if (name === 'desktopgo:launchpad-ready') ready = callback
             if (name === 'desktopgo:preview-edited') notifyEdit = payload => callback({ payload })
             if (name === 'desktopgo:apply-preview') applyPreview = id => callback({ payload: id })
             if (name === 'desktopgo:dismiss-preview') {
@@ -745,9 +828,10 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       },
       '@tauri-apps/api/core': {
         invoke: async (command, args) => {
-          if (args?.action === 'previewStatus') return { id: launchpadId }
+          if (args?.action === 'previewStatus') return { id: launchpadId, closedKey }
           calls.push(args?.action ?? command)
           if (args?.action === 'showPreview') {
+            assert.equal(args.input.layout, mirrored)
             keys.push(args.input.previewKey)
             launchpadId = calls.length
           }
@@ -773,7 +857,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       groups: [{ folder_name: name }],
       websites: [],
       layout: mirrored,
-      onSync: layout => {
+      onSync: (layout, snapshotId) => {
+        assert.equal(snapshotId, 'snapshot')
         mirrored = layout
       },
     }
@@ -790,7 +875,6 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   }
   const settle = () => new Promise(resolve => setImmediate(resolve))
   render('preview', 'Tools')
-  timer()
   await settle()
   assert.deepEqual(calls, ['showPreview', 'activate_main_window'])
   render('preview', 'Tool')
@@ -825,7 +909,6 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   await settle()
   assert.equal(calls.at(-1), 'clearPreview')
   render('preview', 'Another plan')
-  timer()
   await settle()
   assert.notEqual(keys.at(-1), keys[0])
   dismissPreview(keys[0])
@@ -838,13 +921,22 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   await settle()
   assert.equal(applied, 1)
   render('preview', 'Another plan')
+  await settle()
+  const openKey = keys.at(-1)
+  launchpadId = null
+  await ready()
+  assert.equal(dismissed, 1)
+  assert.equal(request, 1)
+  render('preview', 'Another plan')
   timer()
   await settle()
+  assert.equal(keys.at(-1), openKey)
+  assert.equal(calls.at(-1), 'showPreview', 'restoration keeps focus on the current window')
   launchpadId = null
+  closedKey = openKey
   await onFocus()
   assert.equal(dismissed, 2)
   render('preview', 'Pending')
-  timer()
   await settle()
   const edited = render('preview', 'Edited')
   edited.apply()
@@ -852,8 +944,9 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   assert.equal(applied, 2)
 })
 
-test('settings only requests CLI installation on an explicit click', async () => {
+test('settings copies the displayed CLI prompt independently of an explicit installation', async () => {
   const calls = []
+  let copied
   const state = []
   let cursor = 0
   let mounted = false
@@ -875,16 +968,25 @@ test('settings only requests CLI installation on an explicit click', async () =>
         return { installed: install, current: install, path: 'bin/desktopgo-cli.exe' }
       },
     },
-    'lucide-react': { Terminal: 'terminal' },
+    'lucide-react': { Terminal: 'terminal', Copy: 'copy' },
+    '../ui/useCopyText': { useCopyText: text => ({ copy: () => (copied = text) }) },
     '../ui/button': { Button: 'button' },
     '../ui/setting-components': { SettingCard: 'card' },
   })
-  const button = () => {
+  const card = () => {
     cursor = 0
-    return CliInstallCard().props.children.props.children[1].props
+    return CliInstallCard().props.children
   }
+  const button = () => card()[0].props.children[1].props
   assert.ok(button().disabled)
   await new Promise(resolve => setImmediate(resolve))
+  const [header, prompt] = card()[1].props.children
+  header.props.children[1].props.onClick()
+  assert.equal(copied, prompt.props.children)
+  assert.equal(
+    copied,
+    '使用 DesktopGo CLI 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。'
+  )
   assert.deepEqual(calls, [['cli_status', false]])
   assert.equal(button().children[1], '安装 CLI')
   await button().onClick()

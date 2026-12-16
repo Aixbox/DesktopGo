@@ -13,6 +13,7 @@ export const TOOL_LABELS: Record<string, string> = {
   move_icons: '移动图标',
   compact_layout: '紧凑排列',
   arrange_layout: '智能排版',
+  place_items: '按网格排版',
   move_folder: '移动文件夹',
   merge_folders: '合并文件夹',
   move_to_page: '移动到指定页面',

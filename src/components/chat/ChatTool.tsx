@@ -43,6 +43,78 @@ function failureReason(result?: string) {
   return result
 }
 
+function resultSummary(text: string) {
+  try {
+    const { count, total, nextCursor, examples, grid, scope } = JSON.parse(text)
+    if (Number.isSafeInteger(count) && count > 0 && Number.isSafeInteger(total)) {
+      const end = nextCursor ?? total
+      const range = translate('已读取第 {start}–{end} 项，共 {total} 项。', {
+        start: end - count + 1,
+        end,
+        total,
+      })
+      return (
+        <>
+          <p>
+            {range}
+            {translate('模型收到每项的编号、名称及可用的类型、分类和位置信息。')}
+          </p>
+          {Array.isArray(examples) && examples.length > 0 && (
+            <p>
+              {examples.join(' · ')}
+              {examples.length < count ? ' …' : ''}
+            </p>
+          )}
+        </>
+      )
+    }
+    if (!Array.isArray(grid?.rows) || !grid.rows.length) return null
+    const cells = grid.rows.map((row: string) => row.split(' '))
+    const width = Math.max(...cells.flat().map((key: string) => key.length))
+    const lines = cells.map((row: string[], index: number) => {
+      const number = String(grid.startRow + index).padStart(2)
+      return number + '  ' + row.map(key => key.padStart(width)).join(' ')
+    })
+    const title =
+      scope === 'scroll'
+        ? '第 {page} 个网格 · {columns} 列 × {height} 行'
+        : '第 {page} 页 · {columns} 列 × {height} 行'
+    return (
+      <>
+        <p>{translate(title, grid)}</p>
+        <p className="text-muted-foreground">{translate('i 图标 · f 文件夹 · w 组件 · . 空位')}</p>
+        <pre className="overflow-x-auto font-mono">{lines.join('\n')}</pre>
+        {grid.labels && (
+          <p>
+            {Object.entries(grid.labels)
+              .map(pair => pair.join(' '))
+              .join(' · ')}
+          </p>
+        )}
+      </>
+    )
+  } catch {
+    // Legacy or truncated tool records can still be read verbatim.
+    return null
+  }
+}
+
+function ToolResult({ text }: { text: string }) {
+  const summary = resultSummary(text)
+  if (!summary) return text
+  return (
+    <>
+      {summary}
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">
+          {translate('查看记录数据')}
+        </summary>
+        {text}
+      </details>
+    </>
+  )
+}
+
 /** Keep failed calls inspectable even when a legacy session only retained their status. */
 export function ChatToolRecord({ record, pending = false }: ChatToolRecordProps) {
   const failed = record.state === 'error'
@@ -67,7 +139,7 @@ export function ChatToolRecord({ record, pending = false }: ChatToolRecordProps)
             <dt className="text-muted-foreground">
               {translate('失败原因')} · <code>{record.name}</code>
             </dt>
-            <dd className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-destructive">
+            <dd className="whitespace-pre-wrap break-words text-destructive">
               {failureReason(record.resultText)}
             </dd>
           </div>
@@ -75,16 +147,14 @@ export function ChatToolRecord({ record, pending = false }: ChatToolRecordProps)
         {record.argsText && (
           <div>
             <dt className="text-muted-foreground">{translate('调用参数')}</dt>
-            <dd className="max-h-24 overflow-y-auto whitespace-pre-wrap break-all text-foreground/85">
-              {record.argsText}
-            </dd>
+            <dd className="whitespace-pre-wrap break-all text-foreground/85">{record.argsText}</dd>
           </div>
         )}
         {!failed && record.resultText && (
           <div>
             <dt className="text-muted-foreground">{translate('执行结果')}</dt>
-            <dd className="max-h-32 overflow-y-auto whitespace-pre-wrap break-all text-foreground/85">
-              {record.resultText}
+            <dd className="whitespace-pre-wrap break-all text-foreground/85">
+              <ToolResult text={record.resultText} />
             </dd>
           </div>
         )}

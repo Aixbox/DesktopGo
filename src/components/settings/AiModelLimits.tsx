@@ -2,7 +2,6 @@ import type { AiConfig } from '../../lib/aiConfigStore'
 import { resolveModelProfile } from '../../lib/aiModelProfile'
 import { translate } from '@/lib/i18n'
 import { Input } from '../ui/input'
-import { Select } from '../ui/select'
 
 export function AiModelLimits({
   config,
@@ -50,16 +49,6 @@ export function AiModelLimits({
       <p className="text-xs text-muted-foreground">
         {translate('留空使用服务商或模型目录的上限。未知模型按 8,192 Token 估算。')}
       </p>
-      <label className="block text-xs font-medium">{translate('提示词缓存')}</label>
-      <Select
-        value={config.cacheRetention}
-        options={[
-          { value: 'short', label: translate('短期缓存（推荐）') },
-          { value: 'long', label: translate('延长缓存（服务商支持时）') },
-          { value: 'none', label: translate('不发送缓存提示') },
-        ]}
-        onValueChange={value => onChange({ cacheRetention: value as AiConfig['cacheRetention'] })}
-      />
     </div>
   )
 }

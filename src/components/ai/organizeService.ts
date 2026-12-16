@@ -47,6 +47,7 @@ export interface LayoutRequest {
     previewKey?: string
     previewId?: string
     snapshotId?: string
+    planNumber?: number
     sourcePreview?: { id: string; revision: number }
     layout?: PersistedLayout
     version?: string
@@ -68,6 +69,7 @@ export interface LaunchpadPreview {
 interface Environment {
   current: () => {
     launchpadGridViewMode: LaunchpadGridViewMode
+    dockEnabled?: boolean
     customNames: Record<string, string>
     icons: DesktopIcon[]
   }
@@ -78,7 +80,7 @@ interface Environment {
 }
 
 async function readState(environment: Environment) {
-  const { launchpadGridViewMode: scope, customNames, icons } = environment.current()
+  const { launchpadGridViewMode: scope, customNames, icons, dockEnabled } = environment.current()
   const layout = await readLayoutStrict(scope)
   const items = hydrateItems(icons, layout?.items ?? null)
   const folders = new Map<string, string>()
@@ -105,7 +107,7 @@ async function readState(environment: Environment) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data))
   const version = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
   const snapshot: OrganizeSnapshot = { scope, version, icons: inputs, dock: layout?.dockKeys ?? [] }
-  return { snapshot, layout, items, icons, environment }
+  return { snapshot, layout, items, icons, environment, dockEnabled }
 }
 
 type State = Awaited<ReturnType<typeof readState>>
@@ -247,6 +249,7 @@ export async function organize({ action, input }: LayoutRequest, environment: En
     return {
       ...snapshot,
       previewId: input.previewId,
+      dockEnabled: state.dockEnabled,
       previewRevision: live?.previewRevision,
       layout: draft,
       websiteKeys,
@@ -302,7 +305,7 @@ export async function organize({ action, input }: LayoutRequest, environment: En
       return [{ folder_name: item.name, folder_size: item.size, icon_keys: item.children }]
     })
     environment.refresh()
-    return { ok: true, groups }
+    return { ok: true, groups, layout: applied }
   }
   const websites = action === 'showPreview' ? (input.websites ?? []) : []
   if (action === 'showPreview' && input.layout) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Brain, CircleGauge, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import type { AiOrganizeSession } from '../../lib/aiOrganizeSessions'
@@ -10,7 +10,6 @@ import {
   AUTO_COMPACT_RATIO,
   contextReadout,
   conversationTurns,
-  estimateText,
   sessionUsage,
   type AgentUsage,
 } from './agentContext'
@@ -121,6 +120,69 @@ function MemoryEditor({ busy }: { busy: boolean }) {
   )
 }
 
+function compactTokens(value: number) {
+  return value < 1000 ? String(value) : Number((value / 1000).toFixed(1)) + 'k'
+}
+
+function contextDisplay(context: ReturnType<typeof contextReadout>) {
+  const { used, limit } = context
+  const label = translate('上下文')
+  const count = used?.toLocaleString() ?? '—'
+  if (!limit) {
+    const tokens = used === undefined ? '—' : count + ' Token'
+    return { ...context, label, tokens, badge: tokens }
+  }
+  const tokens = count + ' / ' + limit.toLocaleString() + ' Token'
+  if (used === undefined) return { ...context, label, tokens, badge: '—' }
+  const ratio = (used / limit) * 100
+  const badge = ratio < 0.1 ? '<0.1%' : Number(ratio.toFixed(ratio < 10 ? 1 : 0)) + '%'
+  return { ...context, label, tokens, badge }
+}
+
+function SessionContext({
+  display,
+  model,
+}: {
+  display: ReturnType<typeof contextDisplay>
+  model: string | undefined
+}) {
+  const { used, limit } = display
+  const measured = used !== undefined && limit !== undefined
+  return (
+    <div className="text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+        <span className="font-medium">{display.label}</span>
+        <span className="tabular-nums text-muted-foreground" title={display.tokens}>
+          {measured
+            ? compactTokens(used) + '/' + compactTokens(limit) + ' (' + display.badge + ')'
+            : display.tokens}
+        </span>
+      </div>
+      {measured ? (
+        <progress
+          className="mt-2 block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-foreground"
+          aria-label={display.label}
+          aria-valuetext={display.tokens}
+          max={limit}
+          value={used}
+        />
+      ) : (
+        <>
+          <div aria-hidden="true" className="mt-2 h-1.5 rounded-full bg-muted" />
+          <p className="mt-1 leading-5 text-muted-foreground">
+            {used === undefined && translate('等待当前模型上报完整用量。')}{' '}
+            {!limit && translate('模型上下文窗口上限未知。')}
+          </p>
+        </>
+      )}
+      <div className="mt-2 flex justify-between gap-3 text-muted-foreground">
+        <span className="shrink-0">{translate('模型')}</span>
+        <span className="break-all text-right">{model || '—'}</span>
+      </div>
+    </div>
+  )
+}
+
 function UsageDetails({
   usage,
   session,
@@ -128,22 +190,20 @@ function UsageDetails({
   usage?: AgentUsage
   session: AiOrganizeSession | null
 }) {
-  const { latest, totalTokens } = sessionUsage(session, usage)
-  const rate = latest?.inputTokens
-    ? `${((latest.cachedTokens / latest.inputTokens) * 100).toFixed(1)}%`
+  const totals = sessionUsage(session, usage)
+  const rate = totals.inputTokens
+    ? `${((totals.cachedTokens / totals.inputTokens) * 100).toFixed(1)}%`
     : '—'
   const rows = [
-    [translate('模型'), latest?.model],
+    [translate('会话累计 Token'), totals.totalTokens],
     [translate('会话对话轮数'), conversationTurns(session).length],
-    [translate('本次任务模型请求次数'), latest?.requests],
-    [translate('输入（含缓存）'), latest?.inputTokens],
-    [translate('输出'), latest?.outputTokens],
-    [translate('缓存读取'), latest?.cachedTokens],
-    [translate('缓存写入'), latest?.cacheWriteTokens],
+    [translate('会话模型请求次数'), totals.requests],
+    [translate('输入（含缓存）'), totals.inputTokens],
+    [translate('输出'), totals.outputTokens],
+    [translate('缓存读取'), totals.cachedTokens],
+    [translate('缓存写入'), totals.cacheWriteTokens],
     [translate('缓存命中率'), rate],
-    [translate('本次任务压缩次数'), latest?.compactions],
-    [translate('本次任务 Token'), latest?.totalTokens],
-    [translate('会话累计 Token'), totalTokens],
+    [translate('会话自动压缩次数'), totals.compactions],
   ] as const
   return (
     <div className="space-y-3 text-sm">
@@ -159,16 +219,16 @@ function UsageDetails({
       </dl>
       <p className="text-xs leading-5 text-muted-foreground">
         {translate('每条开始执行的消息算一轮。读取工具结果后，模型可能在同一轮内继续请求。')}{' '}
-        {translate('用量来自服务商，未上报的用量不计入合计。')}
+        {translate('用量来自服务商，未上报的用量不计入合计。')}{' '}
+        {totals.legacyTokens > 0 &&
+          translate('早期归档仅保存了 Token 总量，分项统计仅含有明细的记录。')}
       </p>
     </div>
   )
 }
 
-export function AiInspector(
-  props: InspectorProps & { config: AiConfig | null; busy: boolean; input: string }
-) {
-  const { session, usage, config, inspector, setInspector, busy, input, onLocalCommand } = props
+export function AiInspector(props: InspectorProps & { config: AiConfig | null; busy: boolean }) {
+  const { session, usage, config, inspector, setInspector, busy, onLocalCommand } = props
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -179,19 +239,10 @@ export function AiInspector(
       node.close()
     }
   }, [inspector])
-  const profile = config ? resolveModelProfile(config) : undefined
-  const context = useMemo(
-    () => contextReadout(session, config?.model, profile?.contextWindow ?? 8192, usage),
-    [session, config?.model, profile?.contextWindow, usage]
-  )
-  const { limit, source, estimated } = context
-  const next = context.next + (input.trim() ? estimateText(input.trim()) + 8 : 0)
-  const used = source === 'next' ? next : context.used
-  const ratio = (used / limit) * 100
-  const percent = ratio > 0 && ratio < 0.1 ? '<0.1' : Number(ratio.toFixed(1)).toString()
-  const label = translate(
-    source === 'live' ? '当前请求上下文' : source === 'last' ? '最近请求上下文' : '下一轮预计输入'
-  )
+  const model = usage?.model ?? config?.model.trim()
+  const profile = config && model ? resolveModelProfile({ ...config, model }) : undefined
+  const limit = profile?.source === 'estimate' ? undefined : profile?.contextWindow
+  const display = contextDisplay(contextReadout(session, model, limit, usage))
   const close = () => {
     setInspector(null)
     trigger.current?.focus()
@@ -201,86 +252,69 @@ export function AiInspector(
       <button
         type="button"
         ref={trigger}
-        title={`${label} · ${used.toLocaleString()} / ${limit.toLocaleString()} Token`}
-        aria-label={`${translate('上下文与用量')} · ${label} ${percent}%`}
+        title={display.label + ' · ' + display.tokens}
+        aria-label={translate('上下文与用量') + ' · ' + display.label + ' ' + display.badge}
         aria-haspopup="dialog"
         onClick={() => setInspector('usage')}
         className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] tabular-nums text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
         <CircleGauge className="size-3.5" />
-        <span>{percent}%</span>
+        <span>{display.badge}</span>
       </button>
       {inspector && (
         <dialog
           ref={dialog}
           aria-label={translate(inspector === 'memory' ? '整理记忆' : '上下文与用量')}
           onCancel={close}
-          className="m-auto max-h-[85vh] w-[min(420px,92vw)] overflow-y-auto rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl backdrop:bg-black/30"
+          className="window-portal-overlay fixed m-0 h-auto max-h-none w-auto max-w-none overflow-hidden border-0 bg-black/30 p-0 text-popover-foreground open:flex backdrop:bg-transparent"
         >
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">
-              {translate(inspector === 'memory' ? '整理记忆' : '上下文与用量')}
-            </h2>
-            <button
-              type="button"
-              aria-label={translate('关闭')}
-              className="rounded p-1 hover:bg-accent"
-              onClick={close}
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-          {inspector === 'memory' ? (
-            <MemoryEditor busy={busy} />
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-xs">
-                  <span>
-                    {label}
-                    {estimated && source !== 'next' ? translate('（估算）') : ''}
-                  </span>
-                  <span className="tabular-nums">
-                    {used.toLocaleString()} / {limit.toLocaleString()} · {percent}%
-                  </span>
+          <div className="m-auto max-h-[85vh] w-[min(420px,92vw)] max-w-full overflow-y-auto rounded-xl border border-border bg-popover p-4 shadow-xl">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">
+                {translate(inspector === 'memory' ? '整理记忆' : '上下文与用量')}
+              </h2>
+              <button
+                type="button"
+                aria-label={translate('关闭')}
+                className="rounded p-1 hover:bg-accent"
+                onClick={close}
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            {inspector === 'memory' ? (
+              <MemoryEditor busy={busy} />
+            ) : (
+              <div className="space-y-4">
+                <SessionContext display={display} model={model} />
+                <UsageDetails session={session} usage={usage} />
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    disabled={busy}
+                    size="sm"
+                    onClick={() => {
+                      onLocalCommand('/compact')
+                      close()
+                    }}
+                  >
+                    {translate('压缩上下文')}
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setInspector('memory')}>
+                    <Brain className="size-4" />
+                    {translate('整理记忆')}
+                  </Button>
                 </div>
-                <progress className="mt-2 h-1.5 w-full accent-primary" max={limit} value={used} />
-                {source === 'last' && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {translate(
-                      '最近请求含工具结果和回复。下一轮预计输入 {tokens} Token，不重复发送临时工具结果。',
-                      { tokens: next.toLocaleString() }
-                    )}
-                  </p>
-                )}
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {translate('预计占用达到 {percent}% 时自动压缩上下文。', {
+                <p className="text-xs text-muted-foreground">
+                  {translate('单次请求预计占用达到窗口的 {percent}% 时自动压缩。', {
                     percent: AUTO_COMPACT_RATIO * 100,
                   })}
                 </p>
+                <p className="text-xs text-muted-foreground">
+                  /usage · /compact · /memory · /retry · /clear
+                </p>
               </div>
-              <UsageDetails session={session} usage={usage} />
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  disabled={busy}
-                  size="sm"
-                  onClick={() => {
-                    onLocalCommand('/compact')
-                    close()
-                  }}
-                >
-                  {translate('压缩上下文')}
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => setInspector('memory')}>
-                  <Brain className="size-4" />
-                  {translate('整理记忆')}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                /usage · /compact · /memory · /retry · /clear
-              </p>
-            </div>
-          )}
+            )}
+          </div>
         </dialog>
       )}
     </>

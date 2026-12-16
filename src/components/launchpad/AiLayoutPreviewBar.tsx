@@ -6,11 +6,12 @@ import { useToast } from '../ui/toast'
 
 interface AiLayoutPreviewBarProps {
   id: string
+  planNumber?: number
   onDismiss: () => void
   onEdit: () => void
 }
 
-export function AiLayoutPreviewBar({ id, onDismiss, onEdit }: AiLayoutPreviewBarProps) {
+export function AiLayoutPreviewBar({ id, planNumber, onDismiss, onEdit }: AiLayoutPreviewBarProps) {
   const toast = useToast()
   const apply = async () => {
     try {
@@ -27,6 +28,7 @@ export function AiLayoutPreviewBar({ id, onDismiss, onEdit }: AiLayoutPreviewBar
       <LayoutGrid aria-hidden="true" className="size-4 shrink-0" />
       <span role="status" className="min-w-0 flex-1 truncate text-sm font-medium">
         {translate('AI 布局预览')}
+        {planNumber && <> · {translate('第 {index} 版', { index: planNumber })}</>}
       </span>
       <Button
         size="sm"

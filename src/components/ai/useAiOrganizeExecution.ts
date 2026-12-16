@@ -114,6 +114,8 @@ export function useAiOrganizeExecution(params: Params) {
       const baseId = resume?.id ?? (branch ? branch.activeSnapshotId : activeSnapshotIdRef.current)
       const base = resume ?? session.snapshots.find(s => s.id === baseId)
       const execution = beginSessionRun(session, instruction, edit, base?.id)
+      // Manual edits can arrive from the launchpad while the model is working.
+      const latestPlans = () => sessionsRef.current.find(item => item.id === session.id)?.snapshots
       const task: RunningTask = {
         id: execution.runId,
         controller: new AbortController(),
@@ -133,7 +135,8 @@ export function useAiOrganizeExecution(params: Params) {
               content: stream.answer() || translate('已保存草稿，输入 /retry 可继续。'),
             },
             snapshot,
-            task.usage
+            task.usage,
+            latestPlans()
           )
         )
       }
@@ -141,6 +144,7 @@ export function useAiOrganizeExecution(params: Params) {
       setError(null)
       setPhase('loading')
       let content = ''
+      let contextMessages: AiOrganizeMessage['contextMessages']
       let warning: string | undefined
       try {
         await commitSession(execution.running)
@@ -165,6 +169,7 @@ export function useAiOrganizeExecution(params: Params) {
           task.controller
         )
         content = result.content
+        contextMessages = result.contextMessages
         warning = result.warning
         if (result.draft) snapshot = draftSnapshot(result.draft, task.id, instruction)
       } catch (caught) {
@@ -180,6 +185,7 @@ export function useAiOrganizeExecution(params: Params) {
         {
           ...stream.finish(),
           status,
+          contextMessages: status === 'success' ? contextMessages : undefined,
           content:
             content ||
             stream.answer() ||
@@ -190,10 +196,12 @@ export function useAiOrganizeExecution(params: Params) {
           responseMs: Date.now() - task.started,
         },
         snapshot,
-        task.usage
+        task.usage,
+        latestPlans()
       )
-      await commitSession(finished)
-      if (activeRef.current !== task) return false
+      // Publish the selection with the finished message. The session store
+      // serializes writes, so disk I/O need not delay opening the preview.
+      const saved = commitSession(finished)
       activeRef.current = null
       if (signal.aborted && baseId && !activeSnapshotIdRef.current && !branch && !resume) {
         setPhase('idle')
@@ -202,6 +210,7 @@ export function useAiOrganizeExecution(params: Params) {
         setEditingSnapshotId(edit && snapshot ? snapshot.id : null)
       } else setPhase(activeSnapshotIdRef.current ? 'preview' : 'idle')
       if (warning && !snapshot && !signal.aborted) setError(warning)
+      await saved
       return !warning
     },
     [

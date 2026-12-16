@@ -4,12 +4,73 @@ import {
   createAiOrganizeSession,
   createAiOrganizeSessionTitle,
   MAX_AI_ORGANIZE_MESSAGES,
+  MAX_AI_ORGANIZE_SNAPSHOTS,
   type AiOrganizeMessage,
   type AiOrganizeSession,
   type AiOrganizeSnapshot,
 } from '../../lib/aiOrganizeSessions'
+import { normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import { compactSession, sessionTurns, type AgentUsage } from './agentContext'
-import { draftGroups, type LayoutDraft } from './draftLayout'
+import { checkDraft, draftGroups, type LayoutDraft } from './draftLayout'
+import type { OrganizeSnapshot } from './organizePlan'
+import type { PersistedLayout } from '../icon-grid/model'
+
+// Only an explicit selection of a saved plan may adopt a new baseline. Applying
+// still checks that baseline again, including changes made during the preview.
+export function selectSavedPlan(plan: AiOrganizeSnapshot, current: OrganizeSnapshot) {
+  if (plan.layoutVersion === current.version) return { ...plan, sourcePreview: undefined }
+  const layout = plan.layout
+  if (!plan.layoutVersion) throw new Error('该方案没有布局版本，请重新生成。')
+  if (!layout || Boolean(layout.scrollGroups) !== (current.scope === 'scroll'))
+    throw new Error('该方案与当前布局模式不兼容，请重新生成。')
+  const widgets = (value?: PersistedLayout) =>
+    value?.items
+      .flatMap(item =>
+        item.type === 'widget' ? [JSON.stringify([item.id, item.provider, item.appWidgetId])] : []
+      )
+      .sort() ?? []
+  if (JSON.stringify(widgets(layout)) !== JSON.stringify(widgets(current.layout)))
+    throw new Error('启动台组件已变更，请重新生成方案。')
+  const keys = current.icons.map(icon => icon.key)
+  for (const site of plan.websiteAdditions ?? []) {
+    if (!current.websiteKeys?.[normalizeWebsiteUrl(site.url)])
+      keys.push('preview-website-' + keys.length)
+  }
+  try {
+    checkDraft(layout, keys)
+  } catch {
+    throw new Error('该方案与当前图标库不兼容，请重新生成。')
+  }
+  return { ...plan, layoutVersion: current.version, sourcePreview: undefined }
+}
+
+function planContents(
+  layout: PersistedLayout | undefined,
+  groups: AiOrganizeSnapshot['groups'],
+  leftover: string[] = []
+) {
+  return {
+    layout,
+    groups,
+    leftover: layout?.items.flatMap(item => (item.type === 'icon' ? [item.key] : [])) ?? leftover,
+    summary: groups
+      .slice(0, 8)
+      .map(group => group.folder_name + '(' + group.icon_keys.length + ')')
+      .join('，'),
+  }
+}
+
+export function updatePlan(
+  session: AiOrganizeSession,
+  id: string,
+  layout: PersistedLayout | undefined,
+  groups = layout ? draftGroups(layout) : []
+) {
+  const snapshots = session.snapshots.map(plan =>
+    plan.id === id ? { ...plan, ...planContents(layout, groups, plan.leftover) } : plan
+  )
+  return { ...session, updatedAt: Date.now(), snapshots }
+}
 
 export function toLayoutDraft(snapshot?: AiOrganizeSnapshot): LayoutDraft | undefined {
   if (!snapshot?.layout || !snapshot.layoutVersion) return
@@ -25,22 +86,14 @@ export function draftSnapshot(
   runId: string,
   prompt: string
 ): AiOrganizeSnapshot {
-  const groups = draftGroups(draft.layout)
-  const leftover = draft.layout.items.flatMap(item => (item.type === 'icon' ? [item.key] : []))
   return {
     id: `snapshot-${runId}`,
     createdAt: Date.now(),
     prompt,
     runId,
-    groups,
-    leftover,
-    layout: draft.layout,
+    ...planContents(draft.layout, draftGroups(draft.layout)),
     layoutVersion: draft.version,
     sourcePreview: draft.sourcePreview,
-    summary: groups
-      .slice(0, 8)
-      .map(group => `${group.folder_name}(${group.icon_keys.length})`)
-      .join('，'),
     websiteAdditions: draft.websites,
   }
 }
@@ -64,6 +117,7 @@ export function forkBefore(
     archivedMessages: session.archivedMessages,
     archivedTokens: session.archivedTokens,
     snapshots,
+    contextResetAfter: session.contextResetAfter,
     summary: hasSummary ? session.summary : undefined,
     compactedThrough: hasSummary ? session.compactedThrough : undefined,
     activeSnapshotId: snapshots[snapshots.length - 1]?.id,
@@ -113,6 +167,8 @@ export function beginSessionRun(
     baseSnapshotId,
   }
   const base = reserveMessagePair(session)
+  const planNumber =
+    (base.snapshots[base.snapshots.length - 1]?.planNumber ?? base.snapshots.length) + 1
   const messages = [...sessionTurns(base), { role: 'user', content: instruction }]
   const running: AiOrganizeSession = {
     ...base,
@@ -122,23 +178,29 @@ export function beginSessionRun(
   }
   let history = base
   function onCompactHistory(keep: number) {
-    history = compactSession(base, keep)
+    if (keep < messages.length - 1) history = compactSession(base, keep)
   }
   function update(
     patch: Partial<AiOrganizeMessage>,
     snapshot?: AiOrganizeSnapshot,
-    usage?: AgentUsage
+    usage?: AgentUsage,
+    latest = base.snapshots
   ) {
     const next = { ...assistant, ...patch, usage, snapshotId: snapshot?.id }
     return {
       ...running,
-      contextResetAfter: undefined,
+      contextResetAfter: history.contextResetAfter,
       summary: history.summary,
       compactedThrough: history.compactedThrough,
       updatedAt: Date.now(),
-      messages: [...running.messages.slice(0, -1), next],
+      archivedMessages: history.archivedMessages,
+      messages: [...history.messages, user, next],
       activeSnapshotId: snapshot?.id ?? base.activeSnapshotId,
-      snapshots: snapshot ? [...base.snapshots, snapshot].slice(-12) : base.snapshots,
+      snapshots: snapshot
+        ? [...latest.filter(plan => plan.id !== snapshot.id), { ...snapshot, planNumber }].slice(
+            -MAX_AI_ORGANIZE_SNAPSHOTS
+          )
+        : latest,
     }
   }
   return { runId, running, messages, update, onCompactHistory }

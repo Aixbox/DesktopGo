@@ -142,7 +142,7 @@ export function AiSettingsPanel() {
         <h2 className="text-lg font-semibold">{translate('AI 助手')}</h2>
         <p className="text-sm text-muted-foreground">
           {translate(
-            '配置 OpenAI 或 Anthropic Claude；OpenAI 的 Base URL 支持官方服务或兼容网关，之后可在启动台右键菜单使用「AI 智能整理」，让 AI 按用途把图标归类到文件夹。'
+            '配置 OpenAI 或 Anthropic Claude。OpenAI 的 Base URL 支持官方服务或兼容网关。配置完成后，右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。'
           )}
         </p>
       </div>

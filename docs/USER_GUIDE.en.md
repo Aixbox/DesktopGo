@@ -141,35 +141,43 @@ The drawer has two tabs:
 
 Each card carries a thumbnail of the first page: the current wallpaper underneath, with icons and folders drawn at their real positions and spans, so a folder visibly occupies its 2x2 or 1x2 footprint. Hovering a card pops up an enlarged copy of the same thumbnail, and the small thumbnails in Settings do the same. Old layouts do not match when the window size, icon size, or Dock switch has changed; those cards are marked "re-flow" and applying them keeps only the icon order.
 
-While previewing a saved layout or an AI draft, you can open folders, change pages and drag icons. Changes are saved only when you choose "Apply layout". Close any open folder, then press Esc to exit the preview. Collapse the drawer to a single strip to see the whole page.
+While previewing a saved layout or an AI draft, you can open folders, change pages and drag icons. Choose "Apply layout" to update the live layout. Close any open folder, then press Esc to exit the preview. Collapse the drawer to a single strip to see the whole page.
 
 The settings page has a matching "Layout library" page: save, rename, delete, plus a read-only history list.
 
 ### 🤖 AI assistant
 
-Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Cache hints are optional. Providers determine actual cache hits, and cached input still occupies context space.
+Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
 
-Ask the assistant to move a specific icon, edit a folder or change the Dock. Drag icons in the preview and continue the conversation from those changes. Only **Apply layout** saves the arrangement. If your live layout changes, start a fresh draft.
+The AI button in the top-right corner of the launchpad is highlighted with a dot while chat is open. Click it to return to chat. Ask the assistant to move a specific icon, edit a folder or change the Dock. Each new plan is selected and previewed automatically. Dragging icons in the preview, editing groups and using layout shortcuts update the selected draft in the conversation. Choose **Apply layout** to update the live layout.
 
-In paged mode, full organization defaults to **Four zones** when space allows. Folders occupy the upper left and right blocks, and individual shortcuts occupy the lower two blocks. One or two empty rows and columns separate the blocks. Overflow moves to later pages. You can also request specific shortcuts on the first page. When shortcut ranking is enabled, the layout uses repeated launches from search locally. Launch counts and timestamps are not sent to the model. Without history, it uses the existing order.
+Each conversation keeps the latest 12 plans. The menu at the bottom lists versions and prompts, newest first. After exiting the preview or reopening the conversation, choose **Preview in launchpad** to view the latest version. To revisit an older version, select it from the menu or click **Preview** on its plan card. **Apply layout** becomes available once the launchpad confirms the preview. You can revisit compatible plans after applying a newer version. If the grid mode, icons or widgets no longer match, ask the assistant to generate a new plan.
+
+In paged mode, the assistant can read names, tile sizes and occupied cells on each page, then position related shortcuts together and align their edges. Try “Keep my folders, put chat and the browser at the top left, and group development tools near office apps. Check for stray icons on the last page.” Expand **Read layout** to see the grid. Repeated keys mark a single tile spanning multiple cells. Dots mark empty cells. Expand **View icon library** to see the range and examples from each batch. The structured grid omits icon artwork and wallpaper colors.
+
+When shortcut ranking is enabled, the layout uses repeated launches from search locally. Launch counts and timestamps are not sent to the model. Without history, it uses the existing order.
 
 To rearrange an existing draft without regrouping, preview it, expand the plan and choose **Four zones** or **Folders only on page one**. The latter moves individual shortcuts and widgets to later pages and keeps the Dock intact. **Compact layout** puts folders first and fills gaps from page one. In scroll mode, **Smart layout** reorders each named grid separately. You can also ask the assistant to move a whole folder or check the contents of same-name folders before merging them. Open **Settings → AI assistant → View system prompt** to inspect the model’s rules and your custom prompt. The assistant organizes launchpad entries, not the original files on disk.
 
 | Command | Action |
 | --- | --- |
-| `/usage` | Show the last request’s context, estimated next input, task tokens, cache usage and conversation totals. You can also click the percentage under the input. |
+| `/usage` | View conversation context, cumulative tokens, model calls and cache reads and writes. You can also click the percentage under the input. |
 | `/compact` | Summarize older turns locally without deleting the transcript. |
 | `/memory` | Edit layout rules, review past drafts and remove individual or all memories. Only applied layouts inform preferences. |
 | `/retry` | Resume an interrupted task from its last validated draft. Regenerating a successful answer starts a branch. |
 | `/clear` | Start a new conversation without deleting history or preferences. |
 
-Each tick on the right represents one conversation turn. Hover to preview the prompt, then click to jump to it, or use the arrow keys and Enter. The current action and elapsed time appear above the input. Click the context percentage or type `/usage` to see conversation turns and model calls for the current task. Each started user message counts as one turn. The model may make multiple calls within that turn to request tools, review their results and respond.
+Each tick on the right represents one conversation turn. Hover to preview the prompt, then click to jump to it, or use the arrow keys and Enter. Scroll up to pause automatic scrolling. Scroll back to the bottom or click the down arrow to resume. The current action and elapsed time appear above the input. Expand **Reasoning summary** to read the text returned by the model provider. Some providers supply only short headings.
 
 The assistant continues while the model requests tools. Icon count, tool rounds, cumulative tokens and total elapsed time do not stop a task. The model can correct invalid tool arguments. You can stop generation at any time. Valid layout edits are checkpointed and can be resumed after reopening the conversation.
 
 Up to ten messages can wait in the queue. After a failure or cancellation, resume or clear the queue. Switching conversations clears it.
 
-The percentage shows the current request during generation and the last request after completion, including its tool results and the reply. The next input may be smaller because temporary tool results are not replayed. Manual compaction or a model change switches the percentage to an estimate for the new context. Conversation tokens accumulate separately, even when history is compacted or archived.
+The **Context** bar at the top of `/usage` and the indicator below the input show the same conversation context. The bar shows tokens used, the model window and the percentage used. Hover for exact counts. The assistant carries questions, answers, tool calls and results from completed turns into the next turn. After compaction, it continues from the summary and retained messages.
+
+For the same conversation and model window, the bar uses the highest complete count reported by the provider since the last compaction. It holds that value while requests are pending or reports are lower. Switching models or compacting history starts a new measurement. A dash means a complete count is unavailable. When the window size is unknown, the indicator shows only the token count. Older conversations can reuse saved tool records up to the point where the original data was truncated.
+
+Usage accumulates across the conversation, including model calls, input, output, cache reads and writes, and automatic compactions. Each started user message counts as one turn. A turn can include several model calls. Totals survive compaction and archiving. Older archives that recorded only token totals contribute to the conversation token total.
 
 The assistant checks context before each request. At 85% estimated usage it compacts older turns and tool results, aiming for about 65% while retaining your latest request and the most recent batch of tool results. If the provider reports an earlier overflow, it tries to reduce the context and retries once. Only reductions in input count as task compactions. Use `/compact` to summarize older turns manually. Each conversation keeps the latest 48 detailed messages. Earlier turns remain available as text after compaction. If the new request alone is too large, shorten it or switch models.
 

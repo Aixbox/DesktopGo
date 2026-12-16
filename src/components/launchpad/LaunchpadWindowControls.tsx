@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { AlignCenter, Bot, Minus, Pin, Wallpaper, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { LaunchpadUpdateButton } from './LaunchpadUpdateButton'
+import { useAiWindowOpen } from './useAiWindowOpen'
 
 function reserveControlsWidth(controls: HTMLDivElement | null) {
   const surface = controls?.closest<HTMLElement>('.launchpad-bg')
@@ -86,6 +87,7 @@ export function LaunchpadWindowControls({
   onMinimize,
   onClose,
 }: LaunchpadWindowControlsProps) {
+  const aiOpen = useAiWindowOpen()
   return (
     <div
       ref={reserveControlsWidth}
@@ -109,8 +111,20 @@ export function LaunchpadWindowControls({
         ) : null}
       </div>
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
-        <WindowControlButton label={translate('打开 AI 整理')} onClick={onToggleAi}>
-          <Bot className="h-4 w-4" />
+        <WindowControlButton
+          label={translate(aiOpen ? 'AI 整理已打开，点击切换到对话' : '打开 AI 整理')}
+          active={aiOpen}
+          onClick={onToggleAi}
+        >
+          <span className="relative">
+            <Bot className="size-4" aria-hidden="true" />
+            {aiOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute -right-1 -top-1 size-1.5 rounded-full bg-current"
+              />
+            )}
+          </span>
         </WindowControlButton>
       </div>
       {windowPersistentEnabled && !desktopTileEnabled ? (

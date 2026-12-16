@@ -160,6 +160,7 @@ test('length of a tool loop alone cannot compact a low-usage request or its chat
   assert.equal(requests[0].filter(m => m.role === 'user').length, 24)
   const pages = requests.at(-1).filter(m => m.role === 'toolResult')
   assert.equal(pages.length, 6)
+  assert.equal(result.contextMessages.filter(m => m.role === 'toolResult').length, pages.length)
   assert.equal(JSON.parse(pages[0].content[0].text).icons.length, 10)
   const finished = run.update(
     { status: 'success', content: result.content },
@@ -169,6 +170,69 @@ test('length of a tool loop alone cannot compact a low-usage request or its chat
   assert.equal(finished.summary, undefined)
   assert.equal(sessionTurns(finished).length, 48)
   assert.equal(conversationTurns(finished).length, 24)
+})
+
+test('tool calls and full results are part of the next model request without rerunning the tools', async () => {
+  const run = beginSessionRun(conversation(2), 'Read the remaining apps', false)
+  const { data, events } = mock(
+    [() => call('icons_list', { cursor: 60, limit: 100 }), () => answer('Read 99 entries.')],
+    {
+      snapshot: {
+        ...snapshot,
+        icons: Array.from({ length: 159 }, (_, i) => ({
+          key: 'id' + i,
+          name: 'App ' + (i + 1),
+          item_type: 'shortcut',
+          category: 'work',
+        })),
+      },
+      messages: run.messages,
+    }
+  )
+  const result = await executePiAgent(data)
+  const saved = run.update(
+    { status: 'success', content: result.content, contextMessages: result.contextMessages },
+    undefined,
+    result.usage
+  )
+  const readout = contextReadout(saved, data.model.id, data.model.contextWindow)
+  assert.equal(result.contextMessages.filter(m => m.role === 'toolResult').length, 1)
+  const reports = events.filter(event => event.usage).map(event => event.usage)
+  assert.equal(reports[0].contextTokens, 0)
+  assert.ok(reports[1].contextTokens > 0)
+  assert.equal(reports[2].contextTokens, reports[1].contextTokens)
+  assert.equal(readout.used, result.usage.totalTokens - reports[1].totalTokens)
+  const next = beginSessionRun(saved, 'Thanks', false)
+  const followUp = mock([answer('OK')], { messages: next.messages })
+  let sent
+  const reply = await executePiAgent({
+    ...followUp.data,
+    loadSnapshot: () => assert.fail('history must not trigger a layout read'),
+    snapshot: undefined,
+    streamFn: (model, context, options) => {
+      sent = [...context.messages]
+      return followUp.data.streamFn(model, context, options)
+    },
+  })
+  assert.equal(reply.usage.requests, 1)
+  assert.equal(reply.contextMessages, undefined)
+  const toolIndex = sent.findIndex(m => m.role === 'toolResult')
+  const tool = sent[toolIndex]
+  assert.equal(sent[toolIndex - 1].content[0].id, tool.toolCallId)
+  assert.equal(JSON.parse(tool.content[0].text).icons.at(-1).name, 'App 159')
+  assert.equal(sent.at(-1).content[0].text, 'Thanks')
+  assert.ok(reply.usage.contextTokens >= readout.used)
+  const updated = next.update({ status: 'success', content: reply.content }, undefined, reply.usage)
+  assert.equal(
+    contextReadout(updated, data.model.id, data.model.contextWindow).used,
+    reply.usage.totalTokens
+  )
+  assert.equal(
+    sessionUsage(updated).totalTokens,
+    result.usage.totalTokens + reply.usage.totalTokens
+  )
+  assert.equal(sent.filter(message => message.role === 'toolResult').length, 1)
+  assert.equal(next.messages.at(-2).content, result.content)
 })
 
 test('crossing the input threshold compacts once and reuses the summary within and across runs', async () => {
@@ -266,6 +330,10 @@ test('compaction of old tool pages is not repeated after a small follow-up tool'
   })
   assert.equal(result.usage.compactions, 1)
   assert.ok(steps.at(-2).some(page => page.compressed))
+  assert.equal(
+    result.contextMessages.filter(m => m.role === 'toolResult').length,
+    steps.at(-1).length
+  )
   assert.deepEqual(steps.at(-1).slice(0, -1), steps.at(-2))
 })
 
@@ -426,7 +494,7 @@ test('truncated tool arguments are never executed; the model can correct them ne
   )
 })
 
-test('completion and reopen keep the latest request context separate from next input and session total', async t => {
+test('completion and reopen display the measured window while cumulative usage spans all requests', async t => {
   globalThis.window = { crypto: globalThis.crypto }
   t.after(() => {
     clearMocks()
@@ -456,7 +524,6 @@ test('completion and reopen keep the latest request context separate from next i
   })
   const running = contextReadout(run.running, 'demo', 128000, usage)
   assert.equal(running.used, 20000)
-  assert.equal(running.source, 'live')
   const finished = run.update({ status: 'success', content: 'done' }, undefined, usage)
   assert.equal(sessionUsage(finished, usage).totalTokens, 24100)
   await saveAiOrganizeSessions([finished])
@@ -464,24 +531,35 @@ test('completion and reopen keep the latest request context separate from next i
   for (const session of [finished, restored]) {
     const idle = contextReadout(session, 'demo', 128000)
     assert.equal(idle.used, running.used)
-    assert.equal(idle.estimated, false)
-    assert.equal(idle.source, 'last')
-    assert.ok(idle.next < 1200)
     assert.equal(sessionUsage(session).totalTokens, 24100)
-    assert.equal(contextReadout(session, 'another', 8192).source, 'next')
-    assert.equal(contextReadout(session, 'demo', 8192).source, 'next')
-    assert.equal(contextReadout(compactSession(session, 2), 'demo', 128000).source, 'next')
+    assert.equal(contextReadout(session, 'another', 128000).used, undefined)
+    assert.equal(contextReadout(session, 'demo', 8192).used, undefined)
+    assert.equal(contextReadout(compactSession(session, 2), 'demo', 128000).used, undefined)
   }
 })
 
-test('missing usage preserves the latest estimated input plus reply without inventing reported tokens', () => {
+test('missing or partial reports cannot turn a budget estimate into measured context', () => {
   const usage = initialUsage({ id: 'demo', contextWindow: 128000 })
   usage.contextTokens = 25000
   const reply = answer('输出'.repeat(100))
   accountUsage(usage, reply.usage, reply)
-  assert.ok(usage.contextTokens > 25000)
+  assert.equal(usage.contextTokens, 0)
   assert.equal(usage.contextEstimated, true)
   assert.equal(usage.totalTokens, 0)
+  const read = () => contextReadout(null, 'demo', 128000, usage).used
+  assert.equal(read(), undefined)
+  accountUsage(usage, { ...reply.usage, input: 100, totalTokens: 100 }, reply)
+  assert.equal(read(), undefined)
+  accountUsage(usage, { ...reply.usage, output: 20, totalTokens: 20 }, reply)
+  assert.equal(read(), undefined)
+  accountUsage(
+    usage,
+    { ...reply.usage, input: 100, output: 20, cacheRead: 60, cacheWrite: 10 },
+    reply
+  )
+  assert.equal(read(), 190)
+  accountUsage(usage, { ...reply.usage, totalTokens: 234 }, reply)
+  assert.equal(read(), 234)
 })
 
 test('session totals include archived usage once, not once per checkpoint', () => {
@@ -493,6 +571,69 @@ test('session totals include archived usage once, not once per checkpoint', () =
   assert.equal(sessionUsage(checkpoint, live).totalTokens, 750)
   const finished = run.update({ status: 'success', content: 'done' }, undefined, live)
   assert.equal(sessionUsage(finished).totalTokens, 750)
+})
+
+test('usage breakdowns span archived, failed and live turns through compaction, reload and a fork', async t => {
+  globalThis.window = { crypto: globalThis.crypto }
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  let payload
+  mockIPC((command, args) => {
+    if (command === 'set_layout_payload') payload = args.payload
+    else return payload
+  })
+  const session = conversation(48, 'history'.repeat(50))
+  session.archivedTokens = 700
+  const makeUsage = factor => ({
+    ...initialUsage({ id: 'demo', contextWindow: 128000 }),
+    systemTokens: 600,
+    contextTokens: 125,
+    contextEstimated: false,
+    inputTokens: 100 * factor,
+    outputTokens: 25 * factor,
+    cachedTokens: 50 * factor,
+    cacheWriteTokens: 12 * factor,
+    totalTokens: 125 * factor,
+    requests: factor,
+    compactions: 1,
+  })
+  session.messages[1].usage = makeUsage(1)
+  session.messages[3].usage = makeUsage(2)
+  session.messages[3].status = 'failed'
+  const run = beginSessionRun(session, 'current', false)
+  const live = makeUsage(3)
+  const checkpoint = run.update(
+    { status: 'running', content: 'placeholder'.repeat(1000) },
+    undefined,
+    makeUsage(1)
+  )
+  const readout = contextReadout(checkpoint, 'demo', 128000, live)
+  assert.equal(readout.used, live.contextTokens)
+  const finished = run.update({ status: 'success', content: 'done' }, undefined, live)
+  const compact = compactSession(finished, 2)
+  const compactContext = contextReadout(compact, 'demo', 128000)
+  assert.equal(compactContext.used, undefined)
+  await saveAiOrganizeSessions([compact])
+  const [restored] = await loadAiOrganizeSessions()
+  for (const totals of [
+    sessionUsage(checkpoint, live),
+    sessionUsage(finished, live),
+    sessionUsage(restored),
+  ]) {
+    assert.equal(totals.inputTokens, 600)
+    assert.equal(totals.outputTokens, 150)
+    assert.equal(totals.totalTokens, 1450)
+    assert.equal(totals.cachedTokens, 300)
+    assert.equal(totals.cacheWriteTokens, 72)
+    assert.equal(totals.requests, 6)
+    assert.equal(totals.compactions, 3)
+    assert.equal(totals.legacyTokens, 700)
+  }
+  const fork = forkBefore(restored, restored.messages.at(-1).id)
+  assert.equal(sessionUsage(fork).totalTokens, 1075)
+  assert.equal(sessionUsage(fork).requests, 3)
 })
 
 test('summary and interruption survive reopening, while regeneration excludes later turns', async t => {
@@ -582,6 +723,7 @@ test('native chat preserves roles, stable cache identifiers, reported tokens and
   assert.equal(result.usage.inputTokens, 110)
   assert.equal(result.usage.cachedTokens, 80)
   assert.equal(result.usage.totalTokens, 122)
+  assert.equal(contextReadout(null, config.model, 128000, result.usage).used, 122)
 })
 
 test('ordinary chat works without touching a launchpad or fetching preferences', async t => {

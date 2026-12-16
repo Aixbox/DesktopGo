@@ -70,6 +70,70 @@ test('Pi reads multiple pages, handles rejected tool input and returns only a va
   assert.equal(results[3].ok, true)
 })
 
+test('Pi receives icon metadata and the grid while chat retains a bounded sample and a readable layout', async () => {
+  const { run, events } = makeRun([
+    call('icons_list', { cursor: 60, limit: 100 }),
+    call('get_layout', { page: 3 }),
+    call('place_items', {
+      runs: [
+        { page: 3, row: 2, column: 1, keys: ['i159', 'i158'] },
+        { page: 3, row: 3, column: 2, keys: ['i144', 'i145'] },
+      ],
+    }),
+    fauxAssistantMessage('已调整草稿'),
+  ])
+  const icons = Array.from({ length: 159 }, (_, i) => ({
+    key: 'internal-' + i,
+    name: '应用' + (i + 1),
+    category: '开发',
+    item_type: 'shortcut',
+    target_leaf: 'private.exe',
+  }))
+  run.snapshot = {
+    ...snapshot,
+    icons,
+    layout: {
+      items: icons.map(({ key }) => ({ type: 'icon', key })),
+      slots: [...icons.map(icon => icon.key), ...Array(36).fill(null)],
+      columns: 13,
+      pageSize: 65,
+      dockKeys: [],
+    },
+  }
+  const received = []
+  const result = await executePiAgent({
+    ...run,
+    streamFn(model, context, options) {
+      const last = context.messages.at(-1)
+      if (last.role === 'toolResult') received.push(JSON.parse(last.content[0].text))
+      return run.streamFn(model, context, options)
+    },
+  })
+  const trace = events.filter(event => event.phase === 'toolResult').map(e => JSON.parse(e.detail))
+  assert.deepEqual(trace[0], {
+    ok: true,
+    count: 99,
+    total: 159,
+    nextCursor: null,
+    examples: ['i61 应用61', 'i62 应用62', 'i63 应用63'],
+  })
+  assert.equal(received[0].icons.length, 99)
+  assert.deepEqual(received[0].icons.at(-1), {
+    key: 'i159',
+    name: '应用159',
+    category: '开发',
+    type: 'shortcut',
+    page: 3,
+    position: 29,
+  })
+  assert.doesNotMatch(JSON.stringify([trace, received]), /private.exe|internal-/)
+  assert.equal(received[1].grid.labels.i159, '应用159')
+  assert.equal(received[1].grid.byCategory.开发.at(-1), 'i159')
+  assert.equal(received[2].grid.page, 3)
+  assert.match(received[2].grid.rows[1], /^i159 i158 /)
+  assert.equal(result.draft.layout.slots[143], icons[158].key)
+})
+
 test('Pi can propose a website without creating a real shortcut', async () => {
   const { run } = makeRun([
     call('add_website_icon', { url: 'example.org', placement: 'dock' }),
@@ -283,6 +347,26 @@ for (const [provider, compatibleProtocol, endpoint] of [
     const { run } = makeRun([])
     run.config = { ...config, customPrompt: '音乐工具单独归类。' }
     run.snapshotId = 'editable-draft'
+    const contextMessages = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'call_history', name: 'get_layout', arguments: { page: 1 } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'call_history',
+        toolName: 'get_layout',
+        content: [{ type: 'text', text: 'saved-grid-content' }],
+        isError: false,
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'read the grid' }] },
+    ]
+    run.messages.unshift(
+      { role: 'user', content: 'read the layout' },
+      { role: 'assistant', content: 'read the grid', contextMessages }
+    )
     let request
     const connection = piConnection(
       { ...config, provider, compatibleProtocol },
@@ -298,8 +382,14 @@ for (const [provider, compatibleProtocol, endpoint] of [
     assert.equal(new URL(request.url).pathname, endpoint)
     const body = await request.json()
     assert.equal(body.stream, true)
+    const transcript = JSON.stringify(body.messages ?? body.input)
+    assert.equal(transcript.match(/saved-grid-content/g)?.length, 1)
+    assert.equal(transcript.match(/read the grid/g)?.length, 1)
+    assert.equal(transcript.match(/call_history/g)?.length, 2)
     const prompt = JSON.stringify(body.system ?? body.instructions ?? body.messages ?? body.input)
     assert.match(prompt, /默认智能排版/)
+    assert.match(prompt, /place_items/)
+    assert.match(prompt, /grid.rows/)
     assert.match(prompt, /folders_only/)
     assert.match(prompt, /home.foldersOnly/)
     assert.match(prompt, /音乐工具单独归类。/)
@@ -320,6 +410,7 @@ for (const [provider, compatibleProtocol, endpoint] of [
       'merge_folders',
       'compact_layout',
       'arrange_layout',
+      'place_items',
       'add_website_icon',
     ])
       assert.ok(names.includes(name))

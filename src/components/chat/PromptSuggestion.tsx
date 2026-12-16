@@ -7,6 +7,7 @@ export interface PromptSuggestionItem {
   key: string
   title: string
   description: string
+  prompt: string
 }
 
 interface PromptSuggestionProps {
@@ -43,7 +44,7 @@ export function PromptSuggestion({ items, onSelect }: PromptSuggestionProps) {
             initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
             animate={prefersReducedMotion ? undefined : { opacity: 1, y: 0 }}
             transition={{ duration: 0.22, delay: index * 0.05, ease: [0.22, 1, 0.36, 1] }}
-            className="group relative flex min-w-0 flex-col items-start gap-0.5 rounded-xl border border-border/80 bg-background/60 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+            className="group relative flex min-w-0 flex-col items-start gap-0.5 rounded-xl border border-border/80 bg-background/60 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-primary/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 sm:last:odd:col-span-2"
           >
             <span className="flex w-full items-center gap-1 pr-4 text-xs font-medium text-foreground">
               <span className="min-w-0 truncate">{item.title}</span>

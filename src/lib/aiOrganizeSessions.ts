@@ -2,6 +2,7 @@ import type { PersistedLayout } from '../components/icon-grid/model'
 import type { AgentUsage } from '../components/ai/agentContext'
 import { invoke } from '@tauri-apps/api/core'
 import { normalizeAiFolderSize, type AiGroup } from './aiOrganize'
+import { normalizeTurnContext, turnContext, type AiContextMessage } from './aiTurnContext'
 
 export type AiWebsitePlacement = 'grid' | 'dock' | 'folder'
 
@@ -15,7 +16,7 @@ export interface AiWebsiteAddition {
 const AI_ORGANIZE_SESSIONS_KEY = 'desktopgo.ai.organize.sessions.v1'
 const MAX_AI_ORGANIZE_SESSIONS = 18
 export const MAX_AI_ORGANIZE_MESSAGES = 48
-const MAX_AI_ORGANIZE_SNAPSHOTS = 12
+export const MAX_AI_ORGANIZE_SNAPSHOTS = 12
 
 // 思考轨迹只保留尾部若干字符，避免长推理把会话存储撑爆。
 export const MAX_REASONING_TRACE_CHARS = 6000
@@ -51,8 +52,10 @@ export interface AiOrganizeMessage {
   id: string
   role: AiOrganizeMessageRole
   content: string
-  /** Ordered display blocks. `content` stays plain text for copying and model history. */
+  /** Ordered display blocks can be shortened independently of the model history. */
   parts?: AiReplyPart[]
+  /** An empty array marks tool history removed by compaction. */
+  contextMessages?: AiContextMessage[]
   createdAt: number
   status?: AiOrganizeMessageStatus
   usage?: AgentUsage
@@ -73,6 +76,7 @@ export interface AiOrganizeMessage {
 
 export interface AiOrganizeSnapshot {
   id: string
+  planNumber?: number
   layoutVersion?: string
   layout?: PersistedLayout
   /** Only valid in the current pair of windows; never restored from disk. */
@@ -92,8 +96,9 @@ export interface AiOrganizeSession {
   createdAt: number
   updatedAt: number
   messages: AiOrganizeMessage[]
-  /** Older messages retain text and navigation anchors, not tool traces or layout payloads. */
+  /** Archived messages retain text, navigation anchors and per-turn usage. */
   archivedMessages?: AiOrganizeMessage[]
+  /** Includes legacy archives that only stored the total. */
   archivedTokens?: number
   contextResetAfter?: string
   snapshots: AiOrganizeSnapshot[]
@@ -308,6 +313,7 @@ const normalizeMessage = (value: unknown): AiOrganizeMessage | null => {
     role,
     content,
     parts: role === 'assistant' ? normalizeReplyParts(value.parts) : undefined,
+    contextMessages: role === 'assistant' ? normalizeTurnContext(value.contextMessages) : undefined,
     createdAt: asNumber(value.createdAt),
     status,
     edit: value.edit === true || undefined,
@@ -359,6 +365,7 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
 
   return {
     id: asString(value.id, createAiOrganizeId('ai-snapshot')),
+    planNumber: asNumber(value.planNumber, 0) || undefined,
     layoutVersion: asString(value.layoutVersion) || undefined,
     layout: normalizeDraftLayout(value.layout),
     createdAt: asNumber(value.createdAt),
@@ -371,15 +378,10 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
   }
 }
 
-export function archiveMessage({
-  id,
-  role,
-  content,
-  createdAt,
-  status,
-  error,
-}: AiOrganizeMessage): AiOrganizeMessage {
-  return { id, role, content, createdAt, status, error }
+export function archiveMessage(message: AiOrganizeMessage): AiOrganizeMessage {
+  const { id, role, content, createdAt, status, error, usage } = message
+  const contextMessages = role === 'assistant' ? turnContext(message) : undefined
+  return { id, role, content, createdAt, status, error, usage, contextMessages }
 }
 
 function readArchive(value: Record<string, unknown>) {
@@ -423,6 +425,9 @@ const normalizeSession = (value: unknown): AiOrganizeSession | null => {
         .map(normalizeSnapshot)
         .filter((snapshot): snapshot is AiOrganizeSnapshot => Boolean(snapshot))
     : []
+  snapshots.forEach((snapshot, index) => {
+    snapshot.planNumber ??= index + 1
+  })
   const archive = readArchive(value)
   const overflow = messages.slice(0, -MAX_AI_ORGANIZE_MESSAGES)
   archive.push(...overflow.map(archiveMessage))

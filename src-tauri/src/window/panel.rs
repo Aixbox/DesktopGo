@@ -79,6 +79,7 @@ pub(crate) fn create_ai_window(app: &tauri::AppHandle, title: &str) -> Result<()
                 let _ = handle.emit_to("main", "desktopgo:ai-closed", ());
             }
         });
+        let _ = app.emit_to("main", "desktopgo:ai-opened", ());
     }
     Ok(())
 }
