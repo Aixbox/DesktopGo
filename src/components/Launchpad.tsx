@@ -815,11 +815,14 @@ export function Launchpad() {
       </ContextMenuTrigger>
 
       <LaunchpadContextMenuContent
+        desktopTileEnabled={desktopTileEnabled}
+        desktopTileBusy={desktopTileBusy}
+        onToggleDesktopTile={handleToggleDesktopTile}
+        onAiOrganize={enterAiOrganizeMode}
         addIconDisabled={isImportingDrop || addIconDialogOpen}
         onAddIcon={() => handleAddIcons()}
         onCreateNewFile={kind => void handleCreateNewFile(kind)}
         onSelectIcons={handleEnterSelectionMode}
-        onAiOrganize={enterAiOrganizeMode}
         onOpenLayoutLibrary={() => {
           setLayoutDrawerCollapsed(false)
           void openLayoutLibrary()

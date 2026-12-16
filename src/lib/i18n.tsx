@@ -150,6 +150,7 @@ const EN_MESSAGES: Record<string, string> = {
     'Dock is off and its icons will return to the icon grid.',
   开机自启: 'Launch on startup',
   桌面磁贴: 'Desktop tile',
+  磁贴模式: 'Tile mode',
   '主窗口已贴在桌面层，显示桌面时仍会保留，也不会出现在 Alt+Tab。':
     'The main window is attached to the desktop layer, remains visible with Show desktop, and is hidden from Alt+Tab.',
   '把主窗口作为桌面磁贴显示，可随时拖动或定位到桌面中心。':
@@ -935,8 +936,8 @@ const EN_MESSAGES: Record<string, string> = {
   '没有可应用的分组。': 'No groups available to apply.',
   '已应用 AI 整理：新建 {count} 个分组文件夹。':
     'AI organization applied: {count} group folder(s) created.',
-  '配置 OpenAI 或 Anthropic Claude；OpenAI 的 Base URL 支持官方服务或兼容网关，之后可在启动台右键菜单使用「AI 智能整理」，让 AI 按用途把图标归类到文件夹。':
-    'Configure OpenAI or Anthropic Claude. OpenAI Base URL supports the official service or a compatible gateway; then use "AI Smart Organize" from the launchpad right-click menu to let AI sort icons into folders by purpose.',
+  '配置 OpenAI 或 Anthropic Claude。OpenAI 的 Base URL 支持官方服务或兼容网关。配置完成后，右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。':
+    'Configure OpenAI or Anthropic Claude. The OpenAI Base URL supports the official service or a compatible gateway. Right-click an empty area of the launchpad and choose "AI organize" to group icons by purpose.',
   模型接入配置: 'Model connection',
   'OpenAI 的 Base URL 可填写官方服务或兼容网关，协议按网关能力选择 Responses API 或 Chat Completions；Anthropic Claude 使用 Messages 流式接口。':
     'OpenAI Base URL accepts the official service or a compatible gateway. Choose Responses API or Chat Completions according to the gateway capabilities; Anthropic Claude uses the streaming Messages API.',

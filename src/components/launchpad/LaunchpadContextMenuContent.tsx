@@ -21,6 +21,7 @@ import {
   Save,
   Scaling,
   Settings,
+  Wallpaper,
   type LucideIcon,
 } from 'lucide-react'
 import {
@@ -102,11 +103,14 @@ function MenuRadioSub<T extends string>({
 }
 
 interface LaunchpadContextMenuContentProps {
+  desktopTileEnabled: boolean
+  desktopTileBusy: boolean
+  onToggleDesktopTile: () => void
+  onAiOrganize: () => void
   addIconDisabled: boolean
   onAddIcon: () => void
   onCreateNewFile: (kind: NewFileMenuKind) => void
   onSelectIcons: () => void
-  onAiOrganize: () => void
   onOpenLayoutLibrary: () => void
   onSaveLayout: () => void
   onOpenSettings: () => void
@@ -115,11 +119,14 @@ interface LaunchpadContextMenuContentProps {
 type NewFileMenuKind = 'folder' | 'text' | 'markdown' | 'word' | 'excel' | 'powerpoint'
 
 export function LaunchpadContextMenuContent({
+  desktopTileEnabled,
+  desktopTileBusy,
+  onToggleDesktopTile,
+  onAiOrganize,
   addIconDisabled,
   onAddIcon,
   onCreateNewFile,
   onSelectIcons,
-  onAiOrganize,
   onOpenLayoutLibrary,
   onSaveLayout,
   onOpenSettings,
@@ -139,6 +146,20 @@ export function LaunchpadContextMenuContent({
 
   return (
     <ContextMenuContent className="w-44">
+      <ContextMenuCheckboxItem
+        className="gap-2 whitespace-nowrap"
+        checked={desktopTileEnabled}
+        disabled={desktopTileBusy}
+        onCheckedChange={onToggleDesktopTile}
+      >
+        <Wallpaper className={MENU_ICON_CLASS} aria-hidden="true" />
+        {translate('磁贴模式')}
+      </ContextMenuCheckboxItem>
+      <ContextMenuItem className="gap-2" onSelect={onAiOrganize}>
+        <Bot className={MENU_ICON_CLASS} aria-hidden="true" />
+        {translate('AI 整理')}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
       <MenuRadioSub
         label="图标大小"
         icon={Scaling}
@@ -209,10 +230,6 @@ export function LaunchpadContextMenuContent({
       <ContextMenuItem className="gap-2" onSelect={onSelectIcons}>
         <ListChecks className={MENU_ICON_CLASS} aria-hidden="true" />
         {translate('批量选择图标')}
-      </ContextMenuItem>
-      <ContextMenuItem className="gap-2" onSelect={onAiOrganize}>
-        <Bot className={MENU_ICON_CLASS} aria-hidden="true" />
-        {translate('AI 智能整理')}
       </ContextMenuItem>
       <ContextMenuSub>
         <ContextMenuSubTrigger className="gap-2">
