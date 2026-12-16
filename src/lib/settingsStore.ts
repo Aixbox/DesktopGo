@@ -49,6 +49,7 @@ import {
 export const DEFAULT_LAUNCHPAD_SHORTCUT = 'Ctrl+Space'
 
 type SettingKey =
+  | 'onboardingPending'
   | 'iconSize'
   | 'iconCornerRadius'
   | 'iconOpacity'
@@ -84,6 +85,7 @@ type SettingKey =
 type ExtendedSettingKey = SettingKey
 
 type SettingValueMap = {
+  onboardingPending: boolean
   iconSize: IconSize
   iconCornerRadius: number
   iconOpacity: number
@@ -124,6 +126,7 @@ type SettingValueMap = {
 const SETTINGS_STORE_VERSION = 19
 const SETTINGS_VERSION_KEY = 'settingsVersion'
 const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
+  'onboardingPending',
   'iconSize',
   'iconCornerRadius',
   'iconOpacity',
@@ -159,6 +162,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
 ]
 
 const DEFAULT_SETTINGS: SettingValueMap = {
+  onboardingPending: false,
   iconSize: 'medium',
   iconCornerRadius: DEFAULT_ICON_CORNER_RADIUS,
   iconOpacity: DEFAULT_ICON_OPACITY,
@@ -251,6 +255,7 @@ const isLaunchpadOpenFocus = (value: unknown): value is LaunchpadOpenFocusTarget
 const validators: {
   [K in ExtendedSettingKey]: (value: unknown) => value is SettingValueMap[K]
 } = {
+  onboardingPending: (value): value is boolean => typeof value === 'boolean',
   iconSize: isIconSize,
   iconCornerRadius: isIconCornerRadius,
   iconOpacity: isIconOpacity,
@@ -288,6 +293,13 @@ const validators: {
 async function migrateStore(): Promise<void> {
   const version = await store.get<unknown>(SETTINGS_VERSION_KEY)
   const numericVersion = typeof version === 'number' ? version : 0
+  const keys = await store.keys()
+
+  // Rust 会先写入安装语言和规范化后的快捷键。补齐默认值之前识别新配置，
+  // 让托盘设置窗口先启动、后台预热和中途退出都能保留待引导状态。
+  if (keys.every(key => key === 'language' || key === 'launchpadShortcut')) {
+    await store.set('onboardingPending', true)
+  }
 
   for (const key of MANAGED_SETTING_KEYS) {
     const value = await store.get<unknown>(key)
@@ -306,7 +318,6 @@ async function migrateStore(): Promise<void> {
     await store.set(SETTINGS_VERSION_KEY, SETTINGS_STORE_VERSION)
   }
 
-  const keys = await store.keys()
   for (const key of keys) {
     if (!managedStoreKeys.has(key)) {
       await store.delete(key)

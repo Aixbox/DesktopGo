@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils'
 import { translate, useI18n } from '@/lib/i18n'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { WindowTitlebar } from '@/components/ui/WindowTitlebar'
+import { useToast } from '@/components/ui/toast'
 import { useWindowFrame } from '@/components/ui/useWindowFrame'
 import { UpdatePanel } from '@/components/settings/UpdatePanel'
 import { Logo } from '@/components/Logo'
@@ -56,6 +57,7 @@ const tabTarget = (navKey: SettingsNavKey) =>
 
 export function Settings() {
   const { language } = useI18n()
+  const toast = useToast()
   const initialTab = useMemo(() => {
     const params = new URLSearchParams(window.location.search)
     const tab = params.get('tab')
@@ -108,21 +110,27 @@ export function Settings() {
     }
   }, [activeNav, selectedSetting])
 
-  const closeSettingsWindow = useCallback(async () => {
-    if (isClosingRef.current) return
+  const closeSettingsWindow = useCallback(
+    async (reopenOnboarding = false) => {
+      if (isClosingRef.current) return
 
-    isClosingRef.current = true
-    try {
-      await waitForWindowPersistentSync()
-      await invoke('close_settings_window', {
-        returnToMain: shouldReturnToMainOnClose && !shouldSkipReturnToMainOnClose(),
-      })
-    } catch (e) {
-      console.error('Failed to close settings window:', e)
-    } finally {
-      isClosingRef.current = false
-    }
-  }, [shouldReturnToMainOnClose])
+      isClosingRef.current = true
+      try {
+        await waitForWindowPersistentSync()
+        await invoke('close_settings_window', {
+          returnToMain:
+            reopenOnboarding || (shouldReturnToMainOnClose && !shouldSkipReturnToMainOnClose()),
+          reopenOnboarding,
+        })
+      } catch (e) {
+        console.error('Failed to close settings window:', e)
+        if (reopenOnboarding) toast.error(translate('无法打开引导页，请重试。'))
+      } finally {
+        isClosingRef.current = false
+      }
+    },
+    [shouldReturnToMainOnClose, toast]
+  )
 
   useEffect(() => {
     let disposed = false
@@ -191,7 +199,7 @@ export function Settings() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <WindowTitlebar frame={frame} onClose={closeSettingsWindow}>
+        <WindowTitlebar frame={frame} onClose={() => void closeSettingsWindow()}>
           <p className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
             {translate('设置 / {label}', { label: activeNavItem.label })}
           </p>
@@ -203,7 +211,9 @@ export function Settings() {
             className="settings-content-surface settings-main-scroll min-h-0 flex-1 overflow-y-auto rounded-tl-4xl border-l border-t border-border/80 bg-background px-6 py-6 xl:px-8"
           >
             <div className={cn('mx-auto w-full', NAV_CONTENT_WIDTH[activeNav])}>
-              {activeNav === 'settings' && <GeneralSettingsPanel />}
+              {activeNav === 'settings' && (
+                <GeneralSettingsPanel onReopenOnboarding={() => void closeSettingsWindow(true)} />
+              )}
               {activeNav === 'search' && (
                 <SearchSettingsPanel onOpenIconLibrary={openIconManager} />
               )}

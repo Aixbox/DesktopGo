@@ -1,0 +1,237 @@
+.onboarding {
+  --titlebar: 4rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(27rem, 1fr);
+  grid-template-rows: var(--titlebar) minmax(0, 1fr);
+  --muted-foreground: color-mix(in oklch, var(--foreground) 67%, var(--background));
+}
+
+.onboarding-header {
+  grid-area: 1 / 1 / 2 / -1;
+  z-index: 1;
+  padding: 0 1rem 0 1.75rem;
+}
+
+.onboarding-demo {
+  grid-area: 1 / 1 / -1 / 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  overflow-y: auto;
+  gap: clamp(1.5rem, 6vh, 3rem);
+  padding: var(--titlebar) 7% 2rem;
+  background: linear-gradient(
+    145deg,
+    color-mix(in oklch, var(--primary) 6%, var(--background)),
+    color-mix(in oklch, var(--primary) 15%, var(--background))
+  );
+}
+
+.onboarding-demo kbd {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  box-shadow: 0 2px 0 color-mix(in oklch, var(--foreground) 18%, transparent);
+  font: inherit;
+}
+
+.onboarding-setup {
+  grid-area: 2 / 2;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 1rem clamp(1.75rem, 5vw, 5rem) var(--titlebar);
+}
+
+.onboarding-setup > div {
+  margin-block: auto;
+}
+
+.onboarding-options {
+  margin-top: clamp(1rem, 4vh, 2.25rem);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.onboarding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block: clamp(0.55rem, 1.85vh, 1rem);
+}
+
+.onboarding-row + .onboarding-row {
+  border-top: 1px solid var(--border);
+}
+
+.onboarding-row .segmented-control {
+  width: min(100%, 16rem);
+}
+
+.onboarding-row .segmented-control-option {
+  min-width: 0;
+  flex: 1;
+  padding-inline: 0.25rem;
+}
+
+.onboarding-row > span {
+  flex: 1;
+}
+
+.onboarding-actions {
+  margin-top: clamp(0.875rem, 3.5vh, 2rem);
+}
+
+/* 以预览窗口宽度作为尺寸基准，图标和 Dock 随预览等比缩放。 */
+.onboarding-preview {
+  flex-shrink: 0;
+  width: min(100%, 39rem, max(18rem, 100vh - 12rem));
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.preview-window {
+  --icon-size: 6.8cqw;
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  aspect-ratio: 1.62;
+  border-radius: 3.5cqw;
+  background: var(--muted);
+  box-shadow:
+    0 3cqw 7cqw -2cqw rgb(19 58 87 / 24%),
+    0 0.6cqw 1.4cqw rgb(19 58 87 / 10%);
+  font-size: 1.9cqw;
+  line-height: 1.2;
+}
+
+.preview-window::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -2cqw;
+  background: center / cover var(--launchpad-background-image, none);
+  opacity: calc(1 - var(--launchpad-background-overlay, 0));
+  filter: blur(calc(var(--launchpad-background-blur, 0px) * 0.42));
+}
+
+.preview-window[data-size='small'] {
+  --icon-size: 5cqw;
+}
+.preview-window[data-size='large'] {
+  --icon-size: 8.8cqw;
+}
+
+.preview-window img {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  object-fit: contain;
+  filter: drop-shadow(0 0.45cqw 0.5cqw rgb(5 25 55 / 20%));
+}
+
+.preview-name {
+  color: var(--launchpad-label-color, var(--foreground));
+  text-shadow: var(--launchpad-label-text-shadow);
+  font-weight: 500;
+}
+
+.preview-window svg {
+  width: 2.4cqw;
+  height: 2.4cqw;
+}
+
+.preview-sidebar,
+.preview-search,
+.preview-dock {
+  display: flex;
+  align-items: center;
+  background: color-mix(in oklch, var(--card) 80%, transparent);
+}
+
+.preview-sidebar {
+  width: 19cqw;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 4cqw 1.4cqw;
+  gap: 1cqw;
+}
+
+.preview-sidebar span {
+  display: flex;
+  gap: 1cqw;
+  padding: 1.5cqw;
+  border-radius: 1.25cqw;
+  align-items: center;
+}
+
+.preview-search {
+  width: 61%;
+  padding: 1.5cqw 2cqw;
+  gap: 1cqw;
+  border-radius: 4cqw;
+  color: var(--muted-foreground);
+  transition: box-shadow 160ms ease;
+}
+
+.preview-search[data-focused='true'] {
+  background: var(--card);
+  box-shadow: 0 0 0 0.4cqw var(--primary);
+}
+
+.preview-search[data-focused='true'] span {
+  border-left: 0.3cqw solid var(--primary);
+}
+
+.preview-dock {
+  gap: 3cqw;
+  padding: 1.4cqw 2.5cqw;
+  border-radius: 3cqw;
+}
+
+@media (max-width: 62rem), (max-height: 39rem) {
+  .onboarding {
+    --titlebar: 3.25rem;
+  }
+  .onboarding-setup {
+    padding: 0.5rem 1.5rem 0.875rem;
+  }
+  .onboarding-options,
+  .onboarding-actions {
+    margin-top: 0.625rem;
+  }
+  .onboarding-row {
+    padding-block: 0.4375rem;
+  }
+  .onboarding-demo {
+    gap: 1.5rem;
+  }
+}
+
+@media (max-width: 48rem) {
+  .onboarding {
+    display: block;
+    overflow: auto;
+  }
+  .onboarding-header {
+    position: sticky;
+    top: 0;
+    height: var(--titlebar);
+    padding: 0 0.75rem;
+    background: var(--background);
+  }
+  .onboarding-demo {
+    padding: 1.5rem;
+  }
+  .onboarding-preview {
+    max-width: 22rem;
+  }
+  .onboarding-setup {
+    padding-block: 1.5rem;
+  }
+}

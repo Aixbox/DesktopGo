@@ -20,6 +20,10 @@ Install steps:
 3. If Everything is not installed on your machine yet, keep the "Install Everything" option enabled.
 4. After installation, press `Ctrl+Space` to open DesktopGo.
 
+On first launch, preview the grid layout, icon size, and Dock, then choose whether to focus the search box when the launchpad opens. Select **Save and open** to start using the launchpad or **Save and choose apps** to pick installed apps in Quick import. **Skip setup** keeps your current settings.
+
+To run setup again, right-click an empty area of the launchpad, open **Settings**, and select **Reopen setup guide** at the top right of the first page.
+
 Default values on first launch:
 
 - 🌐 Language: Follows the language picked in the installer

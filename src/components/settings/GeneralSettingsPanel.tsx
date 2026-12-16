@@ -9,6 +9,7 @@ import {
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { BookOpen } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { useIconStore } from '@/stores/iconStore'
@@ -82,7 +83,7 @@ const LAUNCHPAD_OPEN_FOCUS_DESCRIPTIONS: Record<LaunchpadOpenFocusTarget, string
   launchpad: '每次打开启动台后，不自动激活搜索栏，只显示当前启动台界面。',
 }
 
-export function GeneralSettingsPanel() {
+export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboarding: () => void }) {
   const { language, setLanguage } = useI18n()
   const {
     iconSize,
@@ -476,13 +477,24 @@ export function GeneralSettingsPanel() {
   return (
     <div className="space-y-8">
       <section aria-labelledby="settings-appearance-heading">
-        <div className="mb-4 border-b border-border/70 pb-3">
-          <h2 id="settings-appearance-heading" className="text-base font-semibold">
-            {translate('语言与外观')}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {translate('设置界面语言、明暗模式和窗口材质。')}
-          </p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+          <div>
+            <h2 id="settings-appearance-heading" className="text-base font-semibold">
+              {translate('语言与外观')}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {translate('设置界面语言、明暗模式和窗口材质。')}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            data-setting-id="reopen-onboarding"
+            onClick={onReopenOnboarding}
+          >
+            <BookOpen aria-hidden="true" />
+            {translate('重新打开引导页')}
+          </Button>
         </div>
         <SettingGroup>
           <SettingCard settingId="language" label={translate('界面语言')}>

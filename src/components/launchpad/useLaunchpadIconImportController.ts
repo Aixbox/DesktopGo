@@ -55,6 +55,7 @@ export interface LaunchpadImportPlacementRequest {
 }
 
 interface UseLaunchpadIconImportControllerParams {
+  dropEnabled: boolean
   icons: DesktopIcon[]
   fetchIcons: () => Promise<void>
   customNames: Record<string, string>
@@ -64,6 +65,7 @@ interface UseLaunchpadIconImportControllerParams {
 }
 
 export function useLaunchpadIconImportController({
+  dropEnabled,
   icons,
   fetchIcons,
   customNames,
@@ -98,17 +100,24 @@ export function useLaunchpadIconImportController({
     })
   }, [])
 
-  const handleAddIcons = useCallback(
+  const prepareIconImport = useCallback(
     (targetGroupId?: string) => {
       pendingAddIconKeySetRef.current = new Set(icons.map(buildIconSelectionKey))
       pendingAddTargetGroupIdRef.current = targetGroupId
+    },
+    [icons]
+  )
+
+  const handleAddIcons = useCallback(
+    (targetGroupId?: string) => {
+      prepareIconImport(targetGroupId)
       setAddIconInitialDraft(null)
       setSingleDrop(null)
       setEditingDropIndex(null)
       setEditingIcon(null)
       setAddIconDialogOpen(true)
     },
-    [icons]
+    [prepareIconImport]
   )
 
   useEffect(() => {
@@ -508,6 +517,7 @@ export function useLaunchpadIconImportController({
   }, [fetchIcons, icons, isImportingDrop, pendingDropDrafts, requestImportPlacement, toast])
 
   useEffect(() => {
+    if (!dropEnabled) return
     let disposed = false
     let unlisten: (() => void) | null = null
     let unlistenNative: (() => void) | null = null
@@ -554,7 +564,13 @@ export function useLaunchpadIconImportController({
       unlisten?.()
       unlistenNative?.()
     }
-  }, [addIconDialogOpen, isImportingDrop, pendingDropDrafts.length, prepareDroppedPaths])
+  }, [
+    dropEnabled,
+    addIconDialogOpen,
+    isImportingDrop,
+    pendingDropDrafts.length,
+    prepareDroppedPaths,
+  ])
 
   const dialogDrop =
     singleDrop ?? (editingDropIndex === null ? null : pendingDropDrafts[editingDropIndex])
@@ -632,7 +648,9 @@ export function useLaunchpadIconImportController({
     isExternalDragActive,
     isImportingDrop,
     pendingDropDrafts,
+    prepareIconImport,
     requestImportPlacement,
+    setImportPlacementRequest,
     toggleDroppedDraft: (index: number) => {
       setPendingDropDrafts(current =>
         current.map((item, itemIndex) =>

@@ -6,6 +6,7 @@ import { EN_APPEARANCE_MESSAGES } from './i18n/appearanceMessages'
 import { EN_AI_MESSAGES } from './i18n/aiMessages'
 import { EN_LAYOUT_LIBRARY_MESSAGES } from './i18n/layoutMessages'
 import { EN_QUICK_IMPORT_MESSAGES } from './i18n/quickImportMessages'
+import { EN_ONBOARDING_MESSAGES } from './i18n/onboardingMessages'
 import { EN_ICON_EDITOR_MESSAGES } from './i18n/iconEditorMessages'
 import { importedFilesMessages } from './i18n/importedFilesMessages'
 
@@ -32,6 +33,7 @@ const ZH_MESSAGES: Record<string, string> = {
 const EN_MESSAGES: Record<string, string> = {
   ...EN_APPEARANCE_MESSAGES,
   ...EN_QUICK_IMPORT_MESSAGES,
+  ...EN_ONBOARDING_MESSAGES,
   ...EN_ICON_EDITOR_MESSAGES,
   '\u6dfb\u52a0\u56fe\u6807': 'Add icons',
   '\u5bfc\u5165\u5931\u8d25\uff1a{error}': 'Import failed: {error}',
@@ -521,10 +523,6 @@ const EN_MESSAGES: Record<string, string> = {
   重新加载: 'Reload',
   '图标库加载失败，请重试。': 'Could not load the icon library. Please try again.',
   '现有布局不会被修改。': 'Your existing layout will not be changed.',
-  启动台还是空的: 'Your launchpad is empty',
-  把图标拖到这里导入: 'Drop icons here to import',
-  '从桌面或资源管理器把应用、快捷方式或文件拖进窗口即可导入，也可以手动添加。':
-    'Drag apps, shortcuts, or files from the desktop or File Explorer into the window to import them, or add them manually.',
   '正在打开 {name}…': 'Opening {name}…',
   启动失败: 'Launch failed',
   '无法打开所选项目，请检查目标是否仍然可用。':

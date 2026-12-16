@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import ts from 'typescript'
 
 // Exercise the actual migration and appearance read path with only native storage mocked.
@@ -40,11 +40,37 @@ const hooks = registerHooks({
   },
 })
 
-test('folder material migrates, persists and restores through saved appearance', async t => {
-  t.after(() => {
-    hooks.deregister()
-    delete globalThis[storeKey]
-  })
+after(() => {
+  hooks.deregister()
+  delete globalThis[storeKey]
+})
+
+test('onboarding survives installer defaults and interrupted setup, but skips upgrades', async () => {
+  const saved = new Map([
+    ['language', 'en'],
+    ['launchpadShortcut', 'control+Space'],
+  ])
+  globalThis[storeKey] = {
+    get: key => saved.get(key),
+    set: (key, value) => saved.set(key, value),
+    keys: () => [...saved.keys()],
+  }
+  const installed = await import('./settingsStore.ts?installed')
+  assert.equal(await installed.getSetting('onboardingPending'), true)
+  assert.equal(await installed.getSetting('language'), 'en')
+
+  const interrupted = await import('./settingsStore.ts?interrupted')
+  assert.equal(await interrupted.getSetting('onboardingPending'), true)
+  await interrupted.setSetting('onboardingPending', false)
+  const completed = await import('./settingsStore.ts?completed')
+  assert.equal(await completed.getSetting('onboardingPending'), false)
+
+  saved.delete('onboardingPending')
+  const upgraded = await import('./settingsStore.ts?upgrade')
+  assert.equal(await upgraded.getSetting('onboardingPending'), false)
+})
+
+test('folder material migrates, persists and restores through saved appearance', async () => {
   const saved = new Map([
     ['settingsVersion', 15],
     ['windowMode', 'large'],

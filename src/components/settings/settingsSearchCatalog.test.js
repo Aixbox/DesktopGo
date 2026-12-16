@@ -42,6 +42,8 @@ const readSource = relativePath =>
   readFile(new URL(relativePath, import.meta.url), { encoding: 'utf-8' })
 
 test('settings search returns localized labels, owning pages, and stable targets', async () => {
+  assert.equal(findSettingsSearchResults('引导', 'zh')[0]?.setting.id, 'reopen-onboarding')
+  assert.equal(findSettingsSearchResults('onboarding', 'en')[0]?.setting.id, 'reopen-onboarding')
   const chineseMatch = findSettingsSearchResults('圆角', 'zh')
   assert.equal(chineseMatch[0]?.setting.id, 'icon-corner-radius')
   assert.equal(chineseMatch[0]?.navKey, 'settings')

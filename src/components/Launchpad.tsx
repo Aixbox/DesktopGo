@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
 import { translate, useI18n } from '@/lib/i18n'
+import type { OnboardingState } from '@/lib/onboarding'
 import { useSearchResultLaunch } from '@/components/search/useSearchResultLaunch'
 import { getSearchFilterLabel, getSearchFilterOptions } from '@/lib/search/filters'
 import { searchSourceIncludesFiles, type SearchSource } from '@/lib/search/scope'
@@ -29,7 +30,6 @@ import { useLayoutRequests } from '@/components/launchpad/useLayoutRequests'
 import { AiLayoutPreviewBar } from '@/components/launchpad/AiLayoutPreviewBar'
 import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
 import { LaunchpadIconArea } from '@/components/launchpad/LaunchpadIconArea'
-import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
 import { LaunchpadSearchBar } from '@/components/launchpad/LaunchpadSearchBar'
 import { LaunchpadSelectionToolbar } from '@/components/launchpad/LaunchpadSelectionToolbar'
 import { useLaunchpadIconImportController } from '@/components/launchpad/useLaunchpadIconImportController'
@@ -55,6 +55,9 @@ const SearchPanel = lazy(() =>
 const QuickImportDialog = lazy(() =>
   import('./quick-import/QuickImportDialog').then(module => ({ default: module.QuickImportDialog }))
 )
+
+const loadOnboardingPage = () => import('./onboarding/OnboardingPage')
+const OnboardingPage = lazy(loadOnboardingPage)
 
 const SEARCH_FLOATING_MENU_SELECTOR = '[data-search-floating-menu="true"]'
 
@@ -97,6 +100,7 @@ export function Launchpad() {
   }, [iconCornerRadius, iconOpacity])
 
   const [isScrollSidebarCompact, setIsScrollSidebarCompact] = useState(false)
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null)
 
   const [searchSource, setSearchSource] = useState<SearchSource>('all')
 
@@ -158,7 +162,9 @@ export function Launchpad() {
     setSearchPanelSession(current => current ?? 0)
     setIsSearchPanelOpen(true)
   }, [])
+  const [isQuickImportOpen, setIsQuickImportOpen] = useState(false)
   const iconImport = useLaunchpadIconImportController({
+    dropEnabled: !onboarding && !isQuickImportOpen,
     icons,
     fetchIcons,
     customNames,
@@ -171,13 +177,13 @@ export function Launchpad() {
     handleAddIcons,
     handleCreateNewFile,
     importPlacementRequest,
+    setImportPlacementRequest,
     isImportingDrop,
   } = iconImport
-  // 「快捷导入」仅在启动台没有任何图标时从引导界面进入。
-  const [isQuickImportOpen, setIsQuickImportOpen] = useState(false)
-  const preloadGridView = useCallback((mode: 'paged' | 'scroll') => {
-    return mode === 'scroll' ? loadScrollableIconGrid() : loadIconGrid()
-  }, [])
+  const openQuickImport = () => {
+    iconImport.prepareIconImport()
+    setIsQuickImportOpen(true)
+  }
   const currentLayoutGeometryKey = useGridGeometryKey(
     windowMode,
     iconSize,
@@ -187,17 +193,27 @@ export function Launchpad() {
   const bumpLayoutToken = useCallback(() => {
     setLayoutResetToken(current => current + 1)
   }, [setLayoutResetToken])
-  const handleBeforeLayoutLibraryOpen = useCallback(() => {
+  const closeSearchAndSelection = useCallback(() => {
     clearSelection()
     setIsSearchPanelOpen(false)
     setIsFilterMenuOpen(false)
   }, [clearSelection])
+  const openOnboarding = useCallback(
+    async (setup: OnboardingState) => {
+      await loadOnboardingPage()
+      closeSearchAndSelection()
+      // 重新挂载网格时，避免再次应用上一次导入的图标位置。
+      setImportPlacementRequest(null)
+      setOnboarding(setup)
+    },
+    [closeSearchAndSelection, setImportPlacementRequest]
+  )
   const layoutLibrary = useLayoutLibraryController({
     currentGeometryKey: currentLayoutGeometryKey,
     gridViewMode: launchpadGridViewMode,
     fetchIcons,
     bumpLayoutToken,
-    onBeforeOpen: handleBeforeLayoutLibraryOpen,
+    onBeforeOpen: closeSearchAndSelection,
   })
   const {
     isLayoutLibraryOpen,
@@ -219,14 +235,15 @@ export function Launchpad() {
     editPreview,
     dismiss: dismissAiPreview,
   } = useLayoutRequests(
-    isLayoutLibraryOpen ||
+    Boolean(onboarding) ||
+      isLayoutLibraryOpen ||
       selectionMode ||
       loading ||
       isImportingDrop ||
       addIconDialogOpen ||
       isQuickImportOpen,
     bumpLayoutToken,
-    handleBeforeLayoutLibraryOpen
+    closeSearchAndSelection
   )
   const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
   const previewLayout = aiPreview?.layout ?? layoutLibrary.previewLayout
@@ -237,7 +254,7 @@ export function Launchpad() {
     reloadSearchSettings,
     searchInputRef,
     setLayoutResetToken,
-    preloadGridView,
+    openOnboarding,
     onNewIconsImported: iconImport.requestImportPlacement,
   })
   const {
@@ -516,6 +533,10 @@ export function Launchpad() {
   useEffect(() => {
     const handlePageEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (onboarding) {
+        requestCloseLaunchpad()
+        return
+      }
 
       const target = event.target as HTMLElement | null
       const isEditable =
@@ -555,6 +576,7 @@ export function Launchpad() {
     hasSearchKeyword,
     isLayoutLibraryOpen,
     isSearchPanelVisible,
+    onboarding,
     requestCloseLaunchpad,
   ])
 
@@ -572,6 +594,24 @@ export function Launchpad() {
     )
     if (!confirmed) return
     void deleteSelectedIcons()
+  }
+
+  if (onboarding) {
+    return (
+      <Suspense fallback={<div className="h-full bg-background" />}>
+        <OnboardingPage
+          initial={onboarding}
+          onDragStart={handleWindowTopDragStart}
+          onMinimize={handleMinimizeWindow}
+          onClose={requestCloseLaunchpad}
+          onComplete={chooseApps => {
+            setOnboarding(null)
+            if (chooseApps) openQuickImport()
+            else void windowController.applyLaunchpadOpenFocus()
+          }}
+        />
+      </Suspense>
+    )
   }
 
   return (
@@ -789,7 +829,7 @@ export function Launchpad() {
                 importPlacementRequest={previewLayout ? null : importPlacementRequest}
                 addIconDisabled={isImportingDrop || addIconDialogOpen}
                 onAddIcon={() => handleAddIcons()}
-                onQuickImport={() => setIsQuickImportOpen(true)}
+                onQuickImport={openQuickImport}
                 interactionLocked={isLayoutLibraryOpen && !previewLayout}
                 paginationBottom={paginationBottom}
               />

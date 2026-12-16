@@ -111,7 +111,11 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         if !main_window_desktop_tile_enabled(state.inner()) {
             let _ = activate_webview_window(&window);
         }
-        let _ = window.emit(MAIN_WINDOW_SHOWN_EVENT, ());
+        let reopen_onboarding = state.reopen_onboarding.swap(false, Ordering::SeqCst);
+        let _ = window.emit(
+            MAIN_WINDOW_SHOWN_EVENT,
+            reopen_onboarding.then_some("onboarding"),
+        );
 
         if delayed_reveal {
             let reveal_window = window.clone();

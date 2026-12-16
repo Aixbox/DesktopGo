@@ -10,6 +10,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { translate } from '@/lib/i18n'
+import { loadOnboarding, readOnboardingState, type OnboardingState } from '@/lib/onboarding'
 import { getSetting } from '@/lib/settingsStore'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { getDesktopTileEnabled } from '@/lib/desktopTile'
@@ -31,6 +32,7 @@ import {
 import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import { findNewlyAddedIconKeys } from './iconRefreshPolicy'
+import { loadIconGrid, loadScrollableIconGrid } from './launchpadGridChunks'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
 import { clearIconColors } from '@/lib/iconColorSampling'
 import { clearRoundedIcons } from '../icon-grid/services/roundedIcon'
@@ -58,7 +60,7 @@ interface UseLaunchpadWindowControllerParams {
   reloadSearchSettings: () => Promise<void>
   searchInputRef: MutableRefObject<HTMLInputElement | null>
   setLayoutResetToken: (update: (current: number) => number) => void
-  preloadGridView: (mode: 'paged' | 'scroll') => Promise<unknown>
+  openOnboarding: (setup: OnboardingState) => Promise<unknown>
   onNewIconsImported: (iconKeys: string[]) => void
 }
 
@@ -68,7 +70,7 @@ export function useLaunchpadWindowController({
   reloadSearchSettings,
   searchInputRef,
   setLayoutResetToken,
-  preloadGridView,
+  openOnboarding,
   onNewIconsImported,
 }: UseLaunchpadWindowControllerParams) {
   const toast = useToast()
@@ -178,14 +180,24 @@ export function useLaunchpadWindowController({
             )
           }
         }
-        await hydrateSettings()
+        const [onboarding] = await Promise.all([
+          loadOnboarding().catch(error => {
+            console.error('Failed to load onboarding preferences:', error)
+            return null
+          }),
+          hydrateSettings(),
+        ])
         if (disposed) return
         const { windowMode, launchpadGridViewMode, applyWindowMode } = useIconStore.getState()
+        const preloadGrid =
+          launchpadGridViewMode === 'scroll' ? loadScrollableIconGrid : loadIconGrid
         await Promise.all([
-          preloadGridView(launchpadGridViewMode),
+          onboarding ? openOnboarding(onboarding) : preloadGrid(),
           applyWindowMode(windowMode, preservePosition),
         ])
         if (disposed) return
+        // 引导页取代网格，重建窗口时无需等待网格挂载。
+        if (onboarding) setGridReady(true)
         await fetchIcons()
         await syncMainWindowAlwaysOnTopState()
         await syncWindowAppearance()
@@ -201,7 +213,7 @@ export function useLaunchpadWindowController({
   }, [
     fetchIcons,
     hydrateSettings,
-    preloadGridView,
+    openOnboarding,
     syncMainWindowAlwaysOnTopState,
     syncWindowAppearance,
     toast,
@@ -225,12 +237,13 @@ export function useLaunchpadWindowController({
     try {
       const target = await getSetting('launchpadOpenFocusTarget')
       window.requestAnimationFrame(() => {
+        if (!launchpadSurfaceRef.current) return
         if (target === 'search') {
           searchInputRef.current?.focus({ preventScroll: true })
           return
         }
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-        launchpadSurfaceRef.current?.focus({ preventScroll: true })
+        launchpadSurfaceRef.current.focus({ preventScroll: true })
       })
     } catch (error) {
       console.error('Failed to apply launchpad open focus target:', error)
@@ -285,7 +298,16 @@ export function useLaunchpadWindowController({
     let disposed = false
     let unlisten: (() => void) | null = null
     void getCurrentWindow()
-      .listen(LAUNCHPAD_SHOWN_EVENT, () => void applyLaunchpadOpenFocus())
+      .listen<'onboarding' | null>(LAUNCHPAD_SHOWN_EVENT, async ({ payload }) => {
+        if (payload !== 'onboarding') return applyLaunchpadOpenFocus()
+        try {
+          const setup = await readOnboardingState()
+          if (!disposed) await openOnboarding(setup)
+        } catch (error) {
+          console.error('Failed to reopen onboarding:', error)
+          toast.error(translate('无法打开引导页，请重试。'))
+        }
+      })
       .then(fn => {
         if (disposed) fn()
         else unlisten = fn
@@ -294,7 +316,7 @@ export function useLaunchpadWindowController({
       disposed = true
       unlisten?.()
     }
-  }, [applyLaunchpadOpenFocus])
+  }, [applyLaunchpadOpenFocus, openOnboarding, toast])
 
   useEffect(() => {
     let disposed = false
@@ -442,6 +464,7 @@ export function useLaunchpadWindowController({
   }
 
   return {
+    applyLaunchpadOpenFocus,
     onInitialGridReady: replacementMode && !gridReady ? markGridReady : undefined,
     handleMinimizeWindow,
     handleToggleAlwaysOnTop,

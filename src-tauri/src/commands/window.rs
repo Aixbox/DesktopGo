@@ -226,6 +226,7 @@ pub fn set_main_window_always_on_top_enabled(
 pub fn close_settings_window(
     app_handle: tauri::AppHandle,
     return_to_main: bool,
+    reopen_onboarding: Option<bool>,
 ) -> Result<(), String> {
     if let Some(window) = app_handle.get_webview_window("settings") {
         window
@@ -237,6 +238,13 @@ pub fn close_settings_window(
         let app_handle = app_handle.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(40));
+            // 调整窗口大小或关闭常驻后，主窗口可能需要重建。等它就绪并显示时再交付请求。
+            if reopen_onboarding == Some(true) {
+                app_handle
+                    .state::<MainWindowState>()
+                    .reopen_onboarding
+                    .store(true, Ordering::SeqCst);
+            }
             if app_handle.get_webview_window("main").is_some() {
                 crate::show_main_window(&app_handle);
             } else {

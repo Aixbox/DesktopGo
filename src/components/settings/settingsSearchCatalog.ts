@@ -31,6 +31,12 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
     englishLabel: 'Settings',
     settings: [
       {
+        id: 'reopen-onboarding',
+        label: '重新打开引导页',
+        englishLabel: 'Reopen setup guide',
+        keywords: ['启动引导', '新手引导', '首次启动', '欢迎页', 'onboarding', 'first run'],
+      },
+      {
         id: 'language',
         label: '界面语言',
         englishLabel: 'Language',
