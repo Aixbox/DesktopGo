@@ -107,14 +107,6 @@ export const toAiGroups = (editableGroups: EditableAiGroup[]): AiGroup[] =>
     folder_size: group.folderSize,
   }))
 
-export const summarizeGroups = (aiGroups: AiGroup[]) => {
-  if (aiGroups.length === 0) return translate('没有生成可用分组。')
-  return aiGroups
-    .slice(0, 8)
-    .map(group => `${group.folder_name}(${group.icon_keys.length})`)
-    .join('，')
-}
-
 export const formatSessionTime = (value: number) =>
   new Intl.DateTimeFormat(undefined, {
     month: '2-digit',

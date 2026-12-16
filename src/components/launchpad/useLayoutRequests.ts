@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useIconStore } from '@/stores/iconStore'
@@ -6,7 +7,23 @@ import { translate } from '@/lib/i18n'
 import type { LaunchpadPreview, LayoutRequest } from '../ai/organizeService'
 import type { PersistedLayout } from '../icon-grid/model'
 
-type ActivePreview = LaunchpadPreview & { id: string; key: string; snapshotId?: string }
+type ActivePreview = LaunchpadPreview & {
+  id: string
+  key: string
+  snapshotId?: string
+  planNumber?: number
+}
+
+function notifyEdit(active: ActivePreview) {
+  if (!active.previewRevision) return
+  void getCurrentWindow()
+    .emitTo('ai', 'desktopgo:preview-edited', {
+      id: active.id,
+      revision: active.previewRevision,
+      layout: active.layout,
+    })
+    .catch(error => console.error('Failed to sync layout draft:', error))
+}
 
 export function useLayoutRequests(
   blocked: boolean,
@@ -25,30 +42,38 @@ export function useLayoutRequests(
       const active = current.current
       if (!preview || !active || active.id !== preview.id) return
       const revision = (active.previewRevision ?? 0) + 1
-      current.current = { ...active, layout, previewRevision: revision }
+      const edited = { ...active, layout, previewRevision: revision }
+      current.current = edited
       window.clearTimeout(notifyTimer.current)
-      notifyTimer.current = window.setTimeout(() => {
-        if (
-          current.current?.id !== active.id ||
-          document.querySelector('[data-icon-dragging="true"]')
-        )
+      const notify = () => {
+        if (current.current !== edited) return
+        if (document.querySelector('[data-icon-dragging="true"]')) {
+          notifyTimer.current = window.setTimeout(notify, 100)
           return
-        void getCurrentWindow()
-          .emitTo('ai', 'desktopgo:preview-edited', { id: active.id, revision, layout })
-          .catch(error => console.error('Failed to sync layout draft:', error))
-      }, 100)
+        }
+        notifyTimer.current = undefined
+        notifyEdit(edited)
+      }
+      notifyTimer.current = window.setTimeout(notify, 100)
     },
     [preview]
   )
+  const flushEdit = useCallback(() => {
+    if (notifyTimer.current === undefined) return
+    window.clearTimeout(notifyTimer.current)
+    notifyTimer.current = undefined
+    if (current.current) notifyEdit(current.current)
+  }, [])
   const generation = useRef(0)
   const dismiss = useCallback(() => {
+    flushEdit()
     generation.current++
     if (current.current) closedKey.current = current.current.key
     current.current = null
     setPreview(null)
-  }, [])
+  }, [flushEdit])
   const exitPreview = useCallback(() => {
-    if (!preview) return
+    if (!preview || current.current?.id !== preview.id) return
     dismiss()
     void getCurrentWindow()
       .emitTo('ai', 'desktopgo:dismiss-preview', preview.key)
@@ -61,6 +86,9 @@ export function useLayoutRequests(
     const main = getCurrentWindow()
     const closed = main.listen('desktopgo:ai-closed', dismiss)
     const editing = () => locked.current || document.querySelector('[data-icon-dragging="true"]')
+    const focus = main.onFocusChanged(({ payload: focused }) => {
+      if (!focused && !editing()) flushEdit()
+    })
     const unlisten = main.listen<LayoutRequest>('desktopgo:layout-request', async event => {
       const request = event.payload
       const reply = (output: unknown, error?: string) =>
@@ -68,7 +96,8 @@ export function useLayoutRequests(
       if (request.action === 'previewStatus')
         return reply({
           id: current.current?.id ?? null,
-          revision: current.current?.previewRevision,
+          closedKey: closedKey.current,
+          revision: current.current?.previewRevision ?? 0,
           layout: current.current?.layout,
         })
       if (
@@ -86,22 +115,27 @@ export function useLayoutRequests(
       if (request.action === 'showPreview' && request.input.previewKey === closedKey.current) {
         return reply(null, '预览已取消。')
       }
-      if (busy.current || editing()) return reply(null, '启动台正在编辑布局，请稍后重试。')
+      const busyError = new Error('启动台正在编辑布局，请稍后重试。')
+      const replyBusy = (message = busyError.message) =>
+        request.action === 'showPreview' ? reply({ busy: true }) : reply(null, message)
+      if (busy.current || editing()) return replyBusy()
       busy.current = true
       const token = generation.current
       try {
         const { organize } = await import('../ai/organizeService')
         await useIconStore.getState().fetchIcons('ifChanged')
         const { error, loading } = useIconStore.getState()
-        if (error || loading) throw new Error(error || '正在加载图标，请稍后重试。')
+        if (error) throw new Error(error)
+        if (loading) return replyBusy('正在加载图标，请稍后重试。')
         const result = await organize(request, {
           current: () => {
-            if (editing()) throw new Error('启动台正在编辑布局，请稍后重试。')
+            if (editing()) throw busyError
             return useIconStore.getState()
           },
           defaultScrollGroupName: index => translate('网格 {index}', { index: index + 1 }),
           showPreview: next => {
-            if (token !== generation.current || editing()) throw new Error('预览已取消。')
+            if (token !== generation.current) throw new Error('预览已取消。')
+            if (editing()) throw busyError
             const source = request.input.sourcePreview
             if (
               source &&
@@ -110,14 +144,18 @@ export function useLayoutRequests(
             ) {
               throw new Error('预览已手动调整，请基于最新布局重试。')
             }
+            flushEdit()
             beforePreview()
             current.current = {
               ...next,
               id: request.id,
               key: request.input.previewKey ?? request.id,
               snapshotId: request.input.snapshotId,
+              planNumber: request.input.planNumber,
             }
-            setPreview(current.current)
+            // A hidden webview can delay rendering until activation. Commit the
+            // preview bar and its grid props before acknowledging this version.
+            flushSync(() => setPreview(current.current))
           },
           currentPreview: id => {
             if (current.current?.id !== id || editing()) throw new Error('预览已取消。')
@@ -131,16 +169,18 @@ export function useLayoutRequests(
         })
         return reply(request.action === 'showPreview' ? { id: request.id } : result)
       } catch (error) {
+        if (error === busyError) return replyBusy()
         return reply(null, String(error))
       } finally {
         busy.current = false
       }
     })
     return () => {
-      window.clearTimeout(notifyTimer.current)
+      flushEdit()
       void closed.then(dispose => dispose())
+      void focus.then(dispose => dispose())
       void unlisten.then(dispose => dispose())
     }
-  }, [beforePreview, dismiss, refresh])
+  }, [beforePreview, dismiss, flushEdit, refresh])
   return { preview, editPreview, dismiss: exitPreview }
 }

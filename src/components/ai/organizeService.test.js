@@ -4,6 +4,7 @@ import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
 import { setLayoutHistoryPaused } from '../layout-library/layoutLibrary.ts'
 import { hydrateLayout, readLayoutStrict, writeLayout } from '../icon-grid/services/layoutStore.ts'
 import { organize } from './organizeService.ts'
+import { draftSnapshot, selectSavedPlan, toLayoutDraft } from './aiSessionRun.ts'
 import { createPiTools } from './piTools.ts'
 
 const icons = ['one', 'two', 'three', 'four'].map(id => ({
@@ -131,6 +132,7 @@ for (const scope of ['paged', 'scroll']) {
     await call('compact_layout', {})
     const draft = agent.result().draft
     await run('showPreview', { version: draft.version, layout: draft.layout })
+    const earlier = draftSnapshot(structuredClone(draft), 'first', '最初方案')
     const latest = previews.at(-1).layout
     assert.equal(scope === 'scroll' ? latest.scrollGroups[0].itemIds[0] : latest.slots[0], folderId)
     assert.deepEqual((await readLayoutStrict(scope)).items, baseline.items)
@@ -153,6 +155,20 @@ for (const scope of ['paged', 'scroll']) {
       folderId,
     ])
     assert.equal(refreshes, 3)
+    const afterCommit = await run('snapshot')
+    assert.deepEqual(result.layout, latest)
+    await assert.rejects(run('showPreview', toLayoutDraft(earlier)), /变更/)
+    const selected = selectSavedPlan(earlier, afterCommit)
+    assert.equal(selected.layoutVersion, afterCommit.version)
+    assert.equal(earlier.layoutVersion, snapshot.version)
+    await run('showPreview', toLayoutDraft(selected))
+    assert.deepEqual((await run('get')).folders[0].keys, ['one', 'two'])
+    assert.deepEqual(previews.at(-1).layout.items[0].children, ['two', 'one'])
+    current.icons = icons.slice(1)
+    await assert.rejects(run('commit', { version: selected.layoutVersion, previewId: '5' }), /变更/)
+    current.icons = icons
+    await run('commit', { version: selected.layoutVersion, previewId: '5' })
+    assert.deepEqual((await run('get')).folders[0].keys, ['two', 'one'])
     const withSite = await run('snapshot')
     await run('showPreview', {
       version: withSite.version,
@@ -166,10 +182,10 @@ for (const scope of ['paged', 'scroll']) {
     layout.slots = layout.slots.map(item => (item === key ? null : item))
     for (const grid of layout.scrollGroups ?? [])
       grid.itemIds = grid.itemIds.filter(item => item !== key)
-    await run('commit', { version: withSite.version, previewId: '5' })
+    await run('commit', { version: withSite.version, previewId: '6' })
     assert.equal(created, true)
     const committed = await readLayoutStrict(scope)
-    assert.deepEqual(committed.items[0].children, ['web', 'one', 'two'])
+    assert.deepEqual(committed.items[0].children, ['web', 'two', 'one'])
     assert.equal(JSON.stringify(committed).includes(key), false)
   })
 

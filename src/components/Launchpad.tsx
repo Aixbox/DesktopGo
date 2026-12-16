@@ -635,6 +635,7 @@ export function Launchpad() {
                   {aiPreview ? (
                     <AiLayoutPreviewBar
                       id={aiPreview.id}
+                      planNumber={aiPreview.planNumber}
                       onDismiss={dismissAiPreview}
                       onEdit={enterAiOrganizeMode}
                     />
@@ -775,6 +776,7 @@ export function Launchpad() {
               ) : null}
 
               <LaunchpadIconArea
+                key={aiPreview?.key}
                 onInitialGridReady={windowController.onInitialGridReady}
                 loading={loading && !previewLayout}
                 error={iconLoadError}
@@ -783,7 +785,7 @@ export function Launchpad() {
                 onPreviewChange={aiPreview ? editPreview : layoutLibrary.editPreview}
                 onRetry={() => void fetchIcons()}
                 gridViewMode={aiPreview?.scope ?? launchpadGridViewMode}
-                layoutResetToken={layoutResetToken}
+                layoutResetToken={aiPreview ? 0 : layoutResetToken}
                 sidebarCompact={isScrollSidebarCompact}
                 onToggleSidebarCompact={() => setIsScrollSidebarCompact(current => !current)}
                 importPlacementRequest={previewLayout ? null : importPlacementRequest}

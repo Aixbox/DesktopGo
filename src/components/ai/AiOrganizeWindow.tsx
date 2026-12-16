@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
+import { History } from 'lucide-react'
 import { applyPanelAppearance, getSavedPanelAppearance } from '@/lib/appearance'
 import { translate, useI18n } from '@/lib/i18n'
 import { applyTheme, getSavedTheme, watchSystemTheme } from '@/lib/theme'
@@ -10,6 +11,7 @@ import {
 } from '@/lib/windowPersistent'
 import { useIconStore } from '@/stores/iconStore'
 import { Button } from '../ui/button'
+import { Select } from '../ui/select'
 import { WindowTitlebar } from '../ui/WindowTitlebar'
 import { useWindowFrame } from '../ui/useWindowFrame'
 import {
@@ -23,12 +25,13 @@ export default function AiOrganizeWindow() {
   const frame = useWindowFrame()
   const panel = useRef<AiOrganizePanelHandle>(null)
   const [run, setRun] = useState<AiOrganizePanelRunState>()
+  const needsIcons = Boolean(run?.snapshots.length)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
   const { hydrateSettings, fetchIcons, icons, customNames } = useIconStore()
 
   useEffect(() => {
-    if (!run?.needsIcons) return
+    if (!needsIcons) return
     let disposed = false
     void hydrateSettings()
       .then(() => fetchIcons('ifChanged'))
@@ -41,7 +44,7 @@ export default function AiOrganizeWindow() {
     return () => {
       disposed = true
     }
-  }, [run?.needsIcons, hydrateSettings, fetchIcons])
+  }, [needsIcons, hydrateSettings, fetchIcons])
 
   useEffect(() => {
     const chat = getCurrentWindow()
@@ -119,17 +122,47 @@ export default function AiOrganizeWindow() {
           {error}
         </p>
       )}
-      {run?.hasPreview || run?.applying ? (
-        <div className="flex items-center gap-2 border-t border-border bg-card px-4 py-3">
-          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
-            {translate('应用后才会保存布局。')}
-          </span>
+      {run?.showPlanControls ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-card px-4 py-3 max-[520px]:px-2 max-[520px]:[&>button]:px-2 max-[520px]:[&>button]:text-xs">
+          <Select
+            aria-label={translate('选择布局版本')}
+            value={run.selectedId}
+            disabled={run.selecting || run.applying}
+            onValueChange={id => panel.current?.showPreview(id)}
+            className="mr-auto h-9 w-auto min-w-32 max-w-full gap-2 rounded-button bg-card px-2.5 hover:bg-accent [&_[data-plan-prompt]]:hidden"
+            contentClassName="bg-popover shadow-md"
+            optionClassName="px-2.5 py-2"
+            options={run.snapshots
+              .map((plan, index) => ({
+                value: plan.id,
+                label: (
+                  <span className="block" title={plan.prompt}>
+                    <span className="flex items-center gap-1.5 text-[13px] font-medium tabular-nums">
+                      <History aria-hidden="true" className="accent-foreground size-3.5 shrink-0" />
+                      {translate('第 {index} 版', { index: plan.planNumber ?? index + 1 })}
+                      {index === run.snapshots.length - 1 && (
+                        <span className="accent-foreground text-xs">{translate('最新')}</span>
+                      )}
+                    </span>
+                    {plan.prompt && (
+                      <span
+                        data-plan-prompt
+                        className="mt-0.5 block truncate text-xs text-muted-foreground"
+                      >
+                        {plan.prompt}
+                      </span>
+                    )}
+                  </span>
+                ),
+              }))
+              .reverse()}
+          />
           <Button
             variant="outline"
-            disabled={!run.canApply}
-            onClick={() => panel.current?.showPreview()}
+            disabled={run.selecting || run.applying || run.syncing}
+            onClick={() => panel.current?.showPreview(run.selectedId)}
           >
-            {translate('在启动台预览')}
+            {translate(run.syncing ? '同步预览中' : '在启动台预览')}
           </Button>
           <Button disabled={!run.canApply} onClick={() => panel.current?.applyPreview()}>
             {translate(run.applying ? '应用中' : '应用布局')}

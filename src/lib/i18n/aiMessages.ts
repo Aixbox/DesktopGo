@@ -119,7 +119,19 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。':
     'Let terminals and external agents list icons, preview and apply layouts. Installation adds the CLI directory to your user PATH.',
   '保持 DesktopGo 运行，在新终端中执行': 'Keep DesktopGo running and run this in a new terminal',
-  '应用后才会保存布局。': 'Changes are saved only when applied.',
+  选择布局版本: 'Select a layout version',
+  最新: 'Latest',
+  同步预览中: 'Syncing preview',
+  '启动台正忙，请稍后点击“在启动台预览”。':
+    'Launchpad is busy. Try “Preview in launchpad” again shortly.',
+  'AI 整理已打开，点击切换到对话': 'AI organize is open. Click to switch to chat.',
+  预览: 'Preview',
+  '已选第 {index} 版': 'Version {index} selected',
+  '该方案与当前布局模式不兼容，请重新生成。':
+    'This plan uses a different grid mode. Generate a new plan.',
+  '启动台组件已变更，请重新生成方案。': 'Launchpad widgets have changed. Generate a new plan.',
+  '该方案与当前图标库不兼容，请重新生成。':
+    'This plan does not match the current icon library. Generate a new plan.',
   'AI 布局预览': 'AI layout preview',
   退出预览: 'Exit preview',
   '预览已取消。': 'Preview cancelled.',

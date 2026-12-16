@@ -16,7 +16,7 @@ export interface AiWebsiteAddition {
 const AI_ORGANIZE_SESSIONS_KEY = 'desktopgo.ai.organize.sessions.v1'
 const MAX_AI_ORGANIZE_SESSIONS = 18
 export const MAX_AI_ORGANIZE_MESSAGES = 48
-const MAX_AI_ORGANIZE_SNAPSHOTS = 12
+export const MAX_AI_ORGANIZE_SNAPSHOTS = 12
 
 // 思考轨迹只保留尾部若干字符，避免长推理把会话存储撑爆。
 export const MAX_REASONING_TRACE_CHARS = 6000
@@ -76,6 +76,7 @@ export interface AiOrganizeMessage {
 
 export interface AiOrganizeSnapshot {
   id: string
+  planNumber?: number
   layoutVersion?: string
   layout?: PersistedLayout
   /** Only valid in the current pair of windows; never restored from disk. */
@@ -364,6 +365,7 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
 
   return {
     id: asString(value.id, createAiOrganizeId('ai-snapshot')),
+    planNumber: asNumber(value.planNumber, 0) || undefined,
     layoutVersion: asString(value.layoutVersion) || undefined,
     layout: normalizeDraftLayout(value.layout),
     createdAt: asNumber(value.createdAt),
@@ -423,6 +425,9 @@ const normalizeSession = (value: unknown): AiOrganizeSession | null => {
         .map(normalizeSnapshot)
         .filter((snapshot): snapshot is AiOrganizeSnapshot => Boolean(snapshot))
     : []
+  snapshots.forEach((snapshot, index) => {
+    snapshot.planNumber ??= index + 1
+  })
   const archive = readArchive(value)
   const overflow = messages.slice(0, -MAX_AI_ORGANIZE_MESSAGES)
   archive.push(...overflow.map(archiveMessage))

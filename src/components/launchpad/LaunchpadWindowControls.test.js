@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 
 const require = createRequire(import.meta.url)
+let aiOpen = false
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': Object.fromEntries(
@@ -13,6 +14,7 @@ const modules = {
   ),
   '@/lib/i18n': { translate: text => text },
   './LaunchpadUpdateButton': { LaunchpadUpdateButton: () => null },
+  './useAiWindowOpen': { useAiWindowOpen: () => aiOpen },
 }
 const exports = {}
 runInNewContext(
@@ -78,4 +80,16 @@ test('normal mode keeps the tile entry separate from pinning and disables pendin
   assert.equal(controls[0].props['aria-pressed'], false)
   assert.equal(controls[0].props.children.props.children.type, 'Wallpaper')
   assert.equal(controls[2].props.children.props.children.type, 'Pin')
+})
+
+test('an open AI window has an accented control in regular and desktop tile modes', () => {
+  assert.equal(buttons(false)[1].props['aria-pressed'], false)
+  aiOpen = true
+  for (const tile of [false, true]) {
+    const control = buttons(tile).find(button => button.props.title.includes('AI 整理已打开'))
+    assert.equal(control.props['aria-pressed'], true)
+    assert.match(control.props.className, /accent-tonal/)
+    assert.equal(control.props.disabled, false)
+  }
+  aiOpen = false
 })

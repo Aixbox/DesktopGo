@@ -20,6 +20,8 @@ import { arrangeCardLayout, compactCardLayout, draftGroups, editCardLayout } fro
 import { useShortcutUsage } from '../../lib/search/useShortcutUsage'
 import { frequentShortcuts } from './smartLayout'
 import { compactSession } from './agentContext'
+import { selectSavedPlan, updatePlan } from './aiSessionRun'
+import type { OrganizeSnapshot } from './organizePlan'
 import { useAiLaunchpadPreview } from './useAiLaunchpadPreview'
 import {
   createAiOrganizeId,
@@ -43,7 +45,7 @@ import { ChatMessageAssistant, ChatMessageUser } from '@/components/chat/ChatMes
 import { AiOrganizeMessagePreview } from './AiOrganizeMessagePreview'
 import { AiOrganizeSuggestions } from './AiOrganizeSuggestions'
 import {
-  summarizeGroups,
+  getEditPrompt,
   toAiGroups,
   toEditableGroups,
   type AiComposerCommand as ComposerCommand,
@@ -80,13 +82,10 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const prefersReducedMotion = useReducedMotion()
     const [phase, setPhase] = useState<Phase>('idle')
     const [error, setError] = useState<string | null>(null)
-    const [manualLayout, setManualLayout] = useState<PersistedLayout>()
+    const selectionRef = useRef(0)
+    const [selecting, setSelecting] = useState(false)
     const [inspector, setInspector] = useState<'usage' | 'memory' | null>(null)
     const [groups, setGroups] = useState<EditableGroup[]>([])
-    const [websiteAdditions, setWebsiteAdditions] = useState<
-      AiOrganizeSnapshot['websiteAdditions']
-    >([])
-    const [runId, setRunId] = useState<string | null>(null)
     const [sessions, setSessions] = useState<AiOrganizeSession[]>([])
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
     const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null)
@@ -130,8 +129,15 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       [activeSessionId, sessions]
     )
 
-    const activeSnapshots = activeSession?.snapshots ?? []
-    const isBusy = phase === 'loading' || phase === 'applying'
+    const activeSnapshots = useMemo(
+      () => activeSession?.snapshots ?? [],
+      [activeSession?.snapshots]
+    )
+    const currentSnapshot = activeSnapshots.find(item => item.id === activeSnapshotId)
+    const currentLayout = currentSnapshot?.layout
+    const websiteAdditions = currentSnapshot?.websiteAdditions
+    const runId = currentSnapshot?.runId
+    const isBusy = selecting || phase === 'loading' || phase === 'applying'
 
     useEffect(() => {
       sessionsRef.current = sessions
@@ -177,55 +183,28 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
     const activateSnapshot = useCallback(
       (session: AiOrganizeSession, snapshot?: AiOrganizeSnapshot) => {
-        setManualLayout(undefined)
+        selectionRef.current++
+        setSelecting(false)
         activeSessionIdRef.current = session.id
+        activeSnapshotIdRef.current = snapshot?.id ?? null
         setActiveSessionId(session.id)
-        if (!snapshot) {
-          activeSnapshotIdRef.current = null
-          setActiveSnapshotId(null)
-          setEditingSnapshotId(null)
-          setGroups([])
-          setWebsiteAdditions([])
-          setPhase('idle')
-          setRunId(null)
-          setError(null)
-          return
-        }
-
-        activeSnapshotIdRef.current = snapshot.id
-        setActiveSnapshotId(snapshot.id)
-        const nextGroups = toEditableGroups(snapshot.groups)
-        setGroups(nextGroups)
-        setWebsiteAdditions(snapshot.websiteAdditions ?? [])
-        setPhase('preview')
-        setRunId(snapshot.runId ?? null)
+        setActiveSnapshotId(snapshot?.id ?? null)
+        setEditingSnapshotId(null)
+        setComposerCommand(null)
+        setComposerValue(text => (text === getEditPrompt() ? '' : text))
+        setGroups(snapshot ? toEditableGroups(snapshot.groups) : [])
+        setPhase(snapshot ? 'preview' : 'idle')
         setError(null)
       },
       []
     )
 
-    const activateSessionOnly = useCallback((session: AiOrganizeSession) => {
-      activeSessionIdRef.current = session.id
-      activeSnapshotIdRef.current = null
-      setManualLayout(undefined)
-      setComposerCommand(null)
-      setComposerValue(text => (text === translate('参考此版布局继续优化。') ? '' : text))
-      setActiveSessionId(session.id)
-      setActiveSnapshotId(null)
-      setEditingSnapshotId(null)
-      setGroups([])
-      setWebsiteAdditions([])
-      setPhase('idle')
-      setRunId(null)
-      setError(null)
-    }, [])
-
     const handleSelectSession = useCallback(
       (session: AiOrganizeSession) => {
-        activateSessionOnly(session)
+        if (session.id !== activeSessionIdRef.current) activateSnapshot(session)
         setHistoryExpanded(false)
       },
-      [activateSessionOnly]
+      [activateSnapshot]
     )
 
     const handleDeleteSession = useCallback(
@@ -244,7 +223,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
         const nextSession = nextSessions[0] ?? null
         if (nextSession) {
-          activateSessionOnly(nextSession)
+          activateSnapshot(nextSession)
           return
         }
 
@@ -256,25 +235,54 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setGroups([])
         setPhase('idle')
         setError(null)
-        setRunId(null)
       },
-      [activateSessionOnly, isBusy]
+      [activateSnapshot, isBusy]
     )
 
     const handleSelectSnapshot = useCallback(
-      (snapshot: AiOrganizeSnapshot) => {
-        if (!activeSession) return
-        const now = Date.now()
-        const nextSession: AiOrganizeSession = {
-          ...activeSession,
-          updatedAt: now,
-          activeSnapshotId: snapshot.id,
+      async (snapshot: AiOrganizeSnapshot) => {
+        if (!activeSession || isBusy) return false
+        setSelecting(true)
+        const token = ++selectionRef.current
+        const stillSelected = () =>
+          token === selectionRef.current && activeSessionIdRef.current === activeSession.id
+        try {
+          const current = await invoke<OrganizeSnapshot>('ai_layout_request', {
+            action: 'snapshot',
+            input: {},
+          })
+          if (!stillSelected()) return false
+          const session = sessionsRef.current.find(item => item.id === activeSession.id)
+          const saved = session?.snapshots.find(item => item.id === snapshot.id)
+          if (
+            !session ||
+            !saved ||
+            session.messages[session.messages.length - 1]?.status === 'running'
+          )
+            return false
+          const selected = selectSavedPlan(saved, current)
+          const next = {
+            ...session,
+            updatedAt: Date.now(),
+            activeSnapshotId: selected.id,
+            snapshots: session.snapshots.map(plan => (plan.id === selected.id ? selected : plan)),
+          }
+          activateSnapshot(next, selected)
+          void commitSession(next)
+          return true
+        } catch (error) {
+          if (stillSelected())
+            toast.error(
+              translate('无法预览布局：{error}', {
+                error: error instanceof Error ? translate(error.message) : String(error),
+              })
+            )
+          return false
+        } finally {
+          if (stillSelected()) setSelecting(false)
         }
-        activateSnapshot(nextSession, snapshot)
-        setEditingSnapshotId(null)
-        void commitSession(nextSession)
       },
-      [activeSession, activateSnapshot, commitSession]
+      [activeSession, activateSnapshot, commitSession, isBusy, toast]
     )
 
     const insertComposerCommand = useCallback(
@@ -291,24 +299,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
     const handleInsertEditCommand = useCallback(
       async (snapshot: AiOrganizeSnapshot) => {
-        if (activeSnapshotIdRef.current === snapshot.id) {
-          setEditingSnapshotId(snapshot.id)
-        } else if (activeSession) {
-          const nextSession: AiOrganizeSession = {
-            ...activeSession,
-            updatedAt: Date.now(),
-            activeSnapshotId: snapshot.id,
-          }
-          activateSnapshot(nextSession, snapshot)
-          setEditingSnapshotId(snapshot.id)
-          void commitSession(nextSession)
-        }
-        insertComposerCommand(
-          { kind: 'edit', snapshotId: snapshot.id },
-          translate('参考此版布局继续优化。')
-        )
+        if (activeSnapshotIdRef.current !== snapshot.id && !(await handleSelectSnapshot(snapshot)))
+          return
+        setEditingSnapshotId(snapshot.id)
+        insertComposerCommand({ kind: 'edit', snapshotId: snapshot.id }, getEditPrompt())
       },
-      [activeSession, activateSnapshot, commitSession, insertComposerCommand]
+      [handleSelectSnapshot, insertComposerCommand]
     )
 
     const handleExitEditSnapshot = useCallback((snapshotId: string) => {
@@ -327,74 +323,65 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setEditingSnapshotId(null)
         setComposerCommand(null)
         setGroups([])
-        setManualLayout(undefined)
-        setWebsiteAdditions([])
         return
       }
-      activateSessionOnly(activeSession)
+      activateSnapshot(activeSession)
     }
 
-    const currentSnapshot = activeSnapshots.find(item => item.id === activeSnapshotId)
-    const currentLayout = activeSnapshotId ? (manualLayout ?? currentSnapshot?.layout) : undefined
-    const syncPreview = useCallback((layout: PersistedLayout) => {
-      setManualLayout(layout)
-      const groups = draftGroups(layout)
-      setGroups(previous => {
-        const unchanged =
-          previous.length === groups.length &&
-          previous.every((group, index) => {
-            const next = groups[index]
-            return (
-              group.folderName === next.folder_name &&
-              group.folderSize === next.folder_size &&
-              group.iconKeys.length === next.icon_keys.length &&
-              group.iconKeys.every((key, i) => key === next.icon_keys[i])
-            )
-          })
-        return unchanged ? previous : toEditableGroups(groups)
-      })
-    }, [])
+    const savePlan = useCallback(
+      (id: string, layout?: PersistedLayout, nextGroups?: AiOrganizeSnapshot['groups']) => {
+        const session = sessionsRef.current.find(item => item.id === activeSessionIdRef.current)
+        if (!session || !session.snapshots.some(plan => plan.id === id)) return
+        void commitSession(updatePlan(session, id, layout, nextGroups))
+      },
+      [commitSession]
+    )
+
+    const syncPreview = useCallback(
+      (layout: PersistedLayout, id: string) => {
+        const groups = draftGroups(layout)
+        savePlan(id, layout, groups)
+        if (id !== activeSnapshotIdRef.current) return
+        setGroups(previous => {
+          const unchanged =
+            previous.length === groups.length &&
+            previous.every((group, index) => {
+              const next = groups[index]
+              return (
+                group.folderName === next.folder_name &&
+                group.folderSize === next.folder_size &&
+                group.iconKeys.length === next.icon_keys.length &&
+                group.iconKeys.every((key, i) => key === next.icon_keys[i])
+              )
+            })
+          return unchanged ? previous : toEditableGroups(groups)
+        })
+      },
+      [savePlan]
+    )
     const restorePreview = useCallback(
       (snapshotId: string, layout: PersistedLayout) => {
         const session = sessionsRef.current.find(item => item.id === activeSessionIdRef.current)
         const previous = session?.snapshots.find(item => item.id === snapshotId)
         if (!session || !previous) return
-        activateSnapshot(session, previous)
-        setEditingSnapshotId(null)
-        syncPreview(layout)
-      },
-      [activateSnapshot, syncPreview]
-    )
-    const persistCurrentPreview = useCallback(
-      (nextGroups: EditableGroup[]) => {
-        const currentSession = sessionsRef.current.find(
-          session => session.id === activeSessionIdRef.current
+        const restored = updatePlan(
+          { ...session, activeSnapshotId: snapshotId },
+          snapshotId,
+          layout
         )
-        const currentSnapshotId = activeSnapshotIdRef.current
-        if (!currentSession || !currentSnapshotId) return
-
-        const now = Date.now()
-        const layout = currentLayout ? editCardLayout(currentLayout, groups, nextGroups) : undefined
-        if (layout) setManualLayout(layout)
-        const nextAiGroups = toAiGroups(nextGroups)
-        const nextSession: AiOrganizeSession = {
-          ...currentSession,
-          updatedAt: now,
-          snapshots: currentSession.snapshots.map(snapshot =>
-            snapshot.id === currentSnapshotId
-              ? {
-                  ...snapshot,
-                  layout,
-                  groups: nextAiGroups,
-                  summary: summarizeGroups(nextAiGroups),
-                }
-              : snapshot
-          ),
-        }
-        void commitSession(nextSession)
+        activateSnapshot(
+          restored,
+          restored.snapshots.find(plan => plan.id === snapshotId)
+        )
+        void commitSession(restored)
       },
-      [commitSession, currentLayout, groups]
+      [activateSnapshot, commitSession]
     )
+    const persistCurrentPreview = (nextGroups: EditableGroup[]) => {
+      if (!activeSnapshotId) return
+      const layout = currentLayout ? editCardLayout(currentLayout, groups, nextGroups) : undefined
+      savePlan(activeSnapshotId, layout, toAiGroups(nextGroups))
+    }
 
     const {
       elapsedMs,
@@ -442,12 +429,10 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setActiveSnapshotId(null)
       setEditingSnapshotId(null)
       setGroups([])
-      setWebsiteAdditions([])
       setComposerValue('')
       setComposerCommand(null)
       setError(null)
       setPhase('idle')
-      setManualLayout(undefined)
       resetExecution()
       setHistoryExpanded(false)
     }, [resetExecution])
@@ -463,7 +448,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           setSessions(loadedSessions)
           const firstSession = loadedSessions[0]
           if (firstSession) {
-            activateSessionOnly(firstSession)
+            activateSnapshot(firstSession)
           } else {
             const session = createAiOrganizeSession(translate('新的整理对话'))
             sessionsRef.current = [session]
@@ -484,7 +469,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       return () => {
         active = false
         setGroups([])
-        setWebsiteAdditions([])
         sessionsRef.current = []
         activeSessionIdRef.current = null
         activeSnapshotIdRef.current = null
@@ -498,7 +482,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setComposerCommand(null)
         setPresetsExpanded(false)
       }
-    }, [activateSessionOnly, open])
+    }, [activateSnapshot, open])
 
     const handleRenameGroup = (id: string, name: string) => {
       const nextGroups = groups.map(group =>
@@ -526,9 +510,10 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     }
 
     const handleArrangeLayout = (mode: 'balanced' | 'compact' | 'zones' | 'folders_only') => {
-      if (!currentLayout) return
+      if (!currentLayout || !activeSnapshotId) return
       try {
-        setManualLayout(
+        savePlan(
+          activeSnapshotId,
           mode === 'compact'
             ? compactCardLayout(currentLayout)
             : arrangeCardLayout(currentLayout, frequent, mode)
@@ -547,6 +532,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const draft = useMemo(
       () => ({
         version,
+        planNumber: currentSnapshot?.planNumber,
         layout: currentLayout,
         onRestore: restorePreview,
         sourcePreview: currentSnapshot?.sourcePreview,
@@ -562,15 +548,8 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         syncPreview,
         restorePreview,
         currentSnapshot?.sourcePreview,
+        currentSnapshot?.planNumber,
       ]
-    )
-
-    useAiOrganizeRunState(
-      phase,
-      Number(Boolean(currentLayout)) + applicableGroups.length + (websiteAdditions?.length ?? 0),
-      Number(Boolean(currentLayout)) + groups.length + (websiteAdditions?.length ?? 0),
-      onRunStateChange,
-      activeSnapshots.length > 0
     )
 
     const localCommand = useCallback(
@@ -617,7 +596,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         const normalizedPrompt = prompt.trim()
         const command = commandOverride ?? composerCommand
         if (!normalizedPrompt && !command) return
-        if (!sessionsLoaded || phase === 'applying') return
+        if (!sessionsLoaded || selecting || phase === 'applying') return
         if (localCommand(normalizedPrompt)) {
           setComposerValue('')
           return
@@ -625,7 +604,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         if (
           !enqueuePrompt({
             id: createAiOrganizeId('queued-prompt'),
-            prompt: normalizedPrompt || translate('参考此版布局继续优化。'),
+            prompt: normalizedPrompt || getEditPrompt(),
             command: command ?? undefined,
             label,
           })
@@ -641,6 +620,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         composerCommand,
         enqueuePrompt,
         phase,
+        selecting,
         sessionsLoaded,
         toast,
         localCommand,
@@ -677,6 +657,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     }, [])
 
     const handleApply = async (pending: Promise<string>) => {
+      selectionRef.current++
       if (
         !currentLayout &&
         applicableGroups.length === 0 &&
@@ -693,13 +674,14 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       try {
         const previewId = await pending
         if (!version) throw new Error(translate('该方案没有布局版本，请重新生成。'))
-        const { groups: aiGroups } = await invoke<{ groups: typeof draft.groups }>(
-          'ai_layout_request',
-          {
-            action: 'commit',
-            input: { version, previewId },
-          }
-        )
+        const { groups: aiGroups, layout } = await invoke<{
+          groups: typeof draft.groups
+          layout: PersistedLayout
+        }>('ai_layout_request', {
+          action: 'commit',
+          input: { version, previewId },
+        })
+        if (activeSnapshotId) savePlan(activeSnapshotId, layout)
         if (runId) {
           await invoke('ai_organize_record_apply', { runId, groups: aiGroups }).catch(e => {
             console.warn('Failed to record AI organize apply:', e)
@@ -722,21 +704,33 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       }
     }
 
-    const { apply, reveal } = useAiLaunchpadPreview(
+    const { apply, reveal, previewReady } = useAiLaunchpadPreview(
       phase,
       activeSnapshotId,
       draft,
       handleApply,
-      exitPreview
+      exitPreview,
+      selecting
+    )
+
+    useAiOrganizeRunState(
+      phase,
+      Number(Boolean(currentLayout)) + applicableGroups.length + (websiteAdditions?.length ?? 0),
+      onRunStateChange,
+      { snapshots: activeSnapshots, activeId: activeSnapshotId, selecting, previewReady }
     )
 
     useImperativeHandle(
       ref,
       () => ({
         applyPreview: apply,
-        showPreview: reveal,
+        showPreview: (id: string) => {
+          if (id === activeSnapshotId) return reveal()
+          const plan = activeSnapshots.find(snapshot => snapshot.id === id)
+          if (plan) void handleSelectSnapshot(plan)
+        },
       }),
-      [apply, reveal]
+      [activeSnapshotId, activeSnapshots, apply, handleSelectSnapshot, reveal]
     )
 
     if (!open || !visible) return null
@@ -862,6 +856,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                                   key={messageSnapshot.id}
                                   snapshot={messageSnapshot}
                                   snapshotIndex={snapshotIndex}
+                                  selecting={selecting}
                                   isActive={messageSnapshot.id === activeSnapshotId}
                                   editingSnapshotId={editingSnapshotId}
                                   groups={groups}
@@ -908,7 +903,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                 {phase === 'loading' && <AiTaskStatus reply={reply} elapsedMs={elapsedMs} />}
                 <AiOrganizeComposer
                   phase={phase}
-                  sessionsLoaded={sessionsLoaded}
+                  sessionsLoaded={sessionsLoaded && !selecting}
                   composerRef={composerRef}
                   composerValue={composerValue}
                   setComposerValue={setComposerValue}

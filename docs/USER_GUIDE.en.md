@@ -137,7 +137,7 @@ The drawer has two tabs:
 
 Each card carries a thumbnail of the first page: the current wallpaper underneath, with icons and folders drawn at their real positions and spans, so a folder visibly occupies its 2x2 or 1x2 footprint. Hovering a card pops up an enlarged copy of the same thumbnail, and the small thumbnails in Settings do the same. Old layouts do not match when the window size, icon size, or Dock switch has changed; those cards are marked "re-flow" and applying them keeps only the icon order.
 
-While previewing a saved layout or an AI draft, you can open folders, change pages and drag icons. Changes are saved only when you choose "Apply layout". Close any open folder, then press Esc to exit the preview. Collapse the drawer to a single strip to see the whole page.
+While previewing a saved layout or an AI draft, you can open folders, change pages and drag icons. Choose "Apply layout" to update the live layout. Close any open folder, then press Esc to exit the preview. Collapse the drawer to a single strip to see the whole page.
 
 The settings page has a matching "Layout library" page: save, rename, delete, plus a read-only history list.
 
@@ -145,7 +145,9 @@ The settings page has a matching "Layout library" page: save, rename, delete, pl
 
 Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
 
-Ask the assistant to move a specific icon, edit a folder or change the Dock. Drag icons in the preview and continue the conversation from those changes. Only **Apply layout** saves the arrangement. If your live layout changes, start a fresh draft.
+The AI button in the top-right corner of the launchpad is highlighted with a dot while chat is open. Click it to return to chat. Ask the assistant to move a specific icon, edit a folder or change the Dock. Each new plan is selected and previewed automatically. Dragging icons in the preview, editing groups and using layout shortcuts update the selected draft in the conversation. Choose **Apply layout** to update the live layout.
+
+Each conversation keeps the latest 12 plans. The menu at the bottom lists versions and prompts, newest first. After exiting the preview or reopening the conversation, choose **Preview in launchpad** to view the latest version. To revisit an older version, select it from the menu or click **Preview** on its plan card. **Apply layout** becomes available once the launchpad confirms the preview. You can revisit compatible plans after applying a newer version. If the grid mode, icons or widgets no longer match, ask the assistant to generate a new plan.
 
 In paged mode, the assistant can read names, tile sizes and occupied cells on each page, then position related shortcuts together and align their edges. Try “Keep my folders, put chat and the browser at the top left, and group development tools near office apps. Check for stray icons on the last page.” Expand **Read layout** to see the grid. Repeated keys mark a single tile spanning multiple cells. Dots mark empty cells. Expand **View icon library** to see the range and examples from each batch. The structured grid omits icon artwork and wallpaper colors.
 

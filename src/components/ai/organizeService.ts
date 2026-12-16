@@ -47,6 +47,7 @@ export interface LayoutRequest {
     previewKey?: string
     previewId?: string
     snapshotId?: string
+    planNumber?: number
     sourcePreview?: { id: string; revision: number }
     layout?: PersistedLayout
     version?: string
@@ -304,7 +305,7 @@ export async function organize({ action, input }: LayoutRequest, environment: En
       return [{ folder_name: item.name, folder_size: item.size, icon_keys: item.children }]
     })
     environment.refresh()
-    return { ok: true, groups }
+    return { ok: true, groups, layout: applied }
   }
   const websites = action === 'showPreview' ? (input.websites ?? []) : []
   if (action === 'showPreview' && input.layout) {

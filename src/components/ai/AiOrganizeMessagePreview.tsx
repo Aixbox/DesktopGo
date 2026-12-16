@@ -11,6 +11,7 @@ import { formatSessionTime, type AiOrganizePhase } from './aiOrganizePanelModel'
 
 interface AiOrganizeMessagePreviewProps extends Omit<AiOrganizeSnapshotPreviewProps, 'canEdit'> {
   snapshotIndex: number
+  selecting?: boolean
   editingSnapshotId: string | null
   phase: AiOrganizePhase
   onPreviewSnapshot: (snapshot: AiOrganizeSnapshot) => void
@@ -40,6 +41,7 @@ function planSummary({
 
 export function AiOrganizeMessagePreview({
   snapshotIndex,
+  selecting,
   editingSnapshotId,
   phase,
   onPreviewSnapshot,
@@ -53,7 +55,7 @@ export function AiOrganizeMessagePreview({
   const detailsId = useId()
   const { snapshot, isActive } = preview
   const editing = isActive && editingSnapshotId === snapshot.id
-  const busy = phase === 'loading' || phase === 'applying'
+  const busy = selecting || phase === 'loading' || phase === 'applying'
   const summary = planSummary(preview)
   const hasLayout = Boolean(summary || snapshot.layout || editing)
 
@@ -70,6 +72,15 @@ export function AiOrganizeMessagePreview({
           <LayoutGrid aria-hidden="true" className="accent-foreground size-4 shrink-0" />
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="text-[13px] font-semibold leading-5">{translate('整理方案')}</span>
+            <span
+              className={
+                isActive ? 'accent-foreground text-xs font-medium' : 'text-xs text-muted-foreground'
+              }
+            >
+              {translate(isActive ? '已选第 {index} 版' : '第 {index} 版', {
+                index: snapshot.planNumber ?? snapshotIndex + 1,
+              })}
+            </span>
             {summary && (
               <span className="text-xs tabular-nums text-muted-foreground">{summary}</span>
             )}
@@ -95,11 +106,24 @@ export function AiOrganizeMessagePreview({
             {translate(editing ? '退出修改' : '修改布局')}
           </Button>
         )}
+        {!isActive && hasLayout && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-7 shrink-0 px-2"
+            title={translate('在启动台预览')}
+            disabled={busy}
+            onClick={() => onPreviewSnapshot(snapshot)}
+          >
+            {translate('预览')}
+          </Button>
+        )}
       </div>
       <div id={detailsId} hidden={!expanded} className="border-t border-border/60 px-3 py-3">
         {expanded && (
           <>
-            {isActive && phase === 'preview' && onArrangeLayout && (
+            {isActive && !busy && phase === 'preview' && onArrangeLayout && (
               <div className="mb-3 flex flex-wrap items-center gap-1.5">
                 <span className="mr-auto text-xs text-muted-foreground">
                   {translate('保留分组，调整位置')}
@@ -143,23 +167,8 @@ export function AiOrganizeMessagePreview({
               </div>
             )}
             <AiOrganizeSnapshotPreview {...preview} canEdit={editing && !busy} />
-            <div className="mt-3 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span className="min-w-0 truncate">
-                {translate('第 {index} 版', { index: snapshotIndex + 1 })} ·{' '}
-                {formatSessionTime(snapshot.createdAt)}
-              </span>
-              {!isActive && hasLayout && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 shrink-0 px-2"
-                  disabled={busy}
-                  onClick={() => onPreviewSnapshot(snapshot)}
-                >
-                  {translate('在启动台预览')}
-                </Button>
-              )}
+            <div className="mt-3 truncate text-[11px] text-muted-foreground">
+              {formatSessionTime(snapshot.createdAt)}
             </div>
           </>
         )}

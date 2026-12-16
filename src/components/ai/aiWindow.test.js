@@ -792,6 +792,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   let notifyEdit
   let mirrored
   let launchpadId
+  let closedKey = null
+  let ready
   const keys = []
   let dismissed = 0
   let applied = 0
@@ -803,7 +805,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       react: {
         useEffect: effect => cleanups.push(effect()),
         useEffectEvent: callback => callback,
-        useState: () => [request, update => (request = update(request))],
+        useState: initial =>
+          initial === 0 ? [request, update => (request = update(request))] : [initial, () => {}],
         useRef: current => (refs[cursor++] ??= { current }),
       },
       '@tauri-apps/api/window': {
@@ -813,6 +816,7 @@ test('AI updates the launchpad without stealing focus during edits and applies o
             return () => {}
           },
           listen: async (name, callback) => {
+            if (name === 'desktopgo:launchpad-ready') ready = callback
             if (name === 'desktopgo:preview-edited') notifyEdit = payload => callback({ payload })
             if (name === 'desktopgo:apply-preview') applyPreview = id => callback({ payload: id })
             if (name === 'desktopgo:dismiss-preview') {
@@ -824,9 +828,10 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       },
       '@tauri-apps/api/core': {
         invoke: async (command, args) => {
-          if (args?.action === 'previewStatus') return { id: launchpadId }
+          if (args?.action === 'previewStatus') return { id: launchpadId, closedKey }
           calls.push(args?.action ?? command)
           if (args?.action === 'showPreview') {
+            assert.equal(args.input.layout, mirrored)
             keys.push(args.input.previewKey)
             launchpadId = calls.length
           }
@@ -852,7 +857,8 @@ test('AI updates the launchpad without stealing focus during edits and applies o
       groups: [{ folder_name: name }],
       websites: [],
       layout: mirrored,
-      onSync: layout => {
+      onSync: (layout, snapshotId) => {
+        assert.equal(snapshotId, 'snapshot')
         mirrored = layout
       },
     }
@@ -869,7 +875,6 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   }
   const settle = () => new Promise(resolve => setImmediate(resolve))
   render('preview', 'Tools')
-  timer()
   await settle()
   assert.deepEqual(calls, ['showPreview', 'activate_main_window'])
   render('preview', 'Tool')
@@ -904,7 +909,6 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   await settle()
   assert.equal(calls.at(-1), 'clearPreview')
   render('preview', 'Another plan')
-  timer()
   await settle()
   assert.notEqual(keys.at(-1), keys[0])
   dismissPreview(keys[0])
@@ -917,13 +921,22 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   await settle()
   assert.equal(applied, 1)
   render('preview', 'Another plan')
+  await settle()
+  const openKey = keys.at(-1)
+  launchpadId = null
+  await ready()
+  assert.equal(dismissed, 1)
+  assert.equal(request, 1)
+  render('preview', 'Another plan')
   timer()
   await settle()
+  assert.equal(keys.at(-1), openKey)
+  assert.equal(calls.at(-1), 'showPreview', 'restoration keeps focus on the current window')
   launchpadId = null
+  closedKey = openKey
   await onFocus()
   assert.equal(dismissed, 2)
   render('preview', 'Pending')
-  timer()
   await settle()
   const edited = render('preview', 'Edited')
   edited.apply()
