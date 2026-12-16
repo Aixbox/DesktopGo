@@ -116,7 +116,19 @@ export const AiTurnRail = memo(function AiTurnRail({
     >
       <div
         ref={rail}
-        className="pointer-events-auto relative min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none]"
+        className="pointer-events-auto relative min-h-0 overflow-y-auto [scrollbar-width:none]"
+        onWheel={event => {
+          const list = event.currentTarget
+          if (event.ctrlKey || !event.deltaY || !transcript.current) return
+          const atEdge =
+            event.deltaY < 0
+              ? list.scrollTop <= 0
+              : list.scrollTop + list.clientHeight >= list.scrollHeight - 1
+          if (!atEdge) return
+          const unit =
+            event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? transcript.current.clientHeight : 1
+          transcript.current.scrollBy({ top: event.deltaY * unit })
+        }}
         onScroll={() => setPreview(undefined)}
         onMouseLeave={() => setPreview(undefined)}
       >

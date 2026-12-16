@@ -161,7 +161,7 @@ To rearrange an existing draft without regrouping, preview it, expand the plan a
 | `/retry` | Resume an interrupted task from its last validated draft. Regenerating a successful answer starts a branch. |
 | `/clear` | Start a new conversation without deleting history or preferences. |
 
-Each tick on the right represents one conversation turn. Hover to preview the prompt, then click to jump to it, or use the arrow keys and Enter. The current action and elapsed time appear above the input. Click the context percentage or type `/usage` to see conversation turns and model calls for the current task. Each started user message counts as one turn. The model may make multiple calls within that turn to request tools, review their results and respond.
+Each tick on the right represents one conversation turn. Hover to preview the prompt, then click to jump to it, or use the arrow keys and Enter. Scroll up to pause automatic scrolling. Scroll back to the bottom or click the down arrow to resume. The current action and elapsed time appear above the input. Expand **Reasoning summary** to read the text returned by the model provider. Some providers supply only short headings.
 
 The assistant continues while the model requests tools. Icon count, tool rounds, cumulative tokens and total elapsed time do not stop a task. The model can correct invalid tool arguments. You can stop generation at any time. Valid layout edits are checkpointed and can be resumed after reopening the conversation.
 

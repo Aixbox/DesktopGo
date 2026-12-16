@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,6 +35,7 @@ import { AiOrganizePanelHeaderActions } from './AiOrganizePanelHeaderActions'
 import { AiOrganizeHistoryMenu } from './AiOrganizeHistoryMenu'
 import { AiMessageActions } from './AiMessageActions'
 import { AiScrollToBottomButton } from './AiScrollToBottomButton'
+import { useTranscriptScroll } from './useTranscriptScroll'
 import { ChatAgentTrace } from '@/components/chat/ChatAgentTrace'
 import { AiTurnRail, ArchivedTurns } from './AiTurnRail'
 import { AiTaskStatus } from './AiTaskStatus'
@@ -43,7 +43,6 @@ import { ChatMessageAssistant, ChatMessageUser } from '@/components/chat/ChatMes
 import { AiOrganizeMessagePreview } from './AiOrganizeMessagePreview'
 import { AiOrganizeSuggestions } from './AiOrganizeSuggestions'
 import {
-  isNearScrollBottom,
   summarizeGroups,
   toAiGroups,
   toEditableGroups,
@@ -98,12 +97,13 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const [sessionSaveError, setSessionSaveError] = useState<string | null>(null)
     const [historyExpanded, setHistoryExpanded] = useState(false)
     const [presetsExpanded, setPresetsExpanded] = useState(false)
-    const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+    const { transcriptRef, followRef, showScrollToBottom, scrollToBottom } = useTranscriptScroll(
+      activeSessionId,
+      open && visible
+    )
     const sessionsRef = useRef<AiOrganizeSession[]>([])
     const activeSessionIdRef = useRef<string | null>(null)
     const activeSnapshotIdRef = useRef<string | null>(null)
-    const shouldStickToBottomRef = useRef(true)
-    const transcriptRef = useRef<HTMLDivElement | null>(null)
     const composerRef = useRef<HTMLTextAreaElement | null>(null)
     const historyButtonRef = useRef<HTMLButtonElement | null>(null)
     const historyMenuRef = useRef<HTMLDivElement | null>(null)
@@ -144,22 +144,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     useEffect(() => {
       activeSnapshotIdRef.current = activeSnapshotId
     }, [activeSnapshotId])
-
-    const scrollTranscriptToBottom = useCallback((behavior: 'auto' | 'smooth' = 'smooth') => {
-      const transcript = transcriptRef.current
-      if (!transcript) return
-      shouldStickToBottomRef.current = true
-      transcript.scrollTo({ top: transcript.scrollHeight, behavior })
-      setShowScrollToBottom(false)
-    }, [])
-
-    const handleTranscriptScroll = useCallback(() => {
-      const transcript = transcriptRef.current
-      if (!transcript) return
-      const isAtBottom = isNearScrollBottom(transcript)
-      shouldStickToBottomRef.current = isAtBottom
-      setShowScrollToBottom(!isAtBottom)
-    }, [])
 
     const commitSessions = useCallback(
       async (
@@ -238,8 +222,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
     const handleSelectSession = useCallback(
       (session: AiOrganizeSession) => {
-        shouldStickToBottomRef.current = true
-        setShowScrollToBottom(false)
         activateSessionOnly(session)
         setHistoryExpanded(false)
       },
@@ -449,25 +431,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       clearQueuedPrompts()
     }, [activeSessionId, clearQueuedPrompts])
 
-    useEffect(() => {
-      const transcript = transcriptRef.current
-      if (!transcript) return
-      if (!shouldStickToBottomRef.current || hasTranscriptSelection(transcript)) {
-        setShowScrollToBottom(!isNearScrollBottom(transcript))
-        return
-      }
-      transcript.scrollTop = transcript.scrollHeight
-      setShowScrollToBottom(false)
-    }, [activeSession?.messages.length, activeSession?.archivedMessages?.length, phase, reply])
-
-    useLayoutEffect(() => {
-      if (!open || !visible) return
-      scrollTranscriptToBottom('auto')
-    }, [activeSessionId, open, scrollTranscriptToBottom, visible])
-
     const handleNewSession = useCallback(() => {
-      shouldStickToBottomRef.current = true
-      setShowScrollToBottom(false)
       const session = createAiOrganizeSession(translate('新的整理对话'))
       const nextSessions = upsertAiOrganizeSession(sessionsRef.current, session)
       sessionsRef.current = nextSessions
@@ -669,12 +633,19 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           toast.info(translate('队列已满，最多排队 10 条消息。'))
           return
         }
-        shouldStickToBottomRef.current = true
-        setShowScrollToBottom(false)
+        scrollToBottom()
         setComposerValue('')
         setComposerCommand(null)
       },
-      [composerCommand, enqueuePrompt, phase, sessionsLoaded, toast, localCommand]
+      [
+        composerCommand,
+        enqueuePrompt,
+        phase,
+        sessionsLoaded,
+        toast,
+        localCommand,
+        scrollToBottom,
+      ]
     )
 
     const handleComposerKeyDown = useCallback(
@@ -820,12 +791,13 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                 <NativeScrollArea asChild>
                   <div
                     ref={transcriptRef}
-                    onScroll={handleTranscriptScroll}
+                    tabIndex={0}
+                    aria-label={translate('对话记录')}
                     data-app-context-menu-trigger="true"
                     onContextMenu={event => {
                       if (!hasTranscriptSelection(event.currentTarget)) event.preventDefault()
                     }}
-                    className={`min-w-0 flex-1 select-text overflow-y-auto py-4 [&_button]:select-none [&_summary]:select-none ${activeSession?.messages.length ? 'pr-10' : 'pr-4'}`}
+                    className={`min-h-0 min-w-0 flex-1 select-text overflow-y-auto [overflow-anchor:none] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring py-4 [&_button]:select-none [&_summary]:select-none ${activeSession?.messages.length ? 'pr-10' : 'pr-4'}`}
                   >
                     <div className="space-y-4">
                       {activeSession?.archivedMessages?.length ? (
@@ -926,16 +898,13 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                     key={activeSession.id}
                     session={activeSession}
                     transcript={transcriptRef}
-                    followRef={shouldStickToBottomRef}
+                    followRef={followRef}
                   />
                 )}
               </div>
 
               <div className="relative shrink-0 pb-3 pt-1">
-                <AiScrollToBottomButton
-                  show={showScrollToBottom}
-                  onClick={() => scrollTranscriptToBottom()}
-                />
+                <AiScrollToBottomButton show={showScrollToBottom} onClick={scrollToBottom} />
                 {phase === 'loading' && <AiTaskStatus reply={reply} elapsedMs={elapsedMs} />}
                 <AiOrganizeComposer
                   phase={phase}

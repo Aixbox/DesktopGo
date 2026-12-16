@@ -40,6 +40,7 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   '每条开始执行的消息算一轮。读取工具结果后，模型可能在同一轮内继续请求。':
     'Each started user message counts as one turn. Tool results can lead to more model calls in the same turn.',
   对话轮次: 'Conversation turns',
+  对话记录: 'Conversation transcript',
   '第 {turn} 轮：{prompt}': 'Turn {turn}: {prompt}',
   正在等待模型响应: 'Waiting for the model',
   正在思考: 'Thinking',
@@ -142,7 +143,8 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   正在应用整理结果: 'Applying organization result',
   等待开始: 'Waiting to start',
   思考中: 'Thinking',
-  思考过程: 'Thought process',
+  思考摘要: 'Reasoning summary',
+  '{count} 个要点': 'Points: {count}',
   '已深度思考 {time}': 'Thought for {time}',
   整理方案: 'Organization plan',
   修改布局: 'Edit layout',
