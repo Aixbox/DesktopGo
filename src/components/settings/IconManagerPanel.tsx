@@ -406,30 +406,30 @@ export function IconManagerPanel() {
   return (
     <>
       <div className="min-w-0 space-y-5">
-        <div className="flex flex-col gap-4 border-b border-border/80 pb-5 md:flex-row md:items-end md:justify-between">
-          <div className="max-w-2xl space-y-1.5">
+        <div className="space-y-1.5 border-b border-border/80 pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">{translate('图标库')}</h2>
-            <p className="text-sm leading-6 text-muted-foreground">
-              {translate('导入常用应用、快捷方式和文件；文件夹可以直接拖入启动台。')}
-            </p>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setQuickImportOpen(true)}
+                disabled={mutating || layoutResetting}
+              >
+                <Wand2 className="h-4 w-4" />
+                {translate('快捷导入')}
+              </Button>
+              <Button
+                onClick={() => setAddIconDialogOpen(true)}
+                disabled={mutating || layoutResetting}
+              >
+                <Upload className="h-4 w-4" />
+                {translate('导入图标')}
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={() => setQuickImportOpen(true)}
-              disabled={mutating || layoutResetting}
-            >
-              <Wand2 className="h-4 w-4" />
-              {translate('快捷导入')}
-            </Button>
-            <Button
-              onClick={() => setAddIconDialogOpen(true)}
-              disabled={mutating || layoutResetting}
-            >
-              <Upload className="h-4 w-4" />
-              {translate('导入图标')}
-            </Button>
-          </div>
+          <p className="text-sm leading-6 text-muted-foreground">
+            {translate('导入常用应用、快捷方式和文件；文件夹可以直接拖入启动台。')}
+          </p>
         </div>
 
         <div className="min-w-0 space-y-3 rounded-card border border-border/80 bg-card p-4">
