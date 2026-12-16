@@ -1,6 +1,6 @@
-import { useCallback, useState } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { translate } from '@/lib/i18n'
+import { useCopyText } from '../ui/useCopyText'
 
 interface AiMessageActionsProps {
   content: string
@@ -10,38 +10,14 @@ interface AiMessageActionsProps {
   onRegenerate: () => void
 }
 
-const copyWithFallback = async (content: string) => {
-  try {
-    await navigator.clipboard.writeText(content)
-    return true
-  } catch {
-    const textarea = document.createElement('textarea')
-    textarea.value = content
-    textarea.style.position = 'fixed'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    const copied = document.execCommand('copy')
-    document.body.removeChild(textarea)
-    return copied
-  }
-}
-
 export function AiMessageActions({
   content,
   failed = false,
   alwaysVisible = false,
   onRegenerate,
 }: AiMessageActionsProps) {
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopyText(content)
   const regenerateLabel = translate(failed ? '重试' : '重新生成')
-
-  const handleCopy = useCallback(async () => {
-    if (await copyWithFallback(content)) {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
-    }
-  }, [content])
 
   return (
     <div
@@ -51,7 +27,7 @@ export function AiMessageActions({
     >
       <button
         type="button"
-        onClick={() => void handleCopy()}
+        onClick={copy}
         disabled={copied}
         aria-label={translate('复制')}
         title={translate('复制')}

@@ -852,8 +852,9 @@ test('AI updates the launchpad without stealing focus during edits and applies o
   assert.equal(applied, 2)
 })
 
-test('settings only requests CLI installation on an explicit click', async () => {
+test('settings copies the displayed CLI prompt independently of an explicit installation', async () => {
   const calls = []
+  let copied
   const state = []
   let cursor = 0
   let mounted = false
@@ -875,16 +876,25 @@ test('settings only requests CLI installation on an explicit click', async () =>
         return { installed: install, current: install, path: 'bin/desktopgo-cli.exe' }
       },
     },
-    'lucide-react': { Terminal: 'terminal' },
+    'lucide-react': { Terminal: 'terminal', Copy: 'copy' },
+    '../ui/useCopyText': { useCopyText: text => ({ copy: () => (copied = text) }) },
     '../ui/button': { Button: 'button' },
     '../ui/setting-components': { SettingCard: 'card' },
   })
-  const button = () => {
+  const card = () => {
     cursor = 0
-    return CliInstallCard().props.children.props.children[1].props
+    return CliInstallCard().props.children
   }
+  const button = () => card()[0].props.children[1].props
   assert.ok(button().disabled)
   await new Promise(resolve => setImmediate(resolve))
+  const [header, prompt] = card()[1].props.children
+  header.props.children[1].props.onClick()
+  assert.equal(copied, prompt.props.children)
+  assert.equal(
+    copied,
+    '使用 DesktopGo CLI 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。'
+  )
   assert.deepEqual(calls, [['cli_status', false]])
   assert.equal(button().children[1], '安装 CLI')
   await button().onClick()
