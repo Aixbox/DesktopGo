@@ -143,7 +143,7 @@ The settings page has a matching "Layout library" page: save, rename, delete, pl
 
 ### 🤖 AI assistant
 
-Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Cache hints are optional. Providers determine actual cache hits, and cached input still occupies context space.
+Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
 
 Ask the assistant to move a specific icon, edit a folder or change the Dock. Drag icons in the preview and continue the conversation from those changes. Only **Apply layout** saves the arrangement. If your live layout changes, start a fresh draft.
 

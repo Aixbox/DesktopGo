@@ -11,10 +11,6 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   最大输出: 'Max output',
   '留空使用服务商或模型目录的上限。未知模型按 8,192 Token 估算。':
     'Leave blank to use provider or catalog limits. Unknown models default to 8,192 tokens.',
-  提示词缓存: 'Prompt caching',
-  '短期缓存（推荐）': 'Short (recommended)',
-  '延长缓存（服务商支持时）': 'Extended (if supported)',
-  不发送缓存提示: 'Omit cache hints',
   继续执行: 'Resume',
   '输入消息，或用 /usage 查看上下文与用量': 'Type a message or /usage to check context and usage',
   '已调整图标位置，可在启动台查看。': 'Preview the new icon positions in the launchpad.',
