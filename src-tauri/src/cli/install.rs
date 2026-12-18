@@ -34,14 +34,11 @@ fn user_path(key: &RegKey) -> io::Result<(String, winreg::enums::RegType)> {
         }
         Err(error) => return Err(error),
     };
-    if !matches!(value.vtype, REG_EXPAND_SZ | REG_SZ) || value.bytes.len() % 2 != 0 {
+    let (pairs, remainder) = value.bytes.as_chunks::<2>();
+    if !matches!(value.vtype, REG_EXPAND_SZ | REG_SZ) || !remainder.is_empty() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let units: Vec<_> = value
-        .bytes
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
+    let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
     let text = String::from_utf16(&units).map_err(|_| io::ErrorKind::InvalidData)?;
     Ok((text.trim_end_matches('\0').to_owned(), value.vtype))
 }
