@@ -281,12 +281,13 @@ test('page animation continues from peek, locks duration across drop, and acknow
   for (const node of Object.values(nodes)) assert.notEqual(node.style.overflow, 'hidden')
   const pageMotions = motions.slice(-3)
   assert.equal(pageMotions[0].to, -1400)
+  assert.deepEqual({ ...pageMotions[0].opacity }, { from: 1, to: 0 })
   assert.equal(pageMotions[1].from, 1400)
   assert.equal(pageMotions[1].opacity, undefined, 'page opacity would isolate live folder blur')
   assert.equal(pageMotions[2].from, -60)
   pageMotions.forEach(motion => {
-    assert.equal(motion.duration, 550)
-    assert.equal(motion.easing, policy.quarticOut)
+    assert.equal(motion.duration, 280)
+    assert.equal(motion.easing, motionTokens.pageSlideProgress)
   })
   assert.deepEqual(starts, [1])
   const count = motions.length
@@ -306,7 +307,7 @@ test('page animation continues from peek, locks duration across drop, and acknow
   render()
   const wheelMotions = motions.slice(-3)
   wheelMotions.forEach(motion => {
-    assert.equal(motion.duration, 440)
+    assert.equal(motion.duration, 280)
     assert.equal(motion.easing, motionTokens.pageSlideProgress)
   })
   wheelMotions[0].finish()
@@ -319,11 +320,29 @@ test('page animation continues from peek, locks duration across drop, and acknow
   render()
   assert.equal(transitionFinishes, 2)
 
+  data = { page: 1, dragContext: null }
+  render()
+  const interrupted = motions.slice(-3)
+  assert.equal(interrupted[1].from, -1400)
+  data = { page: 2, dragContext: null }
+  render()
+  const replacement = motions.slice(-3)
+  assert.equal(replacement[1].from, 1400)
+  await Promise.all(interrupted.map(motion => motion.finished))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(frames.length, 0, 'interrupted slide cannot schedule completion')
+  replacement.forEach(motion => motion.finish())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(frames.length, 1)
+
   wheelTransitionPage = 3
   reducedMotion = true
   data = { page: 3, dragContext: null }
   render()
-  assert.equal(transitionStarts, 3)
+  frames.splice(0).forEach(fn => fn())
+  assert.equal(transitionFinishes, 2, 'a superseded completion frame must not release the lock')
+  assert.deepEqual(completed, [1, 2])
+  assert.equal(transitionStarts, 5)
   motions.slice(-3).forEach(motion => assert.equal(motion.duration, 0))
   hooks.unmount()
   await new Promise(resolve => setImmediate(resolve))
@@ -447,11 +466,11 @@ test('wheel paging commits promptly and merges one pending step until the page t
   unmount()
 })
 
-test('a second wheel gesture during a longer slide queues exactly one more page', () => {
+test('a second wheel gesture during the slide queues exactly one more page', () => {
   const { pageRef, motion, input, unmount } = wheelHarness()
   input(90)
   assert.equal(motion.startPageTransition(1), true)
-  input(90, 0, 300)
+  input(90, 0, 265)
   input(90)
   assert.equal(pageRef.current, 1)
   motion.completePageTransition()
@@ -460,6 +479,20 @@ test('a second wheel gesture during a longer slide queues exactly one more page'
   motion.completePageTransition()
   assert.equal(pageRef.current, 2)
   unmount()
+})
+
+test('a final outward wheel step at either boundary clears a queued reversal', () => {
+  for (const direction of [-1, 1]) {
+    const { events, pageRef, motion, input, unmount } = wheelHarness({ pageCount: 3 })
+    pageRef.current = 1
+    input(direction * 90)
+    assert.equal(motion.startPageTransition(1 + direction), true)
+    input(-direction * 90)
+    input(direction * 90)
+    motion.completePageTransition()
+    assert.deepEqual(events, [['cancel'], ['page', 1 + direction]])
+    unmount()
+  }
 })
 
 test('one wheel sequence pages once across transition time and a paused input pages again', () => {
@@ -638,8 +671,11 @@ for (const [direction, toPage, swipeOffset] of [
   ['rtl', 2, 235],
   ['rtl', 0, -180],
   ['ltr', 2, -1330],
+  ['ltr', 2, -1400],
   ['ltr', 2, null],
+  ['ltr', 0, null],
   ['rtl', 2, null],
+  ['rtl', 0, null],
 ]) {
   for (const reduced of [false, true]) {
     const gesture = swipeOffset === null ? 'button/wheel' : 'mouse swipe'
@@ -678,7 +714,7 @@ for (const [direction, toPage, swipeOffset] of [
           '../domain/edgePagingPolicy': policy,
           '../views/pageTranslationMotion': {
             readPageOffset: n => n.x,
-            animatePageOffset(n, from, to, duration, { easing } = {}) {
+            animatePageOffset(n, from, to, duration, { easing, opacity } = {}) {
               let resolve
               const motion = {
                 n,
@@ -686,6 +722,7 @@ for (const [direction, toPage, swipeOffset] of [
                 to,
                 duration,
                 easing,
+                opacity,
                 finished: new Promise(r => {
                   resolve = r
                 }),
@@ -739,12 +776,18 @@ for (const [direction, toPage, swipeOffset] of [
         'incoming page starts outside the viewport or where the swipe left it'
       )
       assert.equal(outgoing.to, -distance)
+      assert.deepEqual({ ...outgoing.opacity }, { from: 1, to: 0 })
+      assert.equal(incoming.opacity, undefined)
+      assert.equal(peek.opacity, undefined)
       assert.equal(incoming.to, 0)
       assert.equal(incoming.from - outgoing.from, distance, 'pages remain one full viewport apart')
       assert.equal(peek.from, 0)
       assert.equal(busy, true)
       assert.equal(handoff, null)
-      const duration = reduced ? 0 : Math.max(120, 440 * (1 - Math.abs(offset) / 1400))
+      const duration =
+        reduced || Math.abs(offset) === 1400
+          ? 0
+          : Math.max(120, 280 * (1 - Math.abs(offset) / 1400))
       for (const motion of [outgoing, incoming, peek]) {
         assert.equal(motion.duration, duration)
         assert.equal(motion.easing, motionTokens.pageSlideProgress)

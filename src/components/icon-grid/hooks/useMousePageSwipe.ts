@@ -196,14 +196,16 @@ export function useMousePageSwipe(params: MousePageSwipeParams) {
   const cancel = useEffectEvent((immediate = false) => cancelSwipe(refs, immediate))
   useEffect(() => listenForSwipe(session, onMove, onUp, cancel), [])
 
+  const previewPage = motion.visual.preview?.page
   useLayoutEffect(() => {
     if (
       !params.enabled ||
       params.pageCount <= 1 ||
+      (previewPage !== undefined && previewPage !== params.currentPage) ||
       (session.current && session.current.page !== params.currentPage)
     )
       cancel(true)
-  }, [params.enabled, params.pageCount, params.currentPage])
+  }, [params.enabled, params.pageCount, params.currentPage, previewPage])
 
   return {
     visual: motion.visual,

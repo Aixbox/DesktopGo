@@ -10,6 +10,7 @@ import {
 import { useReducedMotion } from 'framer-motion'
 import { getRoundedRectContour } from '../../../lib/roundedRectContour'
 import { EDGE_PAGING, getEdgePageTarget } from '../domain/edgePagingPolicy'
+import { pageSlideProgress } from '../domain/motionTokens'
 import type { DragState } from '../state/types'
 import { animatePageOffset, readPageOffset } from './pageTranslationMotion'
 import type { EdgePagingControl } from '../hooks/useEdgeAutoPaging'
@@ -114,7 +115,7 @@ export function EdgePageHints({
   )
 }
 
-/** A wrapper keeps hint motion on the same quartic curve as the page preview. */
+/** Match the page's quartic preview and spring only once the page switch commits. */
 function HintSurface({
   direction,
   exposure,
@@ -156,7 +157,9 @@ function HintSurface({
         : entering
           ? EDGE_PAGING.pageDuration
           : EDGE_PAGING.peekDuration,
-      entering ? { opacity: { from: visible ? alpha : 0, to: 0 } } : undefined
+      entering
+        ? { easing: pageSlideProgress, opacity: { from: visible ? alpha : 0, to: 0 } }
+        : undefined
     )
     initialized.current = true
     return () => motion.cancel()

@@ -1,4 +1,10 @@
-import { COLOROS_MOTION, MOTION_SPRING_EASING } from '../constants'
+import { cubicBezier } from 'framer-motion/dom'
+import {
+  COLOROS_MOTION,
+  MOTION_SPRING_BEZIER,
+  MOTION_SPRING_EASING,
+  PAGE_SLIDE_MS,
+} from '../constants'
 
 /**
  * Motion values shared by the paged and scrollable launchpad surfaces.
@@ -25,16 +31,17 @@ export const LAUNCHPAD_MOTION_TOKENS = {
 export const resolveMotionDuration = (durationMs: number, reducedMotion: boolean): number =>
   reducedMotion ? 0 : Math.max(0, durationMs)
 
+// The v1.0.9 spring travels 1.12% past the destination before settling within 280 ms.
+const slideEasing = cubicBezier(...MOTION_SPRING_BEZIER)
+
 export function pageSlideProgress(progress: number): number {
-  const time = Math.max(0, Math.min(1, progress))
-  return time + time * time * (1 - time)
+  return slideEasing(Math.max(0, Math.min(1, progress)))
 }
 
 export function resolvePageSlideDuration(release?: { width: number; offset: number } | null) {
-  const duration = LAUNCHPAD_MOTION_TOKENS.largeScreenWorkspacePageSnapMs
-  if (!release) return duration
+  if (!release || release.width <= 0) return PAGE_SLIDE_MS
   const remaining = 1 - Math.abs(release.offset) / release.width
-  return Math.max(120, duration * remaining)
+  return remaining <= 0 ? 0 : Math.max(120, PAGE_SLIDE_MS * remaining)
 }
 
 /**

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as policy from '../domain/edgePagingPolicy.ts'
+import * as motionTokens from '../domain/motionTokens.ts'
 import * as contour from '../../../lib/roundedRectContour.ts'
 
 const require = createRequire(import.meta.url)
@@ -72,6 +73,7 @@ function load(hooks, geometry) {
     'framer-motion': { useReducedMotion: () => false },
     '../../../lib/roundedRectContour': contour,
     '../domain/edgePagingPolicy': policy,
+    '../domain/motionTokens': motionTokens,
     './pageTranslationMotion': {
       readPageOffset: () => 0,
       animatePageOffset: (...args) => {
@@ -175,5 +177,13 @@ test('hint animation wrapper has a full-size containing block and shows the requ
   assert.equal(view.props.children.props.width, 1000)
   assert.equal(node.style.opacity, 'var(--edge-page-opacity, 0.2)')
   assert.equal(childModule.animations.at(-1)[2], -34)
+  node.style.opacity = '0.2'
+  childHooks.render(() => Surface({ ...props, entering: true, exposure: 1000 }))
+  childHooks.flushLayout()
+  const [, , to, duration, options] = childModule.animations.at(-1)
+  assert.equal(to, -1000)
+  assert.equal(duration, 280)
+  assert.equal(options.easing, motionTokens.pageSlideProgress)
+  assert.deepEqual({ ...options.opacity }, { from: 0.2, to: 0 })
   childHooks.unmount()
 })

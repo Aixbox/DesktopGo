@@ -1,3 +1,4 @@
+import { PAGE_SLIDE_MS } from '../constants'
 import { getPageCountBySlots, hasTrailingEmptyPage } from './slots'
 
 export const EDGE_PAGING = {
@@ -7,7 +8,7 @@ export const EDGE_PAGING = {
   retargetDwell: 200,
   peekDistance: 60,
   peekDuration: 360,
-  pageDuration: 550,
+  pageDuration: PAGE_SLIDE_MS,
   backgroundDuration: 450,
   backgroundOpacity: 0.2,
   radius: 28,

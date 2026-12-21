@@ -5,6 +5,11 @@ interface PageMotionOptions {
   opacity?: { from: number; to: number }
 }
 
+// Position may overshoot, but the fade stops at its target.
+function pageOpacity({ from, to }: { from: number; to: number }, progress: number) {
+  return from + (to - from) * Math.max(0, Math.min(1, progress))
+}
+
 export function readPageOffset(node: HTMLElement): number {
   return Number.parseFloat(getComputedStyle(node).left) || 0
 }
@@ -18,9 +23,7 @@ export function pageOffsetFrames(
     const offset = index / 60
     const progress = easing(offset)
     const frame = { offset, left: `${from + (to - from) * progress}px` }
-    return opacity
-      ? { ...frame, opacity: opacity.from + (opacity.to - opacity.from) * progress }
-      : frame
+    return opacity ? { ...frame, opacity: pageOpacity(opacity, progress) } : frame
   })
 }
 
@@ -29,7 +32,7 @@ export function writePageOffset(node: HTMLElement, x: number) {
   node.style.left = x === 0 ? '' : `${x}px`
 }
 
-/** WAAPI and old WebView fallback share the same non-overshooting curve. */
+/** WAAPI and the WebView fallback share the same position and fade curves. */
 export function animatePageOffset(
   node: HTMLElement,
   from: number,
@@ -45,7 +48,7 @@ export function animatePageOffset(
     complete = resolve
   })
   const write = (x: number, progress = 0) => {
-    if (opacity) node.style.opacity = String(opacity.from + (opacity.to - opacity.from) * progress)
+    if (opacity) node.style.opacity = String(pageOpacity(opacity, progress))
     writePageOffset(node, x)
   }
   const finish = () => {

@@ -115,7 +115,10 @@ export function useWheelPageStep(params: WheelPagingParams) {
       if (!next.shouldStep) return
 
       const nextPage = currentParams.currentPageRef.current + next.direction
-      if (nextPage < 0 || nextPage >= currentParams.pageCount) return
+      if (nextPage < 0 || nextPage >= currentParams.pageCount) {
+        pendingDirectionRef.current = 0
+        return
+      }
       if (transitioningRef.current) pendingDirectionRef.current = next.direction
       else stepPage(next.direction)
     },

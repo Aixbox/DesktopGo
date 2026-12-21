@@ -7,7 +7,7 @@ import {
   quarticOut,
 } from './edgePagingPolicy.ts'
 import { createEdgePagingSession } from './edgePagingSession.ts'
-import { pageSlideProgress } from './motionTokens.ts'
+import { pageSlideProgress, resolvePageSlideDuration } from './motionTokens.ts'
 import { animatePageOffset, pageOffsetFrames } from '../views/pageTranslationMotion.ts'
 
 const target = (page = 0, direction = 'right', session = 'drag1') => ({
@@ -219,7 +219,7 @@ test('hit bands follow viewport origin and exclude dock/outside; returning touch
   assert.equal(hit(1000, 300, 1080, 'right'), null)
 })
 
-test('edge translation uses monotonic quartic easing, exact endpoints and no overshoot', () => {
+test('edge previews use monotonic quartic easing, exact endpoints and no overshoot', () => {
   assert.equal(quarticOut(0.5), 0.9375)
   assert.equal(quarticOut(-1), 0)
   assert.equal(quarticOut(2), 1)
@@ -231,31 +231,34 @@ test('edge translation uses monotonic quartic easing, exact endpoints and no ove
   assert.equal(x.at(-1), -1000)
   x.slice(1).forEach((value, i) => assert.ok(value <= x[i] && value >= -1000))
   assert.equal(EDGE_PAGING.peekDuration, 360)
-  assert.equal(EDGE_PAGING.pageDuration, 550)
+  assert.equal(EDGE_PAGING.pageDuration, 280)
 })
 
-test('manual slides keep both pages in view at halfway and settle without overshoot', async () => {
-  const positions = []
-  const node = {
-    style: {},
-    animate(frames) {
-      positions.push(frames.map(frame => Number.parseFloat(frame.left)))
-      return { finished: Promise.resolve(), cancel() {} }
-    },
+test('v1.0.9 slides overshoot once, fading only the outgoing page in either direction', () => {
+  assert.equal(resolvePageSlideDuration(), 280)
+  assert.equal(pageSlideProgress(-1), 0)
+  assert.equal(pageSlideProgress(2), 1)
+  for (const distance of [1000, -1000]) {
+    const options = { easing: pageSlideProgress }
+    const outgoing = pageOffsetFrames(0, -distance, { ...options, opacity: { from: 1, to: 0 } })
+    const incoming = pageOffsetFrames(distance, 0, options)
+    const remaining = incoming.map(frame => Number.parseFloat(frame.left) / distance)
+    assert.equal(remaining[0], 1)
+    assert.ok(Math.abs(remaining[15] - 0.1775) < 0.001)
+    assert.ok(Math.abs(remaining[30] - 0.0025) < 0.001)
+    const peak = Math.min(...remaining)
+    assert.ok(Math.abs(peak + 0.0112) < 0.0001)
+    assert.equal(remaining.indexOf(peak), 40)
+    assert.equal(incoming.at(-1).left, '0px')
+    incoming.forEach((frame, i) => {
+      const gap = Number.parseFloat(frame.left) - Number.parseFloat(outgoing[i].left)
+      assert.ok(Math.abs(gap - distance) < 1e-9)
+      assert.equal(frame.opacity, undefined)
+      assert.ok(Math.abs(outgoing[i].opacity - Math.max(0, remaining[i])) < 1e-9)
+      if (i > 0 && i <= 40) assert.ok(remaining[i] < remaining[i - 1])
+      if (i > 40) assert.ok(remaining[i] > remaining[i - 1])
+    })
   }
-  const options = { easing: pageSlideProgress }
-  await animatePageOffset(node, 0, -1000, 440, options).finished
-  await animatePageOffset(node, 1000, 0, 440, options).finished
-  const [outgoing, incoming] = positions
-  assert.equal(incoming[0], 1000)
-  assert.equal(incoming.at(-1), 0)
-  assert.ok(incoming[15] > 600 && incoming[15] < 800)
-  assert.ok(incoming[30] > 300 && incoming[30] < 500)
-  assert.ok(incoming[59] < 1)
-  incoming.forEach((value, index) => {
-    assert.ok(index === 0 || value <= incoming[index - 1])
-    assert.ok(Math.abs(value - outgoing[index] - 1000) < 1e-9)
-  })
 })
 
 test('reduced motion immediately resolves at destination without requesting animation', async () => {
@@ -265,9 +268,13 @@ test('reduced motion immediately resolves at destination without requesting anim
       assert.fail('must not animate')
     },
   }
-  const motion = animatePageOffset(node, -60, 0, 0)
+  const motion = animatePageOffset(node, -60, 0, 0, {
+    easing: pageSlideProgress,
+    opacity: { from: 1, to: 0 },
+  })
   await motion.finished
   assert.equal(node.style.left, '')
+  assert.equal(node.style.opacity, '0')
 })
 
 test('an idle page clears stale offsets without starting a new animation', async () => {
@@ -331,18 +338,21 @@ test('WebView without WAAPI runs the same curve via animation frames and cleans 
   }
   try {
     const node = { style: {} }
-    const options = { easing: pageSlideProgress }
-    const motion = animatePageOffset(node, 1000, 0, 440, options)
+    const options = { easing: pageSlideProgress, opacity: { from: 1, to: 0 } }
+    const motion = animatePageOffset(node, 0, -1000, 280, options)
     const advance = elapsed => {
       const [key, fn] = frames.entries().next().value
       frames.delete(key)
       fn(1000 + elapsed)
     }
-    advance(220)
-    assert.equal(node.style.left, pageOffsetFrames(1000, 0, options)[30].left)
-    advance(440)
+    advance(140)
+    assert.equal(node.style.left, pageOffsetFrames(0, -1000, options)[30].left)
+    advance(210)
+    assert.ok(Number.parseFloat(node.style.left) < -1000)
+    assert.equal(node.style.opacity, '0')
+    advance(280)
     await motion.finished
-    assert.equal(node.style.left, '')
+    assert.equal(node.style.left, '-1000px')
     assert.equal(frames.size, 0)
   } finally {
     globalThis.window = original
@@ -360,10 +370,15 @@ test('the edge hint can still animate opacity alongside its position', async () 
   })
   const content = node(),
     background = node()
-  const a = animatePageOffset(content, 1000, 0, 550, { opacity: { from: 0, to: 1 } })
-  const b = animatePageOffset(background, -90, -1000, 550, { opacity: { from: 0.2, to: 0 } })
+  const options = { easing: pageSlideProgress }
+  const a = animatePageOffset(content, 1000, 0, 280, { ...options, opacity: { from: 0, to: 1 } })
+  const b = animatePageOffset(background, -90, -1000, 280, {
+    ...options,
+    opacity: { from: 0.2, to: 0 },
+  })
   await Promise.all([a.finished, b.finished])
   captured[0].frames.forEach((frame, i) => {
+    assert.ok(frame.opacity >= 0 && frame.opacity <= 1)
     assert.ok(Math.abs(captured[1].frames[i].opacity - 0.2 * (1 - frame.opacity)) < 1e-12)
   })
   assert.equal(content.style.opacity, '1')

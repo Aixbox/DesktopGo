@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'framer-motion'
-import { EDGE_PAGING, quarticOut } from '../domain/edgePagingPolicy'
+import { EDGE_PAGING } from '../domain/edgePagingPolicy'
 import { pageSlideProgress, resolvePageSlideDuration } from '../domain/motionTokens'
 import { animatePageOffset, readPageOffset } from '../views/pageTranslationMotion'
 import type { OuterGridPageData } from '../views/OuterGridPageLayer'
@@ -14,7 +14,6 @@ interface PageTransition {
   toPage: number
   distance: number
   duration: number
-  easing: (progress: number) => number
   offset: number
 }
 
@@ -62,8 +61,7 @@ export function useOuterPageMotion(
       const pitch =
         released?.width ?? (track?.offsetWidth || track?.getBoundingClientRect().width || width)
       const direction = (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1)
-      const wheelTransition = startWheelTransition?.(data.page) ?? false
-      const edgeTransition = !wheelTransition && !released && data.dragContext === 'outer'
+      startWheelTransition?.(data.page)
       setMotionState({
         page: data.page,
         transition: {
@@ -71,8 +69,7 @@ export function useOuterPageMotion(
           toPage: data.page,
           offset: released?.offset ?? 0,
           distance: direction * pitch,
-          duration: edgeTransition ? EDGE_PAGING.pageDuration : resolvePageSlideDuration(released),
-          easing: edgeTransition ? quarticOut : pageSlideProgress,
+          duration: resolvePageSlideDuration(released),
         },
       })
       start?.(data.page)
@@ -114,10 +111,11 @@ export function useOuterPageMotion(
     let completionFrame: number | null = null
     peekMotion.current?.cancel()
     const duration = reduced ? 0 : pageTransition.duration
-    const { distance, offset, easing } = pageTransition
+    const { distance, offset } = pageTransition
+    const easing = pageSlideProgress
     const motions = [
-      animatePageOffset(old, offset, -distance, duration, { easing }),
-      // Whole-page opacity would isolate native backdrop sampling from the wallpaper.
+      // Only the outgoing copy fades. The live page needs the wallpaper for folder blur.
+      animatePageOffset(old, offset, -distance, duration, { easing, opacity: { from: 1, to: 0 } }),
       animatePageOffset(current, distance + offset, 0, duration, { easing }),
       animatePageOffset(peek, readPageOffset(peek), 0, duration, { easing }),
     ]

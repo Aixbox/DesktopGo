@@ -10,6 +10,7 @@ export const PAGINATION_ACTIVE_WIDTH = 18
 // 56 = 按钮可见部分距窗口边缘约 8px，恢复旧版观感。
 export const SIDE_ARROW_OFFSET = 56
 export const WHEEL_PAGE_DELTA_THRESHOLD = 54
+export const PAGE_SLIDE_MS = 280
 export const DRAG_LONG_PRESS_MS = 300
 export const DRAG_PENDING_MOVE_TOLERANCE = 7
 export const EVASION_REARM_DISTANCE = 14
@@ -36,7 +37,8 @@ export const COLOROS_MOTION = {
 } as const
 // Shared motion language for layout changes: a quick settle with a restrained
 // overshoot keeps reflow feeling physical without turning into a visible bounce.
-export const MOTION_SPRING_EASING = 'cubic-bezier(0.22, 1.12, 0.36, 1.02)'
+export const MOTION_SPRING_BEZIER = [0.22, 1.12, 0.36, 1.02] as const
+export const MOTION_SPRING_EASING = `cubic-bezier(${MOTION_SPRING_BEZIER.join(', ')})`
 export const IMPORT_HIGHLIGHT_MS = 4200
 
 // Collision, dwell, cooldown, and easing values remain owned by each grid mode.
