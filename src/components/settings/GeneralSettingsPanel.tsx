@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { useIconStore } from '@/stores/iconStore'
 import { translate, useI18n } from '@/lib/i18n'
 import { DEFAULT_LAUNCHPAD_SHORTCUT, getSetting, setSetting } from '@/lib/settingsStore'
+import { getLaunchpadShortcutStatus, type LaunchpadShortcutStatus } from '@/lib/launchpadShortcut'
 import { DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET } from '@/lib/launchpadOpenFocus'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '@/lib/windowPersistent'
@@ -101,6 +102,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
   const [launchOnStartupEnabled, setLaunchOnStartupEnabled] = useState(true)
   const [isSavingLaunchOnStartup, setIsSavingLaunchOnStartup] = useState(false)
   const [launchpadShortcut, setLaunchpadShortcut] = useState(DEFAULT_LAUNCHPAD_SHORTCUT)
+  const [shortcutStatus, setShortcutStatus] = useState<LaunchpadShortcutStatus | null>(null)
   const [launchpadOpenFocusTarget, setLaunchpadOpenFocusTarget] =
     useState<LaunchpadOpenFocusTarget>(DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET)
   const [launchpadShortcutDraft, setLaunchpadShortcutDraft] = useState(
@@ -124,6 +126,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
           savedWindowPersistent,
           savedLaunchOnStartup,
           savedLaunchpadShortcut,
+          registration,
           savedLaunchpadOpenFocusTarget,
         ] = await Promise.all([
           getSetting('iconSize'),
@@ -135,6 +138,10 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
           getSetting('windowPersistent'),
           getSetting('launchOnStartup'),
           getSetting('launchpadShortcut'),
+          getLaunchpadShortcutStatus().catch(error => {
+            console.error('Failed to read shortcut status:', error)
+            return null
+          }),
           getSetting('launchpadOpenFocusTarget'),
         ])
 
@@ -160,6 +167,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
         setWindowPersistentEnabled(savedWindowPersistent)
         setLaunchOnStartupEnabled(resolvedLaunchOnStartup)
         setLaunchpadShortcut(savedLaunchpadShortcut)
+        setShortcutStatus(registration)
         setLaunchpadOpenFocusTarget(savedLaunchpadOpenFocusTarget)
         setLaunchpadShortcutDraft(formatShortcutForInput(savedLaunchpadShortcut))
       } catch (e) {
@@ -390,7 +398,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
     setIsRecordingShortcut(false)
     setLaunchpadShortcutDraft(formatShortcutForInput(DEFAULT_LAUNCHPAD_SHORTCUT))
     toast.info(
-      launchpadShortcut === DEFAULT_LAUNCHPAD_SHORTCUT
+      !shortcutUnavailable && currentShortcutInputValue === DEFAULT_LAUNCHPAD_SHORTCUT
         ? translate('当前已经是默认快捷键：{shortcut}。', {
             shortcut: formatShortcutForDisplay(DEFAULT_LAUNCHPAD_SHORTCUT),
           })
@@ -409,7 +417,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
       return
     }
 
-    const previousShortcut = launchpadShortcut
+    const previousShortcut = shortcutStatus?.active ?? launchpadShortcut
     const draftShortcut = normalizeShortcutDraftText(launchpadShortcutDraft)
 
     if (!draftShortcut) {
@@ -446,6 +454,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
       }
 
       setLaunchpadShortcut(normalizedShortcut)
+      setShortcutStatus({ active: normalizedShortcut, unavailable: [] })
       setLaunchpadShortcutDraft(formatShortcutForInput(normalizedShortcut))
       toast.success(
         translate('启动台快捷键已更新为 {shortcut}。', {
@@ -468,6 +477,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
   }
 
   const normalizedDraftShortcut = normalizeShortcutDraftText(launchpadShortcutDraft)
+  const shortcutUnavailable = Boolean(shortcutStatus?.unavailable.length)
   const currentShortcutInputValue = formatShortcutForInput(launchpadShortcut)
   const shortcutDraftChanged =
     normalizedDraftShortcut !== normalizeShortcutDraftText(currentShortcutInputValue)
@@ -685,11 +695,27 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
             )}
           >
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="rounded-full border border-border/80 bg-background px-2.5 py-1">
-                {translate('当前生效：{shortcut}', {
-                  shortcut: formatShortcutForDisplay(launchpadShortcut),
-                })}
-              </span>
+              {shortcutUnavailable && (
+                <span
+                  role="status"
+                  className="min-w-0 break-words text-amber-700 dark:text-amber-300"
+                >
+                  {translate('未生效：{shortcut}', {
+                    shortcut: formatShortcutForDisplay(launchpadShortcut),
+                  })}{' '}
+                  {translate('释放占用后可重新保存原快捷键，或改用其他组合。')}
+                </span>
+              )}
+              {shortcutStatus?.active && (
+                <span className="rounded-full border border-border/80 bg-background px-2.5 py-1">
+                  {translate(
+                    shortcutUnavailable ? '本次使用：{shortcut}' : '当前生效：{shortcut}',
+                    {
+                      shortcut: formatShortcutForDisplay(shortcutStatus.active),
+                    }
+                  )}
+                </span>
+              )}
               {shortcutDraftChanged ? (
                 <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-1 text-amber-700 dark:text-amber-300">
                   {translate('待保存：{shortcut}', {
@@ -734,7 +760,11 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
                 <Button
                   type="button"
                   onClick={() => void handleSaveLaunchpadShortcut()}
-                  disabled={isSavingShortcut || isRecordingShortcut || !shortcutDraftChanged}
+                  disabled={
+                    isSavingShortcut ||
+                    isRecordingShortcut ||
+                    (!shortcutDraftChanged && !shortcutUnavailable)
+                  }
                 >
                   {isSavingShortcut ? translate('保存中...') : translate('保存快捷键')}
                 </Button>

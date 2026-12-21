@@ -8,6 +8,7 @@ import { EN_LAYOUT_LIBRARY_MESSAGES } from './i18n/layoutMessages'
 import { EN_QUICK_IMPORT_MESSAGES } from './i18n/quickImportMessages'
 import { EN_ONBOARDING_MESSAGES } from './i18n/onboardingMessages'
 import { EN_ICON_EDITOR_MESSAGES } from './i18n/iconEditorMessages'
+import { EN_SHORTCUT_MESSAGES } from './i18n/shortcutMessages'
 import { importedFilesMessages } from './i18n/importedFilesMessages'
 import { hiddenIconMessages } from './i18n/hiddenIconMessages'
 
@@ -36,6 +37,7 @@ const EN_MESSAGES: Record<string, string> = {
   ...EN_QUICK_IMPORT_MESSAGES,
   ...EN_ONBOARDING_MESSAGES,
   ...EN_ICON_EDITOR_MESSAGES,
+  ...EN_SHORTCUT_MESSAGES,
   '\u6dfb\u52a0\u56fe\u6807': 'Add icons',
   '\u5bfc\u5165\u5931\u8d25\uff1a{error}': 'Import failed: {error}',
   '\u9009\u62e9\u6587\u4ef6\u5931\u8d25\uff1a{error}': 'Failed to choose files: {error}',

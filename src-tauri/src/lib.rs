@@ -58,7 +58,7 @@ use commands::{
     get_default_imported_files_directory, get_default_launcher_folders, get_desktop_tile_enabled,
     get_drag_preview_icon, get_icon_edit_source, get_icon_manager_items, get_icons,
     get_imported_files_directory, get_launch_on_startup_enabled, get_launcher_catalog,
-    get_layout_payload, get_layout_payloads, get_layout_version,
+    get_launchpad_shortcut_status, get_layout_payload, get_layout_payloads, get_layout_version,
     get_main_window_always_on_top_enabled, get_running_app_states, get_search_preview,
     get_search_result_icons, get_search_runtime_status, get_updater_configuration_status,
     hide_icons, import_app_entries, import_dropped_paths, install_app_update, launch_app,
@@ -69,8 +69,8 @@ use commands::{
     set_imported_files_directory, set_layout_payload, set_layout_payloads,
     set_main_window_always_on_top_enabled, set_main_window_position, set_window_mode,
     show_shell_context_menu, start_main_window_drag, start_search_runtime,
-    sync_window_persistent_state, toggle_window, unhide_icons, update_icon_entry,
-    update_launch_on_startup_enabled, update_launchpad_shortcut,
+    sync_window_persistent_state, take_launchpad_shortcut_notice, toggle_window, unhide_icons,
+    update_icon_entry, update_launch_on_startup_enabled, update_launchpad_shortcut,
 };
 use layout_telemetry::{
     clear_layout_performance, get_layout_performance_summary, record_layout_performance_samples,
@@ -292,6 +292,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_drag_preview_icon,
         get_custom_icon_source,
         optimize_icon_image,
+        get_launchpad_shortcut_status,
+        take_launchpad_shortcut_notice,
         update_launchpad_shortcut,
         close_settings_window,
         sync_window_persistent_state,

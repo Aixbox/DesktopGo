@@ -148,6 +148,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       if (previousTimer) {
         window.clearTimeout(previousTimer)
       }
+      // 需要用户处理的提示由操作按钮、关闭按钮或调用方主动移除。
+      if (duration === 0) {
+        timersRef.current.delete(id)
+        return
+      }
 
       const timeoutId = window.setTimeout(() => {
         dismissToast(id)

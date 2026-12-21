@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getIdentifier, getName, getTauriVersion, getVersion } from '@tauri-apps/api/app'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { translate, useI18n } from '@/lib/i18n'
-import { DEFAULT_LAUNCHPAD_SHORTCUT, getSetting } from '@/lib/settingsStore'
+import { getLaunchpadShortcutStatus } from '@/lib/launchpadShortcut'
 import { Logo, LogoText } from '@/components/Logo'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/toast'
@@ -42,9 +42,7 @@ export function AboutPanel() {
   const [appInfo, setAppInfo] = useState<AboutAppInfo>(ABOUT_APP_INFO_FALLBACK)
   const [copied, setCopied] = useState(false)
   const [launchpadShortcutMeta, setLaunchpadShortcutMeta] = useState(
-    translate('全局快捷键 {shortcut}', {
-      shortcut: formatShortcutForDisplay(DEFAULT_LAUNCHPAD_SHORTCUT),
-    })
+    translate('全局快捷键可自定义')
   )
   const toast = useToast()
 
@@ -95,11 +93,13 @@ export function AboutPanel() {
         })
       })
 
-    void getSetting('launchpadShortcut')
-      .then(shortcut => {
+    void getLaunchpadShortcutStatus()
+      .then(({ active }) => {
         if (disposed) return
         setLaunchpadShortcutMeta(
-          translate('全局快捷键 {shortcut}', { shortcut: formatShortcutForDisplay(shortcut) })
+          active
+            ? translate('全局快捷键 {shortcut}', { shortcut: formatShortcutForDisplay(active) })
+            : translate('启动台快捷键未生效')
         )
       })
       .catch(error => {

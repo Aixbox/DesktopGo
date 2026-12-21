@@ -52,18 +52,20 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   about: 'max-w-[1360px]',
 }
 
-const tabTarget = (navKey: SettingsNavKey) =>
-  navKey === 'ai' ? { navKey, setting: { id: 'ai-model-connection' } } : null
+function tabTarget(tab: string | null) {
+  if (tab === 'launchpad-shortcut') {
+    return { navKey: 'settings' as const, setting: { id: tab } }
+  }
+  return tab === 'ai' ? ({ navKey: tab, setting: { id: 'ai-model-connection' } } as const) : null
+}
 
 export function Settings() {
   const { language } = useI18n()
   const toast = useToast()
-  const initialTab = useMemo(() => {
-    const params = new URLSearchParams(window.location.search)
-    const tab = params.get('tab')
-    return NAV_ITEMS.find(item => item.key === tab)?.key ?? 'settings'
-  }, [])
-  const [activeNav, setActiveNav] = useState(initialTab)
+  const initialTab = useMemo(() => new URLSearchParams(window.location.search).get('tab'), [])
+  const [activeNav, setActiveNav] = useState<SettingsNavKey>(
+    () => NAV_ITEMS.find(item => item.key === initialTab)?.key ?? 'settings'
+  )
   const [selectedSetting, setSelectedSetting] = useState<{
     navKey: SettingsNavKey
     setting: { id: string; fallbackId?: string }
@@ -93,9 +95,10 @@ export function Settings() {
 
   useEffect(() => {
     const unlisten = getCurrentWindow().listen<string>('desktopgo:settings-tab', event => {
-      const tab = NAV_ITEMS.find(item => item.key === event.payload)?.key
+      const target = tabTarget(event.payload)
+      const tab = target?.navKey ?? NAV_ITEMS.find(item => item.key === event.payload)?.key
       if (!tab) return
-      setSelectedSetting(tabTarget(tab))
+      setSelectedSetting(target)
       setActiveNav(tab)
     })
     return () => {
