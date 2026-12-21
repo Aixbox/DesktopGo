@@ -32,7 +32,7 @@ const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'framer-motion': {
     AnimatePresence: 'presence',
-    motion: { div: 'div' },
+    motion: { div: 'div', span: 'motion-span', button: 'motion-button' },
     useIsPresent: () => folderPresent,
     useReducedMotion: () => reducedMotion,
   },
@@ -500,6 +500,84 @@ test('the title moves by position while the close control flies to its own desti
   assert.equal(scroll.props.layoutScroll, true)
   assert.match(scroll.props.className, /overflow-x-hidden/)
 })
+
+for (const action of ['Enter', 'Escape', 'blur']) {
+  test(`folder rename via ${action} keeps the shared header in place until close`, context => {
+    const View = loadView('FolderModalView')
+    const props = folderModalProps()
+    const folder = props.openFolder
+    const renames = []
+    props.onRenameFolder = (id, name) => {
+      renames.push({ id, name })
+      props.openFolder = { ...folder, name }
+    }
+    props.onClose = () => {
+      props.openFolder = null
+    }
+
+    const hooks = []
+    let hookIndex = 0
+    context.mock.method(react, 'useRef', initial => {
+      hooks[hookIndex] ??= { current: initial }
+      return hooks[hookIndex++]
+    })
+    context.mock.method(react, 'useState', initial => {
+      hooks[hookIndex] ??= { value: initial }
+      const state = hooks[hookIndex++]
+      const setState = value => {
+        state.value = value
+      }
+      return [state.value, setState]
+    })
+    const render = () => {
+      hookIndex = 0
+      const view = View(props)
+      const modal = view.props.children[1].props.children
+      if (!props.openFolder) return modal
+      assert.equal(modal.key, folder.id)
+      const tree = nodes(view)
+      const dialog = tree.find(node => node.props.role === 'dialog')
+      const [header, close] = dialog.props.children[0].props.children
+      assert.equal(header.type, 'motion-span')
+      assert.equal(header.key, null)
+      assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId(folder.id))
+      assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
+      const shell = tree.find(node => node.props.className?.includes('launchpad-folder-shell'))
+      assert.equal(shell.props.layoutId, visualPolicy.getFolderSharedLayoutId(folder.id))
+      return { control: header.props.children, close }
+    }
+
+    props.openFolder = null
+    assert.equal(render(), null)
+    props.openFolder = folder
+    render().control.props.onClick()
+    const input = render().control
+    assert.equal(input.type, 'input')
+    assert.equal(input.props.value, folder.name)
+    input.props.onChange({ target: { value: '  Utilities  ' } })
+    const draft = render().control
+    assert.equal(draft.props.value, '  Utilities  ')
+    if (action !== 'blur') {
+      const event = { key: action, nativeEvent: {}, preventDefault: noop, stopPropagation: noop }
+      if (action === 'Enter') {
+        draft.props.onKeyDown({ ...event, nativeEvent: { isComposing: true } })
+        assert.equal(render().control.type, 'input')
+        assert.deepEqual(renames, [])
+      }
+      const stop = context.mock.method(event, 'stopPropagation')
+      draft.props.onKeyDown(event)
+      assert.equal(stop.mock.callCount(), 1)
+      assert.equal(render().control.type, 'button')
+    }
+    draft.props.onBlur()
+    const { control, close } = render()
+    const cancelled = action === 'Escape'
+    assert.deepEqual(renames, cancelled ? [] : [{ id: folder.id, name: 'Utilities' }])
+    assert.equal(control.props.children, cancelled ? folder.name : 'Utilities')
+    close.props.onClick({ stopPropagation: noop })
+    assert.equal(render(), null)
+  })
+}
 
 test('old panel cleanup cannot clear a newer panel ref during parallel folder transitions', () => {
   const View = loadView('FolderModalView')
