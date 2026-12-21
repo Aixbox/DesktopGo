@@ -12,13 +12,19 @@ interface CliStatus {
   current: boolean
 }
 
+const command = globalThis.window?.__DESKTOPGO_DEFAULTS__?.cli ?? 'desktopgo-cli'
+const product = command === 'desktopgo-cli' ? 'DesktopGo' : 'DesktopGo Test'
+const cliLabel = `${product} CLI`
+
 export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) {
   const [status, setStatus] = useState<CliStatus>()
   const [pending, setPending] = useState(true)
   const [error, setError] = useState('')
   const prompt = translate(
-    '使用 DesktopGo CLI 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。'
+    '使用 {cli} 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。',
+    { cli: command === 'desktopgo-cli' ? cliLabel : `${cliLabel} (${command})` }
   )
+  const runHint = translate('保持 {product} 运行，在新终端中执行', { product })
   const { copied, copy } = useCopyText(prompt)
   useEffect(() => {
     let active = true
@@ -71,16 +77,16 @@ export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) 
     return (
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-medium">DesktopGo CLI</h2>
+          <h2 className="text-sm font-medium">{cliLabel}</h2>
           {installButton}
         </div>
         <p role="status" className="text-xs leading-5 text-muted-foreground">
           {status?.current
-            ? translate('保持 DesktopGo 运行，在新终端中执行')
+            ? runHint
             : translate(
                 '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。'
               )}
-          {status?.current && <code className="ml-1 select-text">desktopgo-cli --help</code>}
+          {status?.current && <code className="ml-1 select-text">{command} --help</code>}
         </p>
         {error && (
           <p role="alert" className="break-all text-xs text-destructive">
@@ -94,7 +100,7 @@ export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) 
   return (
     <SettingCard
       settingId="ai-cli"
-      label="DesktopGo CLI"
+      label={cliLabel}
       desc={translate(
         '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。'
       )}
@@ -104,8 +110,8 @@ export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) 
           <p className="select-text break-all text-xs text-muted-foreground">{status?.path}</p>
           {status?.current && (
             <>
-              <p className="text-xs">{translate('保持 DesktopGo 运行，在新终端中执行')}</p>
-              <code className="select-text text-xs">desktopgo-cli --help</code>
+              <p className="text-xs">{runHint}</p>
+              <code className="select-text text-xs">{command} --help</code>
             </>
           )}
           {error && (

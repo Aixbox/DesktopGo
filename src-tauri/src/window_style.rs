@@ -242,11 +242,14 @@ pub(crate) fn build_window_bootstrap_script(
     include_window_style: bool,
 ) -> String {
     let theme_mode = read_saved_theme_mode(app).unwrap_or("system");
+    let crate::edition::Edition { shortcut, cli } =
+        crate::edition::for_product(&app.package_info().name);
     let _ = include_window_style;
 
     format!(
         r#"
 (() => {{
+  window.__DESKTOPGO_DEFAULTS__ = {{ shortcut: {shortcut:?}, cli: {cli:?} }};
   const root = document.documentElement;
   if (!root) return;
   const themeMode = {theme_mode:?};

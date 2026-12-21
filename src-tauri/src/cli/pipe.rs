@@ -90,16 +90,27 @@ mod tests {
 
     #[test]
     fn embedded_cli_exchanges_utf8_json_and_returns_a_failure_exit_code() {
+        check_cli("DesktopGo", "desktopgo-cli");
+        check_cli("DesktopGo Test", "desktopgo-test-cli");
+    }
+
+    fn check_cli(product: &str, command: &str) {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let dir = std::env::temp_dir().join(format!("desktopgo-cli-test-{id}"));
         std::fs::create_dir(&dir).unwrap();
-        let binary = dir.join("desktopgo-cli.exe");
+        let installed = super::super::install::executable(product).unwrap();
+        assert!(installed.ends_with(format!(r"{product}\bin\{command}.exe")));
+        let binary = dir.join(installed.file_name().unwrap());
         let discovery = dir.join("cli.pipe");
         std::fs::write(
             &binary,
             include_bytes!(concat!(env!("OUT_DIR"), "/desktopgo-cli.exe")),
         )
         .unwrap();
+        let help = Command::new(&binary).arg("--help").output().unwrap();
+        let text = String::from_utf8(help.stdout).unwrap();
+        assert!(text.contains(&format!("requires {product} running")));
+        assert!(text.contains(&format!("{command} layout get")));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

@@ -45,6 +45,25 @@ after(() => {
   delete globalThis[storeKey]
 })
 
+test('first launch and reset use the shortcut from the current installer', async t => {
+  const saved = new Map()
+  globalThis[storeKey] = {
+    get: key => saved.get(key),
+    set: (key, value) => saved.set(key, value),
+    keys: () => [...saved.keys()],
+  }
+  t.after(() => delete globalThis.window)
+  for (const shortcut of ['Ctrl+Space', 'Ctrl+Alt+Space']) {
+    saved.clear()
+    globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut } }
+    const settings = await import(`./settingsStore.ts?shortcut=${shortcut}`)
+    assert.equal(await settings.getSetting('onboardingPending'), true)
+    assert.equal(await settings.getSetting('launchpadShortcut'), shortcut)
+    assert.equal(settings.DEFAULT_LAUNCHPAD_SHORTCUT, shortcut)
+    assert.equal(saved.get('launchpadShortcut'), shortcut)
+  }
+})
+
 test('onboarding survives installer defaults and interrupted setup, but skips upgrades', async () => {
   const saved = new Map([
     ['language', 'en'],

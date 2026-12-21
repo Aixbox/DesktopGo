@@ -18,6 +18,15 @@ dialog.
 `pnpm nsis:template:check` verifies the pinned CLI version, upstream hash, patch anchors, and
 generated output. Every Tauri build runs this check through `beforeBuildCommand`.
 
+## Running both editions
+
+DesktopGo Test uses `Ctrl+Alt+Space` to open the launchpad. The main window and the settings
+window receive the same default from Rust at startup. DesktopGo uses `Ctrl+Space`.
+
+After installing the CLI in each edition's settings, open a new terminal. Run
+`desktopgo-test-cli layout get` for DesktopGo Test and `desktopgo-cli layout get` for DesktopGo.
+Each command reads the `cli.pipe` next to its own executable in `%LOCALAPPDATA%\<productName>\bin`.
+
 ## Updating Tauri
 
 1. Pin the new `@tauri-apps/cli` version in `package.json` and update `pnpm-lock.yaml`.

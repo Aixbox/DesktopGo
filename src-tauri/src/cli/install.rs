@@ -11,8 +11,13 @@ use winreg::{RegKey, RegValue};
 const BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktopgo-cli.exe"));
 
 pub(super) fn executable(product: &str) -> io::Result<PathBuf> {
+    let command = crate::edition::for_product(product).cli;
     dirs::data_local_dir()
-        .map(|base| base.join(product).join("bin").join("desktopgo-cli.exe"))
+        .map(|base| {
+            base.join(product)
+                .join("bin")
+                .join(format!("{command}.exe"))
+        })
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 

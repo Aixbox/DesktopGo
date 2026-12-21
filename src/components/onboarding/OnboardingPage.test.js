@@ -56,7 +56,7 @@ function visit(node, elements) {
   return text
 }
 
-function mountGuide(finish = async () => {}) {
+function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
   const states = []
   let slot = 0
   const saves = []
@@ -73,7 +73,7 @@ function mountGuide(finish = async () => {}) {
     '@/lib/appearance': { applyAppearance() {} },
     '@/lib/theme': { applyTheme() {} },
     '@/lib/importedFilesDirectory': { chooseImportedFilesDirectory: async () => 'D:/Shortcuts' },
-    '@/lib/settingsStore': { DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Space' },
+    '@/lib/settingsStore': { DEFAULT_LAUNCHPAD_SHORTCUT: defaultShortcut },
     '@/components/settings/AppearancePresetPicker': {
       AppearancePresetPicker: 'presets',
       AppearanceBackdrop: 'wallpaper',
@@ -280,6 +280,13 @@ test('recording captures a key combination, Escape cancels recording, and restor
   assert.equal(input().value, 'Ctrl+KeyK')
   click('恢复默认')
   assert.equal(input().value, 'Ctrl+Space')
+})
+
+test('DesktopGo Test restores its own launchpad shortcut in onboarding', () => {
+  const { render, click } = mountGuide(undefined, 'Ctrl+Alt+Space')
+  click('快捷键')
+  click('恢复默认')
+  assert.equal(render().find(item => item.type === 'input').value, 'Ctrl+Alt+Space')
 })
 
 function setupStore(failAt) {
