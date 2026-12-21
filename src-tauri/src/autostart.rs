@@ -14,9 +14,6 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVAL_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 #[cfg(not(debug_assertions))]
-const PRODUCT_KEY: &str = r"Software\Aixbox\DesktopGo";
-const RUN_VALUE: &str = "DesktopGo";
-#[cfg(not(debug_assertions))]
 const DISABLED_VALUE: &str = "AutoStartDisabled";
 #[cfg(not(debug_assertions))]
 static PREF_UPDATES: Mutex<()> = Mutex::new(());
@@ -40,8 +37,13 @@ fn read<T>(key: &str, get: impl FnOnce(RegKey) -> io::Result<T>) -> io::Result<O
         .map(Option::flatten)
 }
 
-fn registered_command() -> io::Result<Option<String>> {
-    read(RUN_KEY, |key| key.get_value(RUN_VALUE))
+#[cfg(not(debug_assertions))]
+fn product_key(product: &str) -> String {
+    format!(r"Software\Aixbox\{product}")
+}
+
+fn registered_command(product: &str) -> io::Result<Option<String>> {
+    read(RUN_KEY, |key| key.get_value(product))
 }
 
 fn is_release_command(command: &str) -> bool {
@@ -61,34 +63,34 @@ fn approval_allows_startup(value: Option<&[u8]>) -> bool {
     }
 }
 
-fn windows_allows_startup() -> io::Result<bool> {
-    let approval = read(APPROVAL_KEY, |key| key.get_raw_value(RUN_VALUE))?;
+fn windows_allows_startup(product: &str) -> io::Result<bool> {
+    let approval = read(APPROVAL_KEY, |key| key.get_raw_value(product))?;
     Ok(approval_allows_startup(
         approval.as_ref().map(|value| value.bytes.as_slice()),
     ))
 }
 
-pub(crate) fn is_enabled() -> Result<bool, String> {
+pub(crate) fn is_enabled(product: &str) -> Result<bool, String> {
     (|| {
-        Ok(registered_command()?
+        Ok(registered_command(product)?
             .as_deref()
             .is_some_and(is_release_command)
-            && windows_allows_startup()?)
+            && windows_allows_startup(product)?)
     })()
     .map_err(|error: io::Error| format!("无法读取 Windows 开机自启状态：{error}"))
 }
 
-fn delete_run_entry() -> io::Result<()> {
+fn delete_run_entry(product: &str) -> io::Result<()> {
     if let Some(run) = optional(user_registry().open_subkey_with_flags(RUN_KEY, KEY_SET_VALUE))? {
-        optional(run.delete_value(RUN_VALUE))?;
+        optional(run.delete_value(product))?;
     }
     Ok(())
 }
 
 #[cfg(debug_assertions)]
-pub(crate) fn remove_debug_registration() -> io::Result<()> {
-    if registered_command()?.is_some_and(|command| !is_release_command(&command)) {
-        delete_run_entry()?;
+pub(crate) fn remove_debug_registration(product: &str) -> io::Result<()> {
+    if registered_command(product)?.is_some_and(|command| !is_release_command(&command)) {
+        delete_run_entry(product)?;
     }
     Ok(())
 }
@@ -103,10 +105,10 @@ fn launch_command(executable: &Path) -> String {
 }
 
 #[cfg(not(debug_assertions))]
-fn write_run_entry() -> io::Result<()> {
+fn write_run_entry(product: &str) -> io::Result<()> {
     let command = launch_command(&std::env::current_exe()?);
     let (key, _) = user_registry().create_subkey(RUN_KEY)?;
-    key.set_value(RUN_VALUE, &command)
+    key.set_value(product, &command)
 }
 
 #[cfg(not(debug_assertions))]
@@ -118,23 +120,23 @@ fn restore_preference(key: &RegKey, previous: Option<RegValue>) -> io::Result<()
 }
 
 #[cfg(not(debug_assertions))]
-pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
+pub(crate) fn set_enabled(product: &str, enabled: bool) -> Result<(), String> {
     let _update = PREF_UPDATES.lock().map_err(|e| e.to_string())?;
-    write_preference(enabled)
+    write_preference(product, enabled)
 }
 
 #[cfg(not(debug_assertions))]
-fn write_preference(enabled: bool) -> Result<(), String> {
+fn write_preference(product: &str, enabled: bool) -> Result<(), String> {
     let (key, _) = user_registry()
-        .create_subkey(PRODUCT_KEY)
+        .create_subkey(product_key(product))
         .map_err(|e| e.to_string())?;
     let previous = optional(key.get_raw_value(DISABLED_VALUE)).map_err(|e| e.to_string())?;
     key.set_value(DISABLED_VALUE, &u32::from(!enabled))
         .map_err(|e| e.to_string())?;
     let result = if enabled {
-        write_run_entry()
+        write_run_entry(product)
     } else {
-        delete_run_entry()
+        delete_run_entry(product)
     };
     if let Err(error) = result {
         return match restore_preference(&key, previous) {
@@ -151,14 +153,15 @@ fn write_preference(enabled: bool) -> Result<(), String> {
 /// Import only a legacy opt-out. A missing Run entry and Windows' approval stay intact.
 #[cfg(not(debug_assertions))]
 pub(crate) fn migrate_legacy_opt_out(
+    product: &str,
     read_saved: impl FnOnce() -> Option<bool>,
 ) -> Result<(), String> {
     let _update = PREF_UPDATES.lock().map_err(|e| e.to_string())?;
-    let preference =
-        read(PRODUCT_KEY, |key| key.get_value(DISABLED_VALUE)).map_err(|e| e.to_string())?;
+    let preference = read(&product_key(product), |key| key.get_value(DISABLED_VALUE))
+        .map_err(|e| e.to_string())?;
     match opt_out_action(preference, read_saved) {
-        OptOutAction::Import => write_preference(false),
-        OptOutAction::RemoveEntry => delete_run_entry().map_err(|e| e.to_string()),
+        OptOutAction::Import => write_preference(product, false),
+        OptOutAction::RemoveEntry => delete_run_entry(product).map_err(|e| e.to_string()),
         OptOutAction::Keep => Ok(()),
     }
 }

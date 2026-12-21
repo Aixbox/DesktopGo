@@ -16,7 +16,7 @@ pub struct CliListener {
 #[cfg(windows)]
 pub fn start(app: &tauri::AppHandle) {
     use std::sync::atomic::Ordering;
-    if !install::executable().is_ok_and(|path| path.is_file())
+    if !install::executable(&app.package_info().name).is_ok_and(|path| path.is_file())
         || app
             .state::<CliListener>()
             .running
@@ -43,10 +43,12 @@ pub async fn cli_status(window: tauri::Window, install: bool) -> Reply {
     }
     #[cfg(windows)]
     {
-        let status = tauri::async_runtime::spawn_blocking(move || install::status(install))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())?;
+        let product = window.app_handle().package_info().name.clone();
+        let status =
+            tauri::async_runtime::spawn_blocking(move || install::status(&product, install))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
         start(window.app_handle());
         Ok(serde_json::json!(status))
     }

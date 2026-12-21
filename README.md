@@ -220,6 +220,7 @@ pnpm tauri dev
 - `pnpm build`：构建前端产物到 `dist/`
 - `pnpm tauri build`：构建桌面安装包
 - `pnpm build:installer`：只构建 NSIS 安装包（含简体中文与英文资源），本地构建不产出更新签名产物，因此不需要 `TAURI_SIGNING_PRIVATE_KEY`
+- 用 `pnpm build:installer:test` 构建可与正式版并存的 DesktopGo Test。安装包输出到 `src-tauri/target/installer-test/release/bundle/nsis/`，测试版默认安装到 `%LOCALAPPDATA%\DesktopGo Test`，关闭正式版更新源。
 - `pnpm test`：运行仓库内前端脚本测试
 - `pnpm lint` / `pnpm lint:fix`：执行 ESLint（`:fix` 自动修复）
 - `pnpm format` / `pnpm format:check`：Prettier 格式化 / 校验

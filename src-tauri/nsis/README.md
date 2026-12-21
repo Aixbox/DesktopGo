@@ -9,9 +9,10 @@ dialog.
 - `installer.nsi.upstream` is an unmodified copy of Tauri's upstream template. Its exact source,
   CLI version, and normalized SHA-256 are recorded in `installer-template-source.json`.
 - `installer.nsi` is generated from the upstream copy. Do not edit it manually.
-- `installer-hooks.nsh` owns DesktopGo-specific behavior. The generated template only exposes
-  the language initialization, custom-page placement, and finish-page auto-start hooks used by
-  this file.
+- `installer-hooks.nsh` handles language selection, the Everything and auto-start options, and
+  the directory check that protects DesktopGo when installing or uninstalling DesktopGo Test.
+- NSIS upgrades skip the maintenance page and overwrite the existing installation. Same-version
+  maintenance, downgrade handling, and WiX migration use Tauri's original paths.
 - `scripts/sync-nsis-template.mjs` is the only place that describes allowed template changes.
 
 `pnpm nsis:template:check` verifies the pinned CLI version, upstream hash, patch anchors, and

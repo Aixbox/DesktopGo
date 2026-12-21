@@ -41,12 +41,16 @@ fn read_legacy_preference(app: &tauri::AppHandle) -> Option<bool> {
 }
 
 fn initialize_launch_on_startup(_app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    let product = &_app.package_info().name;
     #[cfg(all(windows, not(debug_assertions)))]
-    if let Err(error) = crate::autostart::migrate_legacy_opt_out(|| read_legacy_preference(_app)) {
+    if let Err(error) =
+        crate::autostart::migrate_legacy_opt_out(product, || read_legacy_preference(_app))
+    {
         log::warn!("Failed to migrate launch-on-startup preference: {error}");
     }
     #[cfg(all(windows, debug_assertions))]
-    if let Err(error) = crate::autostart::remove_debug_registration() {
+    if let Err(error) = crate::autostart::remove_debug_registration(product) {
         log::warn!("Failed to remove debug launch-on-startup registration: {error}");
     }
 }
@@ -64,7 +68,7 @@ fn cache_preference(app: &tauri::AppHandle, enabled: bool) -> Result<(), String>
 
 pub(crate) fn read_launch_on_startup_enabled(_app: &tauri::AppHandle) -> Result<bool, String> {
     #[cfg(windows)]
-    return crate::autostart::is_enabled();
+    return crate::autostart::is_enabled(&_app.package_info().name);
     #[cfg(not(windows))]
     Ok(false)
 }
@@ -81,12 +85,12 @@ pub(crate) fn set_launch_on_startup_enabled(
     #[cfg(not(all(windows, debug_assertions)))]
     {
         #[cfg(windows)]
-        crate::autostart::set_enabled(enabled)?;
+        crate::autostart::set_enabled(&app.package_info().name, enabled)?;
         if let Err(error) = cache_preference(app, enabled) {
             log::warn!("Failed to cache launch-on-startup preference: {error}");
         }
         #[cfg(windows)]
-        if enabled && !crate::autostart::is_enabled()? {
+        if enabled && !read_launch_on_startup_enabled(app)? {
             return Err("Windows 已禁用 DesktopGo 自启，请在 Windows 的“启动应用”中启用。".into());
         }
         Ok(enabled)
