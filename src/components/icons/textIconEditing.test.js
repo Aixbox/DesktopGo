@@ -24,15 +24,10 @@ function load(file, modules) {
   return exports
 }
 
-test('text edits and color switches regenerate artwork; restoring current resets the original color and crop', () => {
+function createTextDraftRenderer(draft = null) {
   const cells = []
   let cursor = 0
-  const initial = {
-    ...dialogState.createAddIconDialogInitialState(null),
-    iconText: '原图',
-    iconTextColor: 'white',
-    editedTextIconPreview: 'original-crop',
-  }
+  const initial = dialogState.createAddIconDialogInitialState(draft)
   const { useTextIconDraft } = load('./useTextIconDraft.ts', {
     react: {
       useState: initial => {
@@ -57,10 +52,65 @@ test('text edits and color switches regenerate artwork; restoring current resets
     },
     './addIconDialogState': dialogState,
   })
-  const render = () => {
+  return (effectiveName = '') => {
     cursor = 0
-    return useTextIconDraft(initial)
+    return useTextIconDraft(initial, effectiveName)
   }
+}
+
+const original = {
+  displayName: '原图',
+  targetPath: 'C:/Test/original.exe',
+  launchArguments: '',
+  workingDirectory: '',
+  customIconPath: '',
+  iconSource: 'text',
+  iconText: '原图',
+  iconTextColor: 'white',
+  iconArtworkBase64: 'original-crop',
+}
+
+test('automatic text follows the effective name, including after a crop or color change', () => {
+  const render = createTextDraftRenderer()
+  assert.equal(render().iconText, 'D')
+  assert.equal(render('  中文🔎资料库应用  ').iconText, '中文🔎资料库')
+  assert.equal(render('Editor').textIconPreview, 'Editor/none/black')
+  render('Editor').setEditedTextIconPreview('crop')
+  assert.equal(render('Editor Pro').textIconPreview, 'crop')
+  assert.equal(render('example.org').textIconPreview, 'exampl/none/black')
+  render('example.org').changeTextColor('white')
+  assert.equal(render('网页标题').textIconPreview, '网页标题/none/white')
+  assert.equal(render('网页标题').iconTextCustomized, false)
+})
+
+test('manual text, even when cleared or identical to a default, takes precedence until reset', () => {
+  const render = createTextDraftRenderer()
+  render('Domain').changeText('')
+  assert.equal(render('异步网页标题').iconText, '')
+  assert.equal(render('异步网页标题').iconTextCustomized, true)
+  render('异步网页标题').changeText('D')
+  assert.equal(render('New').iconText, 'D')
+  render('New').changeText('New')
+  assert.equal(render('Next').iconText, 'New')
+  render('Next').reset()
+  assert.equal(render('Next').iconText, 'Next')
+})
+
+test('reopening preserves saved text including blanks and only relinks automatic drafts', () => {
+  for (const iconText of ['', 'D', '原图']) {
+    const render = createTextDraftRenderer({ ...original, iconText, currentIconBase64: 'current' })
+    assert.equal(render('新名称').iconText, iconText)
+    assert.equal(render('新名称').textIconPreview, 'original-crop')
+  }
+  const render = createTextDraftRenderer({ ...original, iconTextCustomized: false })
+  assert.equal(render('原图').textIconPreview, 'original-crop')
+  assert.equal(render('重命名').textIconPreview, '重命名/none/white')
+  const target = createTextDraftRenderer({ ...original, iconSource: 'target', iconText: '' })
+  assert.equal(target('拖入目标').iconText, '拖入目标')
+})
+
+test('text edits and color switches regenerate artwork; restoring current resets the original color and crop', () => {
+  const render = createTextDraftRenderer(original)
   assert.equal(render().textIconPreview, 'original-crop')
   render().changeTextColor('black')
   assert.equal(render().textIconPreview, '原图/none/black')
