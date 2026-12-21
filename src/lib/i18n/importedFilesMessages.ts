@@ -1,4 +1,14 @@
 export const importedFilesMessages = {
+  打开图标所在位置: 'Open icon location',
+  粘贴: 'Paste',
+  '剪贴板正忙，请稍后重试。': 'The clipboard is busy. Try again in a moment.',
+  '图标对应的文件或文件夹不可用。': 'The file or folder for this icon is unavailable.',
+  '复制文件失败。': 'Could not copy the file or folder.',
+  '打开图标所在位置失败。': 'Could not open the icon location.',
+  '剪贴板中没有可粘贴的文件或文件夹。': 'There are no files or folders to paste.',
+  '粘贴失败，请检查文件后重试。': 'Could not paste. Check the files and try again.',
+  '已导入，但启动台刷新失败，请重新打开启动台。':
+    'Import completed. Reopen Launchpad to refresh the icons.',
   拖入导入: 'Drag and drop imports',
   拖入时移动源文件: 'Move source files on drop',
   '开启后，拖入时移动源文件，也可将图标拖出启动台。拖到桌面或资源管理器时移动文件，拖到微信、QQ 等应用时复制文件。':

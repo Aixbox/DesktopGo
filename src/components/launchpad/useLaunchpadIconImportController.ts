@@ -165,20 +165,55 @@ export function useLaunchpadIconImportController({
     }
   }, [clearIconEditRequest, customNames, editRequestedIcon])
 
+  const refreshAndPlace = useCallback(
+    async (previousKeys: Set<string>, targetGroupId?: string) => {
+      await fetchIcons()
+      const state = useIconStore.getState()
+      const newKeys = state.icons.map(buildIconSelectionKey).filter(key => !previousKeys.has(key))
+      requestImportPlacement(newKeys, targetGroupId)
+      return !state.error
+    },
+    [fetchIcons, requestImportPlacement]
+  )
+
   const handleIconCreated = useCallback(async () => {
     setIsImportingDrop(true)
     try {
-      await fetchIcons()
-      const nextIcons = useIconStore.getState().icons
-      const importedIconKeys = nextIcons
-        .map(icon => buildIconSelectionKey(icon))
-        .filter(key => !pendingAddIconKeySetRef.current.has(key))
-      requestImportPlacement(importedIconKeys, pendingAddTargetGroupIdRef.current)
+      await refreshAndPlace(pendingAddIconKeySetRef.current, pendingAddTargetGroupIdRef.current)
     } finally {
       pendingAddTargetGroupIdRef.current = undefined
       setIsImportingDrop(false)
     }
-  }, [fetchIcons, requestImportPlacement])
+  }, [refreshAndPlace])
+
+  const handlePasteFiles = useCallback(async () => {
+    if (isImportingDrop || addIconDialogOpen || pendingDropDrafts.length > 0) return
+    setIsImportingDrop(true)
+    const options = { key: 'launchpad-paste', title: translate('粘贴') }
+    try {
+      const previousKeys = new Set(icons.map(buildIconSelectionKey))
+      const result = await invoke<ImportDroppedPathsResult>('paste_icon_files')
+      if (result.imported_count > 0) {
+        if (!(await refreshAndPlace(previousKeys))) {
+          toast.error(translate('已导入，但启动台刷新失败，请重新打开启动台。'), options)
+          return
+        }
+      } else if (!result.invalid_count && !result.duplicate_count) {
+        toast.info(translate('剪贴板中没有可粘贴的文件或文件夹。'), options)
+        return
+      }
+      const message = importSummary(result)
+      if (result.invalid_count > 0) toast.error(message, options)
+      else if (result.imported_count > 0) toast.success(message, options)
+      else toast.info(message, options)
+    } catch (error) {
+      const message =
+        error === 'clipboard_busy' ? '剪贴板正忙，请稍后重试。' : '粘贴失败，请检查文件后重试。'
+      toast.error(translate(message), options)
+    } finally {
+      setIsImportingDrop(false)
+    }
+  }, [addIconDialogOpen, icons, isImportingDrop, pendingDropDrafts.length, refreshAndPlace, toast])
 
   /** 右键「新建」：在桌面创建真实文件/文件夹，并作为新图标接入当前布局。 */
   const handleCreateNewFile = useCallback(
@@ -482,14 +517,7 @@ export function useLaunchpadIconImportController({
           .filter(key => !previousIconKeySet.has(key))
         requestImportPlacement(importedIconKeys)
       }
-      const message = translate(
-        '导入完成：新增 {imported} 项，重复 {duplicate} 项，无效 {invalid} 项。',
-        {
-          imported: result.imported_count,
-          duplicate: result.duplicate_count,
-          invalid: result.invalid_count,
-        }
-      )
+      const message = importSummary(result)
       const options = {
         key: 'launchpad-import-drop',
         title: translate('启动台'),
@@ -641,6 +669,7 @@ export function useLaunchpadIconImportController({
     handleConfirmDroppedImport,
     handleEditDroppedDraft,
     handleCreateNewFile,
+    handlePasteFiles,
     handleIconCreated,
     handleSaveDroppedDraft,
     handleSaveIconEdit,
@@ -662,6 +691,14 @@ export function useLaunchpadIconImportController({
 }
 
 export type LaunchpadIconImportController = ReturnType<typeof useLaunchpadIconImportController>
+
+function importSummary(result: ImportDroppedPathsResult) {
+  return translate('导入完成：新增 {imported} 项，重复 {duplicate} 项，无效 {invalid} 项。', {
+    imported: result.imported_count,
+    duplicate: result.duplicate_count,
+    invalid: result.invalid_count,
+  })
+}
 
 function isSpecialShellPath(path: string) {
   const trimmed = path.trim()

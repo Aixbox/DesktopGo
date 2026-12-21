@@ -189,7 +189,7 @@ pub(crate) struct IconSnapshot {
     pub(crate) icons: Vec<SnapshotIconItem>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateIconEntryInput {
     pub display_name: String,

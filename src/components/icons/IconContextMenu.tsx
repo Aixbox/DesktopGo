@@ -1,11 +1,13 @@
 import { type ReactElement, type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react'
-import { EyeOff, FolderCog, Pencil, Play, Trash2 } from 'lucide-react'
+import { invoke } from '@tauri-apps/api/core'
+import { Copy, EyeOff, FolderCog, FolderOpen, Pencil, Play, Trash2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { shouldOpenCustomIconContextMenu } from '@/lib/iconContextMenu'
 import { getSetting } from '@/lib/settingsStore'
 import { useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
 import { MenuItem, MenuSeparator, MenuShortcut } from '@/components/ui/menu'
+import { useToast } from '@/components/ui/toast'
 import { FocusedItemMenu } from './FocusedItemMenu'
 import { IconDragOutMenuItem } from './IconDragOutMenuItem'
 import { useIconDragOutEnabled } from './useIconDragOutEnabled'
@@ -82,6 +84,12 @@ function IconMenuActions({
     showShellContextMenu,
   } = useIconStore()
   const isInvalid = !!invalidIcons?.[icon.id]
+  const toast = useToast()
+  const fileActionsDisabled =
+    isInvalid ||
+    icon.item_type === 'website' ||
+    icon.item_type === 'special' ||
+    !/^(?:\\\\\?\\)?[a-z]:[\\/].+/i.test(icon.shell_path || icon.path)
   const dragOutEnabled = useIconDragOutEnabled()
 
   // 菜单打开时读取文件操作设置，刷新删除文案。
@@ -102,6 +110,18 @@ function IconMenuActions({
   const openSystemMenu = () => {
     if (isInvalid) return
     void showShellContextMenu(icon)
+  }
+
+  const handleFileAction = async (action: 'copy' | 'reveal') => {
+    if (fileActionsDisabled) return
+    try {
+      await invoke('icon_file_action', { id: icon.id, action })
+      if (action === 'copy') toast.success(translate('已复制'))
+    } catch (error) {
+      if (error === 'clipboard_busy') toast.error(translate('剪贴板正忙，请稍后重试。'))
+      else if (error === 'unavailable') toast.error(translate('图标对应的文件或文件夹不可用。'))
+      else toast.error(translate(action === 'copy' ? '复制文件失败。' : '打开图标所在位置失败。'))
+    }
   }
 
   const handleDelete = () => {
@@ -129,6 +149,22 @@ function IconMenuActions({
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={handleOpen} disabled={isInvalid}>
         <Play className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         <span>{translate(isInvalid ? '目标不可用' : '打开')}</span>
+      </MenuItem>
+      <MenuItem
+        className="gap-2 px-2.5 py-2"
+        onSelect={() => void handleFileAction('reveal')}
+        disabled={fileActionsDisabled}
+      >
+        <FolderOpen className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        <span>{translate('打开图标所在位置')}</span>
+      </MenuItem>
+      <MenuItem
+        className="gap-2 px-2.5 py-2"
+        onSelect={() => void handleFileAction('copy')}
+        disabled={fileActionsDisabled}
+      >
+        <Copy className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+        <span>{translate('复制')}</span>
       </MenuItem>
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={() => requestIconEdit(icon)}>
         <Pencil className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

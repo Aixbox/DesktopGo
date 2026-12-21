@@ -1,6 +1,33 @@
 use std::path::Path;
 
 use crate::icons::models::SnapshotIconItem;
+use crate::imported_files::validate_local_path;
+
+pub(crate) fn icon_file_path(app: &tauri::AppHandle, id: &str) -> Result<String, String> {
+    let entry_dir = super::storage::snapshot_base_dir(app)?.join("icon-library-entries");
+    let icons = super::operations::visible_icon_entries(app)?;
+    icons
+        .iter()
+        .find(|item| item.id == id)
+        .and_then(|item| local_shell_entry(item, &entry_dir))
+        .map(str::to_owned)
+        .ok_or_else(|| "unavailable".into())
+}
+
+fn local_shell_entry<'a>(item: &'a SnapshotIconItem, entry_dir: &Path) -> Option<&'a str> {
+    if matches!(item.item_type.as_str(), "website" | "special") {
+        return None;
+    }
+    let value = shell_entry_path(item, entry_dir);
+    let path = Path::new(value);
+    validate_local_path(path).ok()?;
+    path.file_name()?;
+    if super::view::invalid_icon_reason(item).is_some() {
+        return None;
+    }
+    let metadata = path.metadata().ok()?;
+    (metadata.is_file() || metadata.is_dir()).then_some(value)
+}
 
 /// Documents (including .url files) are wrapped in private .lnk entries during
 /// import. Shell file operations must address the document, not that wrapper.
@@ -57,8 +84,8 @@ pub(super) fn is_direct_shortcut(item: &SnapshotIconItem, entry_dir: &Path) -> b
 }
 
 #[cfg(test)]
-mod drag_out_tests {
-    use super::drag_out_path;
+mod tests {
+    use super::{drag_out_path, local_shell_entry};
     use crate::icons::models::SnapshotIconItem;
     use std::path::Path;
 
@@ -68,6 +95,34 @@ mod drag_out_tests {
             "path": path, "target_path": target
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn file_commands_use_the_native_menu_entry_and_reject_missing_or_virtual_items() {
+        let temp = crate::imported_files::tests::TestDirectory::new("shell-entry");
+        let library = temp.0.join("managed");
+        std::fs::create_dir(&library).unwrap();
+        let managed = library.join("entry.lnk");
+        let link = temp.0.join("external.lnk");
+        let document = temp.0.join("笔记.txt");
+        let program = temp.0.join("app.exe");
+        for path in [&managed, &link, &document, &program] {
+            std::fs::write(path, []).unwrap();
+        }
+        let resolve = |entry: &Path, target: &Path| {
+            let entry = item(entry.to_str().unwrap(), target.to_str().unwrap());
+            local_shell_entry(&entry, &library).map(std::path::PathBuf::from)
+        };
+        assert_eq!(resolve(&managed, &document), Some(document.clone()));
+        assert_eq!(resolve(&managed, &temp.0), Some(temp.0.clone()));
+        assert_eq!(resolve(&managed, &program), Some(managed.clone()));
+        assert_eq!(resolve(&link, &document), Some(link.clone()));
+        std::fs::remove_file(&document).unwrap();
+        assert_eq!(resolve(&managed, &document), None);
+        assert_eq!(resolve(&link, &document), None);
+        for path in ["https://example.com", r"shell:AppsFolder\app", "::{GUID}"] {
+            assert_eq!(local_shell_entry(&item(path, path), &library), None);
+        }
     }
 
     #[test]

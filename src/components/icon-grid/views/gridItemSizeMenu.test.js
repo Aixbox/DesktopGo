@@ -109,6 +109,7 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
       react: { useState: value => [value, () => {}], useEffect: effect => effect() },
       '@/lib/i18n': { translate: text => text },
       '@/lib/iconContextMenu': {},
+      '@/components/ui/toast': { useToast: () => ({}) },
       '@/lib/settingsStore': {
         getSetting: async key => {
           settingsReads.push(key)

@@ -18,9 +18,11 @@ pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, 
 #[cfg(windows)]
 pub(crate) use catalog_windows::library_busy;
 #[cfg(windows)]
-pub(crate) use catalog_windows::operations::drag_out_icon;
+pub(crate) use catalog_windows::operations::{drag_out_icon, import_pasted_files};
 #[cfg(windows)]
 pub(crate) use catalog_windows::preview::protocol as preview_protocol;
+#[cfg(windows)]
+pub(crate) use catalog_windows::shell_entry::icon_file_path;
 pub(crate) use service::visible_icon_entries;
 
 #[cfg(all(test, windows))]

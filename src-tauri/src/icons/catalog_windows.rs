@@ -2,7 +2,7 @@ mod image;
 mod item;
 pub(super) mod operations;
 pub(crate) mod preview;
-mod shell_entry;
+pub(super) mod shell_entry;
 mod source;
 mod storage;
 mod view;

@@ -9,6 +9,7 @@ mod rename;
 mod rename_shortcuts;
 mod update;
 
+pub(crate) use create::import_pasted_files;
 pub(in crate::icons) use create::{create_icon_entries_windows, create_icon_entry_windows};
 pub(in crate::icons) use delta::icon_delta;
 pub(crate) use drag_out::drag_out_icon;
