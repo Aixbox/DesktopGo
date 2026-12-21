@@ -75,15 +75,17 @@ pub fn get_icon_manager_items(
     app_handle: tauri::AppHandle,
     icon_size: i32,
     scale: f64,
+    hidden: bool,
 ) -> Result<Vec<IconManagerItem>, String> {
     #[cfg(windows)]
     return catalog_windows::operations::get_all_icon_manager_items_windows(
         &app_handle,
         catalog_windows::preview::display_size(icon_size, scale),
+        hidden,
     );
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, icon_size, scale);
+        let _ = (app_handle, icon_size, scale, hidden);
         Ok(Vec::new())
     }
 }
@@ -106,6 +108,7 @@ pub fn delete_icons(
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
     preserve_source_files: bool,
+    hidden: bool,
 ) -> Result<usize, String> {
     #[cfg(windows)]
     {
@@ -113,11 +116,12 @@ pub fn delete_icons(
             &app_handle,
             &targets,
             preserve_source_files,
+            hidden,
         )
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, targets, preserve_source_files);
+        let _ = (app_handle, targets, preserve_source_files, hidden);
         Err("Not supported on this platform".to_string())
     }
 }

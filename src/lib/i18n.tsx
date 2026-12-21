@@ -9,6 +9,7 @@ import { EN_QUICK_IMPORT_MESSAGES } from './i18n/quickImportMessages'
 import { EN_ONBOARDING_MESSAGES } from './i18n/onboardingMessages'
 import { EN_ICON_EDITOR_MESSAGES } from './i18n/iconEditorMessages'
 import { importedFilesMessages } from './i18n/importedFilesMessages'
+import { hiddenIconMessages } from './i18n/hiddenIconMessages'
 
 export { useI18n } from './i18n/context'
 export { getCurrentLanguage, getIntlLocale } from './i18n/language'
@@ -965,7 +966,7 @@ const EN_MESSAGES: Record<string, string> = {
 
 const MESSAGES: Record<AppLanguage, Record<string, string>> = {
   zh: ZH_MESSAGES,
-  en: { ...EN_MESSAGES, ...importedFilesMessages },
+  en: { ...EN_MESSAGES, ...importedFilesMessages, ...hiddenIconMessages },
 }
 
 function formatMessage(template: string, params?: TranslationParams) {

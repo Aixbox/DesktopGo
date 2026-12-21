@@ -115,12 +115,14 @@ pub(in crate::icons) fn visible_icon_entries(
 pub(in crate::icons) fn get_all_icon_manager_items_windows(
     app_handle: &tauri::AppHandle,
     side: u32,
+    hidden: bool,
 ) -> Result<Vec<IconManagerItem>, String> {
     let _library = lock_icon_library()?;
     Ok(snapshot_to_ordered_icon_manager_items(
         &snapshot_base_dir(app_handle)?,
         &load_icon_library_query_snapshot(app_handle)?,
         side,
+        hidden,
     )
     .into_iter()
     .map(|(_, icon)| icon)
@@ -136,7 +138,7 @@ pub(in crate::icons) fn get_icon_edit_source(
     let item = snapshot
         .icons
         .iter()
-        .find(|item| item.id == id)
+        .find(|item| item.id == id && !item.hidden)
         .ok_or_else(|| "Icon entry was not found".to_string())?;
     let rel_path = item.icon.as_str();
     if rel_path.is_empty() {

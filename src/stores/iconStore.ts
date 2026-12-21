@@ -22,6 +22,7 @@ import {
 import { shouldRefreshAfterShellMenuVerb } from '../lib/shellContextMenu'
 import { getSetting, setSetting } from '../lib/settingsStore'
 import { loadCustomNames, saveCustomNames } from '../lib/customNamesStore'
+import { HIDDEN_PATH, hiddenIcons } from '../lib/hiddenIcons'
 import { buildIconSelectionKey } from '../lib/iconKey'
 import { applyIconDelta, type IconLibraryDelta } from '../lib/iconLibrary'
 import { waitForWindowGeometrySync } from '../lib/windowGeometry'
@@ -201,6 +202,10 @@ export const useIconStore = create<IconStore>((set, get) => ({
   },
 
   launchApp: async (path: string) => {
+    if (path === HIDDEN_PATH) {
+      await hiddenIcons.request('open')
+      return
+    }
     const normalizedPath = path.trim().toLocaleLowerCase()
     const invalidIcon = Object.values(get().invalidIcons).some(
       icon => icon.path.trim().toLocaleLowerCase() === normalizedPath
@@ -355,7 +360,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
     if (targets.length === 0) return
 
     try {
-      await invoke<number>('hide_icons', { targets })
+      if ((await hiddenIcons.hide(targets)) === null) return
       set({ selectionMode: false, selectedIconKeys: [] })
       await get().fetchIcons()
     } catch (e) {
@@ -365,7 +370,7 @@ export const useIconStore = create<IconStore>((set, get) => ({
 
   hideIcon: async (icon: DesktopIcon) => {
     try {
-      await invoke<number>('hide_icons', { targets: [{ id: icon.id }] })
+      if ((await hiddenIcons.hide([{ id: icon.id }])) === null) return
       set(state => ({
         selectedIconKeys: state.selectedIconKeys.filter(key => key !== buildIconSelectionKey(icon)),
       }))

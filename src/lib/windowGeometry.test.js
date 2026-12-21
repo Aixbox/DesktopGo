@@ -1,4 +1,5 @@
 import * as iconLibrary from './iconLibrary.ts'
+import * as hiddenIcons from './hiddenIcons.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -71,6 +72,7 @@ function storeHarness() {
     zustand: { create },
     '../types': types,
     '../lib/iconLibrary': iconLibrary,
+    '../lib/hiddenIcons': hiddenIcons,
     '../lib/iconKey': {},
     '../lib/shellContextMenu': {},
     '../lib/customNamesStore': {},

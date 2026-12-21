@@ -55,6 +55,7 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(findSettingsSearchResults('CLI', 'zh')[0]?.setting.id, 'ai-cli')
   assert.equal(findSettingsSearchResults('复制提示词', 'zh')[0]?.setting.id, 'ai-cli')
   assert.equal(findSettingsSearchResults('获取模型', 'zh')[0]?.setting.id, 'ai-model')
+  assert.equal(findSettingsSearchResults('隐藏密码', 'zh')[0]?.setting.id, 'hidden-icons')
 
   const catalogIds = SETTINGS_SEARCH_CATALOG.flatMap(section =>
     section.settings.map(setting => setting.id)
@@ -71,6 +72,7 @@ test('settings search returns localized labels, owning pages, and stable targets
     '../../components/search/BestMatchFolderSettings.tsx',
     '../../components/search/ShortcutUsageSettings.tsx',
     './IconManagerPanel.tsx',
+    './HiddenIconSettings.tsx',
     './AiSettingsPanel.tsx',
     './AiModelField.tsx',
     './CliInstallCard.tsx',

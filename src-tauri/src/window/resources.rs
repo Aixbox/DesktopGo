@@ -139,6 +139,7 @@ async fn wait(token: &CancellationToken, duration: Duration) -> bool {
 }
 
 pub(crate) fn hide(window: &WebviewWindow) {
+    crate::hidden_icons::revoke(window.app_handle(), window.label());
     let Some(token) = IDLE.start() else { return };
     let _ = window.emit("desktopgo://launchpad-hidden", ());
     let window = window.clone();

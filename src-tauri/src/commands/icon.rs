@@ -95,10 +95,18 @@ pub async fn get_icon_manager_items(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
     icon_size: i32,
+    access: Option<String>,
 ) -> Result<Vec<IconManagerItem>, String> {
     let scale = window.scale_factor().unwrap_or(1.0);
     tauri::async_runtime::spawn_blocking(move || {
-        icons::get_icon_manager_items(app_handle, icon_size, scale)
+        if let Some(token) = &access {
+            crate::hidden_icons::check(&window, token)?;
+        }
+        let items = icons::get_icon_manager_items(app_handle, icon_size, scale, access.is_some())?;
+        if let Some(token) = &access {
+            crate::hidden_icons::check(&window, token)?;
+        }
+        Ok(items)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -114,24 +122,49 @@ pub fn hide_icons(
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
 ) -> Result<usize, String> {
-    icons::hide_icons(app_handle, targets)
+    crate::hidden_icons::require_password(&app_handle)?;
+    let count = icons::hide_icons(app_handle.clone(), targets)?;
+    notify_visibility_change(&app_handle, count);
+    Ok(count)
 }
 
 #[tauri::command]
 pub fn unhide_icons(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
+    access: String,
 ) -> Result<usize, String> {
-    icons::unhide_icons(app_handle, targets)
+    crate::hidden_icons::check(&window, &access)?;
+    let count = icons::unhide_icons(app_handle.clone(), targets)?;
+    notify_visibility_change(&app_handle, count);
+    Ok(count)
+}
+
+fn notify_visibility_change(app: &tauri::AppHandle, count: usize) {
+    use tauri::Emitter;
+    if count > 0 {
+        let _ = app.emit("desktopgo://icon-visibility-changed", ());
+    }
 }
 
 #[tauri::command]
 pub fn delete_icons(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
     preserve_source_files: Option<bool>,
+    access: Option<String>,
 ) -> Result<usize, String> {
-    icons::delete_icons(app_handle, targets, preserve_source_files.unwrap_or(false))
+    if let Some(token) = &access {
+        crate::hidden_icons::check(&window, token)?;
+    }
+    icons::delete_icons(
+        app_handle,
+        targets,
+        preserve_source_files.unwrap_or(false),
+        access.is_some(),
+    )
 }
 
 #[tauri::command]

@@ -8,6 +8,7 @@ import ts from 'typescript'
 import * as types from '../types/index.ts'
 import * as iconKey from '../lib/iconKey.ts'
 import * as shellMenu from '../lib/shellContextMenu.ts'
+import { createHiddenAccess, HIDDEN_PATH } from '../lib/hiddenIcons.ts'
 
 const icon = {
   id: 'stable-id',
@@ -44,20 +45,21 @@ function assertStateEqual(actual, expected) {
 
 function createStoreHarness(handlers = {}) {
   const calls = []
+  const invoke = (command, args) => {
+    calls.push({ command, args })
+    const handler = handlers[command]
+    const response = handler ? handler(args, calls) : Promise.resolve([])
+    return response.then(value =>
+      command === 'get_icons' && Array.isArray(value)
+        ? { revision: 'initial', order: value.map(icon => icon.id), changed: value }
+        : value
+    )
+  }
+  const hiddenIcons = createHiddenAccess(invoke)
   const { useIconStore: store, subscribeToAppLaunch } = loadModule({
     zustand: { create },
-    '@tauri-apps/api/core': {
-      invoke: (command, args) => {
-        calls.push({ command, args })
-        const handler = handlers[command]
-        const response = handler ? handler(args, calls) : Promise.resolve([])
-        return response.then(value =>
-          command === 'get_icons' && Array.isArray(value)
-            ? { revision: 'initial', order: value.map(icon => icon.id), changed: value }
-            : value
-        )
-      },
-    },
+    '@tauri-apps/api/core': { invoke },
+    '../lib/hiddenIcons': { hiddenIcons, HIDDEN_PATH },
     '../types': types,
     '../lib/iconLibrary': iconLibrary,
     '../lib/iconKey': iconKey,
@@ -69,7 +71,7 @@ function createStoreHarness(handlers = {}) {
       saveCustomNames: async () => {},
     },
   })
-  return { store, calls, subscribeToAppLaunch }
+  return { store, calls, subscribeToAppLaunch, hiddenIcons }
 }
 
 function loadModule(modules) {
@@ -233,4 +235,47 @@ test('a scan from before the latest icon request cannot publish over its snapsho
   latestScan.resolve([invalidIcon])
   await new Promise(resolve => setImmediate(resolve))
   assertStateEqual(store.getState().invalidIcons, { [icon.id]: invalidIcon })
+})
+
+test('the hidden entry prompts on every activation without toggling the window or launching a path', async () => {
+  const { store, calls, hiddenIcons } = createStoreHarness({
+    hidden_password_configured: async () => true,
+    unlock_hidden_icons: async () => 'grant',
+  })
+  await store.getState().launchApp(HIDDEN_PATH)
+  assert.equal(hiddenIcons.snapshot().prompt, 'unlock')
+  await hiddenIcons.submit({ password: 'test' })
+  hiddenIcons.lock()
+  await store.getState().launchApp(HIDDEN_PATH)
+  assert.equal(hiddenIcons.snapshot().prompt, 'unlock')
+  assert.equal(hiddenIcons.snapshot().access, undefined)
+  assert.deepEqual(
+    calls.map(call => call.command),
+    [
+      'hidden_password_configured',
+      'unlock_hidden_icons',
+      'lock_hidden_icons',
+      'hidden_password_configured',
+    ]
+  )
+})
+
+test('cancelling first setup preserves single and bulk icons and selection', async () => {
+  const { store, calls, hiddenIcons } = createStoreHarness({
+    hide_icons: async () => Promise.reject('hidden_password_required'),
+  })
+  store.setState({ icons: [icon], selectedIconKeys: [icon.id], selectionMode: true })
+  for (const run of [() => store.getState().hideIcon(icon), store.getState().hideSelectedIcons]) {
+    const result = run()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(hiddenIcons.snapshot().prompt, 'setupHide')
+    hiddenIcons.lock()
+    await result
+    assert.deepEqual(store.getState().icons, [icon])
+    assert.deepEqual(store.getState().selectedIconKeys, [icon.id])
+  }
+  assert.deepEqual(
+    calls.map(call => call.command),
+    ['hide_icons', 'hide_icons']
+  )
 })

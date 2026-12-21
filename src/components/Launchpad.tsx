@@ -50,6 +50,8 @@ import { useLayoutLibraryController } from '@/components/layout-library/useLayou
 import { useSearch } from '@/lib/search/useSearch'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { useIconStore } from '@/stores/iconStore'
+import { HiddenIconLayer } from './hidden-icons/HiddenIconLayer'
+import { useLaunchpadEntries } from './hidden-icons/useLaunchpadEntries'
 
 const SearchPanel = lazy(() =>
   import('./search/SearchPanel').then(module => ({ default: module.SearchPanel }))
@@ -93,6 +95,7 @@ export function Launchpad() {
     editRequestedIcon,
     clearIconEditRequest,
   } = useIconStore()
+  const { entries, pending: entryPending } = useLaunchpadEntries(icons, language)
 
   const invalidIconIds = useMemo(() => new Set(Object.keys(invalidIcons)), [invalidIcons])
 
@@ -821,9 +824,9 @@ export function Launchpad() {
               <LaunchpadIconArea
                 key={aiPreview?.key}
                 onInitialGridReady={windowController.onInitialGridReady}
-                loading={loading && !previewLayout}
+                loading={(loading || entryPending) && !previewLayout}
                 error={iconLoadError}
-                icons={aiPreview?.icons ?? icons}
+                icons={aiPreview?.icons ?? entries}
                 previewLayout={previewLayout}
                 onPreviewChange={aiPreview ? editPreview : layoutLibrary.editPreview}
                 onRetry={() => void fetchIcons()}
@@ -893,6 +896,7 @@ export function Launchpad() {
           onConfirm={submitLayoutName}
         />
       ) : null}
+      <HiddenIconLayer />
       <LaunchpadIconImportLayer controller={iconImport} />
 
       <Suspense fallback={null}>

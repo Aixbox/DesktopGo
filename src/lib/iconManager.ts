@@ -36,8 +36,7 @@ export function filterIconManagerItems(
   const normalizedKeyword = filters.searchKeyword.trim().toLowerCase()
 
   return icons.filter(icon => {
-    if (filters.visibilityFilter === 'visible' && icon.hidden) return false
-    if (filters.visibilityFilter === 'hidden' && !icon.hidden) return false
+    if (icon.hidden !== (filters.visibilityFilter === 'hidden')) return false
     if (!normalizedKeyword) return true
 
     const haystack = `${icon.name} ${icon.path} ${icon.target_path}`.toLowerCase()

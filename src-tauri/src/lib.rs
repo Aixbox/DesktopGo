@@ -11,6 +11,7 @@ mod edition;
 mod everything;
 #[cfg(windows)]
 mod foreground_app;
+mod hidden_icons;
 mod icons;
 mod imported_files;
 mod launcher_catalog;
@@ -128,6 +129,12 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
     builder
         .manage(updater::PendingUpdate::default())
         .manage(MainWindowState::default())
+        .manage(hidden_icons::Access::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                hidden_icons::revoke(window.app_handle(), window.label());
+            }
+        })
         .manage(launchpad_shortcut::LaunchpadShortcutState::default())
         .manage(TrayState::default())
         .manage(ai::AiRunRegistry::default())
@@ -240,6 +247,10 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         update_icon_entry,
         rename_icon_entry,
         extract_website_icon,
+        hidden_icons::hidden_password_configured,
+        hidden_icons::set_hidden_password,
+        hidden_icons::unlock_hidden_icons,
+        hidden_icons::lock_hidden_icons,
         hide_icons,
         unhide_icons,
         delete_icons,

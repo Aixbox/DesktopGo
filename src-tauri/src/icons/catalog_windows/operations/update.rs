@@ -35,7 +35,7 @@ pub(in crate::icons) fn update_icon_entry_windows(
     let item_index = snapshot
         .icons
         .iter()
-        .position(|item| item.id == input.id)
+        .position(|item| item.id == input.id && !item.hidden)
         .ok_or_else(|| "Icon entry no longer exists".to_string())?;
     let original_item = snapshot.icons[item_index].clone();
     if changes_to_duplicate_identity(&snapshot, &original_item, &entry) {

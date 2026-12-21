@@ -5,6 +5,8 @@ export interface DesktopIcon {
   id: string
   name: string
   path: string
+  /** Local launchpad action. Never a filesystem or Shell entry. */
+  hiddenEntry?: boolean
   /** Windows 文件操作的真实入口；文档使用源文件，程序使用快捷方式。 */
   shell_path?: string
   drag_out_kind?: 'file' | 'shortcut' | null
