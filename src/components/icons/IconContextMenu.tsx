@@ -32,7 +32,7 @@ export function IconContextMenu({
     if (!disabled) {
       if (icon.hiddenEntry) return
       if (state.invalidIcons[icon.id]) return
-      if (shouldOpenCustomIconContextMenu(state.iconContextMenuMode, event.shiftKey)) return
+      if (shouldOpenCustomIconContextMenu(state.iconContextMenuMode, event)) return
     }
     event.preventDefault()
     event.stopPropagation()
@@ -44,6 +44,7 @@ export function IconContextMenu({
       trigger={children}
       disabled={disabled}
       label={icon.name}
+      width={icon.hiddenEntry ? undefined : 304}
       onContextMenuCapture={handleContextMenuCapture}
     >
       {icon.hiddenEntry ? (
@@ -167,7 +168,7 @@ function IconMenuActions({
           {translate('系统菜单')}
         </span>
         <MenuShortcut className="shrink-0 whitespace-nowrap tracking-normal">
-          {translate(iconContextMenuMode === 'custom' ? 'Shift + 右键' : '右键')}
+          {translate(iconContextMenuMode === 'custom' ? 'Shift/Ctrl/Alt + 右键' : '右键')}
         </MenuShortcut>
       </MenuItem>
     </>
