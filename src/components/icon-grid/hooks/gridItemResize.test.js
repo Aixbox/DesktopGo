@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as transaction from '../domain/itemResizeTransaction.ts'
+import { applyOuterDropFromSession } from '../domain/dropPolicy.ts'
 import * as model from '../model.ts'
 import * as dock from '../domain/dock.ts'
 import * as gridItems from '../domain/gridItems.ts'
@@ -82,7 +83,7 @@ function assertWorkspaceCaptionAlignment({ Icon, ResizableIcon, FolderTileConten
   }
 }
 
-test('shared resize controller previews, cancels and repeatedly commits from the committed layout', () => {
+function createResizeController(items, slots) {
   const state = []
   let cursor = 0
   const react = {
@@ -102,14 +103,10 @@ test('shared resize controller previews, cancels and repeatedly commits from the
     '../domain/gridGeometry': gridGeometry,
     '../domain/topLevelLayout': topLevel,
   })
-  const items = [
-    { kind: 'icon', key: 'app', icon: {} },
-    { kind: 'icon', key: 'neighbor', icon: {} },
-  ]
   const params = {
     items,
     itemsRef: { current: items },
-    outerSlotsRef: { current: ['app', 'neighbor', ...Array(14).fill(null)] },
+    outerSlotsRef: { current: slots },
     dockKeysRef: { current: [] },
     dockEnabled: true,
     columns: 4,
@@ -122,6 +119,17 @@ test('shared resize controller previews, cancels and repeatedly commits from the
     cursor = 0
     return useGridItemResizeController(params)
   }
+  return { params, render }
+}
+
+test('shared resize controller previews, cancels and repeatedly commits from the committed layout', () => {
+  const { params, render } = createResizeController(
+    [
+      { kind: 'icon', key: 'app', icon: {} },
+      { kind: 'icon', key: 'neighbor', icon: {} },
+    ],
+    ['app', 'neighbor', ...Array(14).fill(null)]
+  )
   render().actions.preview('app', '2x2')
   assert.equal(render().renderItemById.get('app').size, '2x2')
   assert.equal(params.items[0].size, undefined)
@@ -150,20 +158,87 @@ test('shared resize controller previews, cancels and repeatedly commits from the
   params.items = [{ kind: 'folder', id: 'edge', name: 'Edge', size: '1x1', children: [] }]
   params.itemsRef.current = params.items
   params.outerSlotsRef.current = Array(16).fill(null)
-  params.outerSlotsRef.current[12] = 'folder:edge'
+  params.outerSlotsRef.current[3] = 'folder:edge'
   render().actions.preview('folder:edge', '2x2')
-  assert.equal(render().folderResizeProps.folderResizePreview.size, '2x1')
-  assert.equal(render().renderItemById.get('folder:edge').size, '2x1')
-  render().actions.preview('folder:edge', '1x2')
+  assert.equal(render().folderResizeProps.folderResizePreview.size, '1x2')
+  assert.equal(render().renderItemById.get('folder:edge').size, '1x2')
+  render().actions.preview('folder:edge', '2x1')
   assert.equal(render().plan, null)
   assert.equal(render().folderResizeProps.folderResizePreview, null)
   render().actions.commit('folder:edge', '2x2')
-  assert.equal(params.items[0].size, '2x1')
-  assert.equal(params.outerSlotsRef.current.indexOf('folder:edge'), 12)
+  assert.equal(params.items[0].size, '1x2')
+  assert.equal(params.outerSlotsRef.current.indexOf('folder:edge'), 3)
   render().actions.commit('folder:edge', '1x1')
   assert.equal(params.items[0].size, '1x1')
-  assert.equal(params.outerSlotsRef.current.indexOf('folder:edge'), 12)
+  assert.equal(params.outerSlotsRef.current.indexOf('folder:edge'), 3)
 })
+
+for (const size of ['1x2', '2x2']) {
+  test(`dropped last-row folder: ${size} menu resize grows upward and moves the neighbor up one row`, () => {
+    const folder = { kind: 'folder', id: 'work', name: 'Work', size: '1x1', children: [] }
+    const above =
+      size === '2x2'
+        ? { ...folder, id: 'above', size: '2x1' }
+        : { kind: 'icon', key: 'above', icon: {} }
+    const sourceSlots = Array(16).fill(null)
+    sourceSlots[0] = 'folder:work'
+    sourceSlots[9] = model.getId(above)
+    const right = { kind: 'icon', key: 'right', icon: {} }
+    sourceSlots[14] = model.getId(right)
+    const draggedItems = [folder, above, right]
+    const drop = applyOuterDropFromSession({
+      base: draggedItems,
+      sourceSlots,
+      session: {
+        draggingId: 'folder:work',
+        draggingItem: folder,
+        sourceSlotIndex: 0,
+        previewSlotIndex: 13,
+        workingOrder: sourceSlots.map(id => (id === 'folder:work' ? null : id)),
+      },
+      columns: 4,
+      pageSize: 16,
+      resolveNearestSlotIndexByContext: () => 13,
+    })
+    assert.equal(drop.slots.indexOf('folder:work'), 13)
+    assert.equal(drop.slots.indexOf(model.getId(above)), 9)
+    const before = structuredClone(drop)
+    const { params, render } = createResizeController(drop.items, drop.slots)
+    render().folderResizeProps.onPreviewFolderResize('work', size)
+    const preview = render()
+    assert.equal(preview.folderResizeProps.folderResizePreview?.size, size)
+    assert.equal(preview.plan.anchorIndex, 9)
+    assert.equal(preview.plan.slots[5], model.getId(above))
+    preview.folderResizeProps.onCancelFolderResize()
+    assert.equal(render().plan, null)
+    assert.deepEqual(
+      { items: params.items, slots: params.outerSlotsRef.current },
+      {
+        items: before.items,
+        slots: before.slots,
+      }
+    )
+
+    render().folderResizeProps.onResizeFolder('work', size)
+    assert.equal(render().folderResizeProps.folderResizePreview, null)
+    assert.equal(render().renderItemById.get('folder:work').size, size)
+    assert.deepEqual(params.outerSlotsRef.current, preview.plan.slots)
+    const expected = Array(16).fill(null)
+    expected[5] = model.getId(above)
+    expected[9] = 'folder:work'
+    expected[size === '2x2' ? 11 : 14] = 'right'
+    assert.deepEqual(params.outerSlotsRef.current, expected)
+    const { cells } = topLevel.buildTopLevelOccupancy(expected, params.itemsRef.current, 4, 16)
+    const expectedCells = [...expected]
+    expectedCells[13] = 'folder:work'
+    if (size === '2x2') {
+      expectedCells[10] = 'folder:work'
+      expectedCells[14] = 'folder:work'
+      expectedCells[6] = 'folder:above'
+    }
+    assert.deepEqual(cells, expectedCells)
+  })
+}
 
 test('workspace icon wires size actions and renders its handle outside the activation button', () => {
   const motion = {
