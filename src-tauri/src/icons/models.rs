@@ -108,6 +108,7 @@ pub struct IconLibraryDelta {
 #[serde(rename_all = "snake_case")]
 pub enum DragOutIconResult {
     Cancelled,
+    Reentered([i32; 2]),
     Retained,
     Moved,
 }

@@ -100,8 +100,10 @@ fn run(
         let _ = window.emit("desktopgo://launchpad-restored", ());
     }
     let result = result?;
-    if result == DragResult::Cancelled {
-        return Ok(DragOutIconResult::Cancelled);
+    match result {
+        DragResult::Cancelled => return Ok(DragOutIconResult::Cancelled),
+        DragResult::Reentered(point) => return Ok(DragOutIconResult::Reentered(point)),
+        DragResult::Retained | DragResult::ShellMoved => {}
     }
     if options.hide_window {
         crate::window::resources::hide(window);
@@ -222,7 +224,11 @@ mod tests {
     fn icon_removal_requires_shell_evidence_and_missing_source() {
         assert!(confirmed_move(DragResult::ShellMoved, || true));
         assert!(!confirmed_move(DragResult::ShellMoved, || false));
-        for result in [DragResult::Cancelled, DragResult::Retained] {
+        for result in [
+            DragResult::Cancelled,
+            DragResult::Retained,
+            DragResult::Reentered([30, 20]),
+        ] {
             assert!(!confirmed_move(result, || panic!(
                 "unconfirmed drag should not probe the source"
             )));

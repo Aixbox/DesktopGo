@@ -60,6 +60,7 @@ pub fn register_icon_drag_out_watch(
     icon_id: String,
     pointer_id: i32,
     token: String,
+    resumed: Option<bool>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -73,11 +74,12 @@ pub fn register_icon_drag_out_watch(
                 pointer_id,
                 token,
             },
+            resumed.unwrap_or(false),
         )
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, icon_id, pointer_id, token);
+        let _ = (window, icon_id, pointer_id, token, resumed);
         Err("File drag-out requires Windows".into())
     }
 }

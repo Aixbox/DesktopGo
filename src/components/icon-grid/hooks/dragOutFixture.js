@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 export function createDragOutFixture(fixture, t, enabled = true) {
   const commands = [],
     order = []
-  let receive, h
+  let receive, h, complete
   h = fixture(
     t,
     {},
@@ -17,12 +17,13 @@ export function createDragOutFixture(fixture, t, enabled = true) {
         receive = listener
         return () => {}
       },
-      invoke: (id, handoff, anchor) => {
+      invoke: (id, handoff, anchor, onEnd) => {
         assert.equal(id, 'file')
         assert.equal(anchor.x, 0.25)
         assert.equal(anchor.y, 0.25)
         assert.equal(h.viewport.hasPointerCapture(1), true)
         handoff()
+        complete = onEnd
         assert.equal(h.viewport.hasPointerCapture(1), false)
         order.push('OLE')
         return true
@@ -46,6 +47,8 @@ export function createDragOutFixture(fixture, t, enabled = true) {
       h.render()
     },
     notice: payload => receive({ payload }),
+    complete: result => complete(result),
+    latestWatch: () => commands.findLast(([name]) => name === 'register_icon_drag_out_watch')?.[1],
     candidate: () => commands.find(([name]) => name === 'register_icon_drag_out_watch')?.[1],
     press: () => h.downOnIcon({ id: 'file', drag_out_kind: 'file' }),
   }
