@@ -8,6 +8,7 @@ use super::super::item::{
     build_import_file_path, build_scanned_item_from_path, build_snapshot_item, has_extension,
     import_identity_key, scan_managed_shortcut,
 };
+use super::super::operation_log::record_imports;
 use super::super::source::IconSource;
 use super::super::storage::{
     load_icon_library_snapshot, lock_icon_library_for_edit, max_snapshot_display_order,
@@ -101,6 +102,7 @@ pub(in crate::icons) fn import_dropped_paths_windows(
 
     if imported_count > 0 {
         write_icon_snapshot(app_handle, IconSource::Library, &snapshot)?;
+        record_imports(app_handle, &snapshot.icons, imported_count);
     }
 
     Ok(ImportDroppedPathsResult {

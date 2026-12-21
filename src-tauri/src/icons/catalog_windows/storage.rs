@@ -190,7 +190,7 @@ pub(super) fn write_icon_snapshot(
     Ok(())
 }
 
-fn write_snapshot_file_atomically(path: &Path, json: &str) -> Result<(), String> {
+pub(super) fn write_snapshot_file_atomically(path: &Path, json: &str) -> Result<(), String> {
     write_snapshot_file_atomically_with_replace(path, json, |temporary_path, snapshot_path| {
         std::fs::rename(temporary_path, snapshot_path)
     })

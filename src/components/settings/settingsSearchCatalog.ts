@@ -5,6 +5,7 @@ export type SettingsNavKey =
   | 'search'
   | 'iconManager'
   | 'layoutLibrary'
+  | 'operationLog'
   | 'ai'
   | 'update'
   | 'about'
@@ -432,6 +433,28 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         label: '历史布局',
         englishLabel: 'Layout history',
         keywords: ['撤销', '历史记录', '恢复布局'],
+      },
+    ],
+  },
+  {
+    key: 'operationLog',
+    label: '操作日志',
+    englishLabel: 'Operation log',
+    settings: [
+      {
+        id: 'operation-log',
+        label: '文件和图标操作记录',
+        englishLabel: 'File and icon history',
+        keywords: [
+          '删除文件',
+          '回收站',
+          '删除记录',
+          '操作历史',
+          '清空日志',
+          'delete',
+          'recycle bin',
+          'activity log',
+        ],
       },
     ],
   },

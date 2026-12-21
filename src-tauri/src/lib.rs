@@ -240,6 +240,10 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         import_app_entries,
         scan_installed_apps,
         create_new_file,
+        #[cfg(windows)]
+        icons::operation_log::list_operation_log,
+        #[cfg(windows)]
+        icons::operation_log::clear_operation_log,
         get_imported_files_directory,
         get_default_imported_files_directory,
         set_imported_files_directory,

@@ -1,5 +1,6 @@
 mod image;
 mod item;
+pub(crate) mod operation_log;
 pub(super) mod operations;
 pub(crate) mod preview;
 mod shell_entry;

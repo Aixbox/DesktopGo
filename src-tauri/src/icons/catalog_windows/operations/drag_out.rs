@@ -13,6 +13,7 @@ use crate::imported_files::{
 use crate::windows_drag_out::{self, DragOptions, DragResult, DragSession};
 
 use super::super::{
+    operation_log::{record_file, Action, Record},
     shell_entry::drag_out_path,
     source::IconSource,
     storage::{
@@ -109,7 +110,15 @@ fn run(
     if !confirmed_move(result, || source_missing(&planned.path)) {
         return Ok(DragOutIconResult::Retained);
     }
-    remove_reference(app, &planned).map_err(|error| {
+    let removed = remove_reference(app, &planned);
+    let event = Record::for_icon(
+        &planned.entry,
+        Action::MoveOut {
+            saved: removed.is_ok(),
+        },
+    );
+    record_file(app, event);
+    removed.map_err(|error| {
         format!("Windows moved the file, but the icon could not be removed: {error}")
     })?;
     Ok(DragOutIconResult::Moved)

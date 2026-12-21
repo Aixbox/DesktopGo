@@ -8,6 +8,7 @@ use windows::Win32::UI::Shell::{
 };
 
 use super::super::item::{scan_existing_item, stable_item_key};
+use super::super::operation_log::{record, Action, Record};
 use super::super::shell_entry::shell_entry_path;
 use super::super::source::IconSource;
 use super::super::storage::{
@@ -25,16 +26,23 @@ pub(in crate::icons) fn rename_icon_entry_windows(
 ) -> Result<Vec<IconRenameResult>, String> {
     let _library = lock_icon_library_for_edit()?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
-    if !snapshot
+    let Some(original) = snapshot
         .icons
         .iter()
-        .any(|item| !item.hidden && item.id == id)
-    {
+        .find(|item| !item.hidden && item.id == id)
+    else {
         return Err("图标已不存在，请刷新后重试。".to_string());
-    }
+    };
     let entry_dir = icon_entry_dir_windows(app_handle)?;
     let mut changes = rename_entry(&snapshot, id, name, &entry_dir, |updated| {
-        write_icon_snapshot(app_handle, IconSource::Library, updated)
+        write_icon_snapshot(app_handle, IconSource::Library, updated)?;
+        let from = Path::new(shell_entry_path(original, &entry_dir));
+        let to = from.with_file_name(name);
+        if from.as_os_str() != to.as_os_str() {
+            let event = Record::for_icon(original, Action::Rename).with_paths(from, &to);
+            record(app_handle, vec![event], &updated.icons);
+        }
+        Ok(())
     })?;
     changes.retain(|change| {
         snapshot

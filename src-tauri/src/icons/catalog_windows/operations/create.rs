@@ -11,6 +11,7 @@ use super::super::item::{
     build_scanned_item_from_path, build_snapshot_item, scan_managed_shortcut,
     set_automatic_target_icon_cache,
 };
+use super::super::operation_log::{record, record_imports, Action, Record};
 use super::super::source::IconSource;
 use super::super::storage::{
     load_icon_library_snapshot, lock_icon_library_for_edit, max_snapshot_display_order,
@@ -81,6 +82,7 @@ pub(in crate::icons) fn create_icon_entry_windows(
             entry,
             destination_path.as_deref(),
             &mut created_icon,
+            moved.as_ref(),
         )
     })();
     if let Err(error) = result {
@@ -229,6 +231,7 @@ pub(in crate::icons) fn create_icon_entries_windows(
         }
         return Err(error);
     }
+    record_imports(app_handle, &snapshot.icons, result.imported_count);
     Ok(result)
 }
 
@@ -311,6 +314,7 @@ fn write_created_entry(
     entry: NormalizedIconEntry,
     destination_path: Option<&Path>,
     created_icon: &mut Option<String>,
+    moved: Option<&(PathBuf, PathBuf)>,
 ) -> Result<(), String> {
     let created_scan = match destination_path {
         Some(path) => scan_managed_shortcut(path)
@@ -332,8 +336,18 @@ fn write_created_entry(
     apply_explicit_icon(app_handle, &entry, &mut item)?;
     created_icon.replace(item.icon.clone());
     set_automatic_target_icon_cache(&mut item, entry_uses_automatic_target_icon(&entry));
+    // New files have already been logged by create_new_file.
+    let event = match moved {
+        Some((from, to)) => Some(Record::for_icon(&item, Action::MoveIn).with_paths(from, to)),
+        None if entry.origin == "new" => None,
+        None => Some(Record::for_icon(&item, Action::Import)),
+    };
     snapshot.icons.push(item);
-    write_icon_snapshot(app_handle, IconSource::Library, &snapshot)
+    write_icon_snapshot(app_handle, IconSource::Library, &snapshot)?;
+    if let Some(event) = event {
+        record(app_handle, vec![event], &snapshot.icons);
+    }
+    Ok(())
 }
 
 fn entry_uses_automatic_target_icon(entry: &NormalizedIconEntry) -> bool {

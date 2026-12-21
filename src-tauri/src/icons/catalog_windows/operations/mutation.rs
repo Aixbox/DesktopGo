@@ -1,9 +1,10 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::icons::models::{IconMutationTarget, InvalidIconEntry};
+use crate::icons::models::{IconMutationTarget, InvalidIconEntry, SnapshotIconItem};
 
 use super::super::item::is_web_url;
+use super::super::operation_log::{record, Action, Record, SourceResult};
 use super::super::source::IconSource;
 use super::super::storage::{
     load_icon_library_snapshot, lock_icon_library, lock_icon_library_for_edit,
@@ -15,6 +16,9 @@ use crate::icons::search_icon_plan::{is_special_shell_path, is_uwp_shell_path};
 
 const DELETE_SOURCE_SETTING_KEY: &str = "deleteIconSourceFile";
 const DELETE_NEW_FILE_SOURCE_SETTING_KEY: &str = "deleteNewFileSource";
+
+#[cfg(test)]
+mod tests;
 
 pub(in crate::icons) fn scan_invalid_icons_windows(
     app_handle: &tauri::AppHandle,
@@ -86,7 +90,7 @@ fn set_icons_hidden_state_in_snapshot_windows(
         max_snapshot_display_order(&snapshot)
     };
 
-    let mut changed_count = 0usize;
+    let mut changes = Vec::new();
     for item in &mut snapshot.icons {
         if id_set.contains(&item.id) && item.hidden != hidden {
             item.hidden = hidden;
@@ -94,12 +98,17 @@ fn set_icons_hidden_state_in_snapshot_windows(
                 max_display_order = max_display_order.saturating_add(1);
                 item.display_order = max_display_order;
             }
-            changed_count += 1;
+            changes.push(Record::for_icon(
+                item,
+                if hidden { Action::Hide } else { Action::Unhide },
+            ));
         }
     }
 
+    let changed_count = changes.len();
     if changed_count > 0 {
         write_icon_snapshot(app_handle, source, &snapshot)?;
+        record(app_handle, changes, &snapshot.icons);
     }
 
     Ok(changed_count)
@@ -137,45 +146,125 @@ fn delete_icons_in_snapshot_windows(
     }
 
     let managed_entry_dir = icon_entry_dir_windows(app_handle)?;
-    for item in &removed_items {
-        let entry_path = PathBuf::from(&item.path);
-        if entry_path.parent() == Some(managed_entry_dir.as_path()) && entry_path.is_file() {
-            std::fs::remove_file(&entry_path).map_err(|error| {
-                format!(
-                    "Failed to remove managed icon entry {:?}: {}",
-                    entry_path, error
-                )
-            })?;
-        }
-        remove_cached_icon_file(app_handle, &item.icon)?;
+    let (outcomes, result) = delete_items(
+        &removed_items,
+        &managed_entry_dir,
+        |item| remove_cached_icon_file(app_handle, &item.icon),
+        || DeletePolicy {
+            preserve: preserve_source_files,
+            all: read_delete_source_setting(app_handle),
+            new: read_delete_new_file_source_setting(app_handle),
+        },
+        delete_paths_to_recycle_bin,
+    );
+    let result = result.and_then(|()| write_icon_snapshot(app_handle, source, &snapshot));
+    let count = removed_items.len();
+    let records = deletion_records(&removed_items, outcomes, result.is_ok());
+    if hidden {
+        snapshot.icons.extend(removed_items);
     }
+    record(app_handle, records, &snapshot.icons);
+    result.map(|()| count)
+}
 
-    // 源文件删除判定：全局开关对所有图标生效；「仅新建」开关只对 origin=new
-    // 的图标生效。失败仅记录，不影响条目移除。
-    let delete_source_all = read_delete_source_setting(app_handle);
-    let delete_source_new = read_delete_new_file_source_setting(app_handle);
-    if !preserve_source_files {
-        let source_paths: Vec<PathBuf> = removed_items
-            .iter()
-            .filter(|item| delete_source_all || (delete_source_new && item.origin == "new"))
-            .filter(|item| {
-                !is_web_url(&item.target_path)
-                    && !is_special_shell_path(&item.path)
-                    && !is_uwp_shell_path(&item.path)
-            })
-            .map(|item| PathBuf::from(&item.path))
-            .filter(|entry_path| {
-                !entry_path.as_os_str().is_empty()
-                    && entry_path.parent() != Some(managed_entry_dir.as_path())
-            })
-            .collect();
-        if let Err(error) = delete_paths_to_recycle_bin(&source_paths) {
-            eprintln!("Failed to recycle source files: {error}");
+fn deletion_records(
+    items: &[SnapshotIconItem],
+    outcomes: Vec<SourceResult>,
+    saved: bool,
+) -> Vec<Record> {
+    items
+        .iter()
+        .zip(outcomes)
+        .map(|(item, source)| Record::for_icon(item, Action::Delete { saved, source }))
+        .collect()
+}
+
+struct DeletePolicy {
+    preserve: bool,
+    all: bool,
+    new: bool,
+}
+
+// Cleanup and recycling precede the snapshot commit. Keep the outcomes even
+// if cleanup stops halfway or the snapshot cannot be replaced.
+fn delete_items(
+    items: &[SnapshotIconItem],
+    managed_dir: &Path,
+    remove_cache: impl Fn(&SnapshotIconItem) -> Result<(), String>,
+    policy: impl FnOnce() -> DeletePolicy,
+    recycle: impl FnOnce(&[PathBuf]) -> Result<(), String>,
+) -> (Vec<SourceResult>, Result<(), String>) {
+    let mut outcomes = vec![SourceResult::Kept; items.len()];
+    let result = (|| {
+        for (item, outcome) in items.iter().zip(&mut outcomes) {
+            let path = Path::new(&item.path);
+            if path.parent() == Some(managed_dir) && path.is_file() {
+                std::fs::remove_file(path).map_err(|error| {
+                    format!("Failed to remove managed icon entry {:?}: {}", path, error)
+                })?;
+                *outcome = SourceResult::ManagedRemoved;
+            }
+            remove_cache(item)?;
         }
-    }
+        recycle_sources(items, managed_dir, policy(), &mut outcomes, recycle);
+        Ok(())
+    })();
+    (outcomes, result)
+}
 
-    write_icon_snapshot(app_handle, source, &snapshot)?;
-    Ok(removed_items.len())
+fn path_present(path: &Path) -> Option<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Some(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+fn recycle_sources(
+    items: &[SnapshotIconItem],
+    managed_dir: &Path,
+    policy: DeletePolicy,
+    outcomes: &mut [SourceResult],
+    recycle: impl FnOnce(&[PathBuf]) -> Result<(), String>,
+) {
+    let mut paths = Vec::new();
+    let mut attempts = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        if policy.preserve || !(policy.all || (policy.new && item.origin == "new")) {
+            continue;
+        }
+        let path = Path::new(&item.path);
+        if item.path.is_empty()
+            || path.parent() == Some(managed_dir)
+            || is_web_url(&item.target_path)
+            || is_special_shell_path(&item.path)
+            || is_uwp_shell_path(&item.path)
+        {
+            if outcomes[index] == SourceResult::Kept {
+                outcomes[index] = SourceResult::Skipped;
+            }
+            continue;
+        }
+        attempts.push((index, path_present(path)));
+        paths.push(path.to_path_buf());
+    }
+    if paths.is_empty() {
+        return;
+    }
+    let result = recycle(&paths);
+    if let Err(error) = &result {
+        eprintln!("Failed to recycle source files: {error}");
+    }
+    // The shell reports one status for the batch. A missing source after an
+    // aborted operation does not prove that it reached the Recycle Bin.
+    for ((index, before), path) in attempts.into_iter().zip(paths) {
+        outcomes[index] = match (before, path_present(&path)) {
+            (Some(false), _) => SourceResult::Missing,
+            (Some(true), Some(false)) if result.is_ok() => SourceResult::Recycled,
+            (_, Some(true)) => SourceResult::RecycleFailed,
+            _ => SourceResult::Unconfirmed,
+        };
+    }
 }
 
 /// 读取「删除图标时同时删除源文件」设置开关（对全部图标生效）；默认关闭。

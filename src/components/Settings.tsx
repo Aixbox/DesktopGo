@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Info,
   Images,
+  History,
   LayoutTemplate,
   Search,
   Bot,
@@ -27,6 +28,7 @@ import { AiSettingsPanel } from '@/components/settings/AiSettingsPanel'
 import { GeneralSettingsPanel } from '@/components/settings/GeneralSettingsPanel'
 import { IconManagerPanel } from '@/components/settings/IconManagerPanel'
 import { LayoutLibraryPanel } from '@/components/settings/LayoutLibraryPanel'
+import { OperationLogPanel } from '@/components/settings/OperationLogPanel'
 import {
   shouldSkipReturnToMainOnClose,
   waitForWindowPersistentSync,
@@ -37,6 +39,7 @@ const NAV_ITEMS: { key: SettingsNavKey; label: string; icon: ReactNode }[] = [
   { key: 'search', label: '搜索', icon: <Search className="w-4 h-4" /> },
   { key: 'iconManager', label: '图标库', icon: <Images className="w-4 h-4" /> },
   { key: 'layoutLibrary', label: '布局库', icon: <LayoutTemplate className="w-4 h-4" /> },
+  { key: 'operationLog', label: '操作日志', icon: <History className="w-4 h-4" /> },
   { key: 'ai', label: 'AI 助手', icon: <Bot className="w-4 h-4" /> },
   { key: 'update', label: '更新', icon: <RefreshCw className="w-4 h-4" /> },
   { key: 'about', label: '关于', icon: <Info className="w-4 h-4" /> },
@@ -47,6 +50,7 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   search: 'max-w-[1180px]',
   iconManager: 'max-w-[1240px]',
   layoutLibrary: 'max-w-[1120px]',
+  operationLog: 'max-w-[1120px]',
   ai: 'max-w-[1120px]',
   update: 'max-w-[1240px]',
   about: 'max-w-[1360px]',
@@ -222,6 +226,7 @@ export function Settings() {
               )}
               {activeNav === 'iconManager' && <IconManagerPanel />}
               {activeNav === 'layoutLibrary' && <LayoutLibraryPanel />}
+              {activeNav === 'operationLog' && <OperationLogPanel />}
               {activeNav === 'ai' && <AiSettingsPanel />}
               {activeNav === 'update' && <UpdatePanel />}
               {activeNav === 'about' && <AboutPanel />}

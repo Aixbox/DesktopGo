@@ -18,6 +18,8 @@ pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, 
 #[cfg(windows)]
 pub(crate) use catalog_windows::library_busy;
 #[cfg(windows)]
+pub(crate) use catalog_windows::operation_log;
+#[cfg(windows)]
 pub(crate) use catalog_windows::operations::drag_out_icon;
 #[cfg(windows)]
 pub(crate) use catalog_windows::preview::protocol as preview_protocol;

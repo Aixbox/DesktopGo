@@ -56,6 +56,9 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(findSettingsSearchResults('复制提示词', 'zh')[0]?.setting.id, 'ai-cli')
   assert.equal(findSettingsSearchResults('获取模型', 'zh')[0]?.setting.id, 'ai-model')
   assert.equal(findSettingsSearchResults('隐藏密码', 'zh')[0]?.setting.id, 'hidden-icons')
+  assert.equal(findSettingsSearchResults('操作日志', 'zh')[0]?.navKey, 'operationLog')
+  assert.equal(findSettingsSearchResults('删除记录', 'zh')[0]?.setting.id, 'operation-log')
+  assert.equal(findSettingsSearchResults('recycle bin', 'en')[0]?.navKey, 'operationLog')
 
   const catalogIds = SETTINGS_SEARCH_CATALOG.flatMap(section =>
     section.settings.map(setting => setting.id)
@@ -77,6 +80,7 @@ test('settings search returns localized labels, owning pages, and stable targets
     './AiModelField.tsx',
     './CliInstallCard.tsx',
     './LayoutLibraryPanel.tsx',
+    './OperationLogPanel.tsx',
     './UpdatePanel.tsx',
     './AboutPanel.tsx',
   ]

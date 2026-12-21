@@ -100,6 +100,7 @@ fn create_new_file_windows(
     }
     .map_err(|error| format!("创建文件失败：{error}"))?;
 
+    crate::icons::operation_log::created(app_handle, &target);
     let name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
