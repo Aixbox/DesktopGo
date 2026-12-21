@@ -15,6 +15,7 @@ export function useHiddenAccess(launchpad = false) {
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && hiddenIcons.snapshot().access) {
+        if (document.querySelector('dialog[data-hidden-editor][open]')) return
         event.preventDefault()
         event.stopImmediatePropagation()
         hiddenIcons.lock()
@@ -24,7 +25,7 @@ export function useHiddenAccess(launchpad = false) {
     return () => window.removeEventListener('keydown', onEscape, true)
   }, [])
   useEffect(() => {
-    const { lock, passwordChanged } = hiddenIcons
+    const { lock, onBlur, passwordChanged } = hiddenIcons
     const visibility = () => {
       if (document.hidden) lock()
     }
@@ -38,12 +39,12 @@ export function useHiddenAccess(launchpad = false) {
       void hiddenIcons.check()
     }
     window.addEventListener('pagehide', lock)
-    window.addEventListener('blur', lock)
+    window.addEventListener('blur', onBlur)
     document.addEventListener('visibilitychange', visibility)
     return () => {
       lock()
       window.removeEventListener('pagehide', lock)
-      window.removeEventListener('blur', lock)
+      window.removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', visibility)
       stops.forEach(stop => void stop.then(dispose => dispose()).catch(() => {}))
     }

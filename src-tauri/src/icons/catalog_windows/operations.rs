@@ -23,3 +23,15 @@ pub(in crate::icons) use query::{
 };
 pub(in crate::icons) use rename::rename_icon_entry_windows;
 pub(in crate::icons) use update::update_icon_entry_windows;
+
+fn edit_index(
+    snapshot: &crate::icons::models::IconSnapshot,
+    id: &str,
+    hidden: bool,
+) -> Result<usize, String> {
+    snapshot
+        .icons
+        .iter()
+        .position(|item| item.id == id && item.hidden == hidden)
+        .ok_or_else(|| "图标已不存在，请刷新后重试。".to_string())
+}

@@ -58,15 +58,18 @@ pub(crate) fn visible_icon_entries(
     }
 }
 
-pub fn get_icon_edit_source(app_handle: tauri::AppHandle, id: &str) -> Result<String, String> {
+pub fn get_icon_edit_source(
+    app_handle: tauri::AppHandle,
+    id: &str,
+    hidden: bool,
+) -> Result<String, String> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::get_icon_edit_source(&app_handle, id)
+        catalog_windows::operations::get_icon_edit_source(&app_handle, id, hidden)
     }
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
-        let _ = id;
+        let _ = (app_handle, id, hidden);
         Err("Not supported on this platform".to_string())
     }
 }
@@ -227,15 +230,15 @@ pub fn create_icon_entry(
 pub fn update_icon_entry(
     app_handle: tauri::AppHandle,
     input: UpdateIconEntryInput,
+    scope: &crate::hidden_icons::EditAccess<'_>,
 ) -> Result<(), String> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::update_icon_entry_windows(&app_handle, input)
+        catalog_windows::operations::update_icon_entry_windows(&app_handle, input, scope)
     }
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
-        let _ = input;
+        let _ = (app_handle, input, scope);
         Err("Not supported on this platform".to_string())
     }
 }
@@ -244,14 +247,15 @@ pub fn rename_icon_entry(
     app_handle: tauri::AppHandle,
     id: &str,
     name: &str,
+    scope: &crate::hidden_icons::EditAccess<'_>,
 ) -> Result<Vec<IconRenameResult>, String> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::rename_icon_entry_windows(&app_handle, id, name)
+        catalog_windows::operations::rename_icon_entry_windows(&app_handle, id, name, scope)
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, id, name);
+        let _ = (app_handle, id, name, scope);
         Err("Not supported on this platform".to_string())
     }
 }

@@ -84,6 +84,30 @@ pub(crate) fn check(window: &Window, access: &str) -> Result<(), String> {
         .check(window.label(), access)
 }
 
+/// An editor targets exactly one list. Recheck after waiting for the library
+/// lock and before publishing data or committing a potentially slow edit.
+pub(crate) struct EditAccess<'a> {
+    window: &'a Window,
+    token: Option<&'a str>,
+}
+
+impl<'a> EditAccess<'a> {
+    pub(crate) fn new(window: &'a Window, token: Option<&'a str>) -> Self {
+        Self { window, token }
+    }
+
+    pub(crate) fn hidden(&self) -> bool {
+        self.token.is_some()
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if let Some(token) = self.token {
+            check(self.window, token)?;
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn revoke(app: &AppHandle, label: &str) {
     if let Ok(mut grants) = app.state::<Access>().0.lock() {
         grants.lock(label, None);

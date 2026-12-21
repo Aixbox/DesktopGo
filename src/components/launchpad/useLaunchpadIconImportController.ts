@@ -8,7 +8,8 @@ import { deriveIconEntryName } from '@/lib/iconManager'
 import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
-import { getIconEditTarget, type AddIconDialogDraft } from '../icons/addIconDialogState'
+import type { AddIconDialogDraft } from '../icons/addIconDialogState'
+import { loadIconEditDraft, saveIconEdit } from '../icons/iconEdit'
 import {
   buildDroppedCreateInput,
   chooseDroppedFileMove,
@@ -124,41 +125,15 @@ export function useLaunchpadIconImportController({
     if (!editRequestedIcon) return
     iconEditSourceRequestRef.current += 1
     const requestId = iconEditSourceRequestRef.current
-    const iconSource =
-      editRequestedIcon.icon_source ?? (editRequestedIcon.custom_icon_path ? 'custom' : 'target')
-
-    void invoke<string>('get_icon_edit_source', { id: editRequestedIcon.id })
-      .catch(() => '')
-      .then(canonicalSource => {
-        if (iconEditSourceRequestRef.current !== requestId) return
-        // Display URLs are not editable data. Never persist a thumbnail as the original.
-        const original =
-          canonicalSource ||
-          (editRequestedIcon.icon_base64.startsWith('data:image/')
-            ? editRequestedIcon.icon_base64
-            : '')
-        const isWebsiteTarget = editRequestedIcon.item_type === 'website' && iconSource === 'target'
-        setAddIconInitialDraft({
-          entryKind: editRequestedIcon.item_type === 'website' ? 'website' : 'app',
-          displayName: customNames[editRequestedIcon.path] ?? editRequestedIcon.name,
-          targetPath: getIconEditTarget(editRequestedIcon),
-          launchArguments: editRequestedIcon.launch_arguments ?? '',
-          workingDirectory: editRequestedIcon.working_directory ?? '',
-          customIconPath: editRequestedIcon.custom_icon_path ?? '',
-          websiteIconBase64: isWebsiteTarget ? original : '',
-          generatedIconBase64: isWebsiteTarget ? '' : canonicalSource,
-          currentIconBase64: original,
-          iconSource,
-          iconColor: editRequestedIcon.icon_color ?? 'none',
-          iconText: editRequestedIcon.icon_text ?? '',
-          iconTextColor: editRequestedIcon.icon_text_color || undefined,
-        })
-        setSingleDrop(null)
-        setEditingDropIndex(null)
-        setEditingIcon(editRequestedIcon)
-        setAddIconDialogOpen(true)
-        clearIconEditRequest()
-      })
+    void loadIconEditDraft(editRequestedIcon, customNames[editRequestedIcon.path]).then(draft => {
+      if (iconEditSourceRequestRef.current !== requestId) return
+      setAddIconInitialDraft(draft)
+      setSingleDrop(null)
+      setEditingDropIndex(null)
+      setEditingIcon(editRequestedIcon)
+      setAddIconDialogOpen(true)
+      clearIconEditRequest()
+    })
 
     return () => {
       if (iconEditSourceRequestRef.current === requestId) iconEditSourceRequestRef.current += 1
@@ -380,22 +355,7 @@ export function useLaunchpadIconImportController({
   const handleSaveIconEdit = useCallback(
     async (draft: AddIconDialogDraft) => {
       if (!editingIcon) return
-      await invoke('update_icon_entry', {
-        input: {
-          id: editingIcon.id,
-          displayName: draft.displayName,
-          targetPath: draft.targetPath,
-          launchArguments: draft.launchArguments,
-          workingDirectory: draft.workingDirectory,
-          customIconPath: draft.customIconPath,
-          websiteIconBase64: draft.websiteIconBase64 ?? '',
-          generatedIconBase64: draft.generatedIconBase64 ?? '',
-          iconSource: draft.iconSource ?? 'target',
-          iconColor: draft.iconColor ?? 'none',
-          iconText: draft.iconText ?? '',
-          iconTextColor: draft.iconTextColor ?? '',
-        },
-      })
+      await saveIconEdit(editingIcon.id, draft)
       clearCustomName(editingIcon.path)
       await fetchIcons()
       toast.success(translate('“{name}”已更新。', { name: draft.displayName }), {

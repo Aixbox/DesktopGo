@@ -160,7 +160,24 @@ test('extraction and editable previews use the foreground while the current choi
   )
 })
 
+test('replacing an existing custom icon opens the picker independently of cropping', () => {
+  for (const customPreview of ['custom.png', '']) {
+    const actions = []
+    const tree = render({
+      customPreview,
+      onPickCustomIcon: () => actions.push('replace'),
+      onOpenCropEditor: target => actions.push(target.kind),
+    })
+    const [replace] = collect(tree, node => node.props['aria-label'] === '更换自定义图标')
+    assert.equal(replace.props.type, 'button')
+    assert.ok(!replace.props.disabled)
+    replace.props.onClick()
+    assert.deepEqual(actions, ['replace'])
+  }
+})
+
 test('all preview choices keep a stationary clickable surface while only their non-interactive artwork lifts', () => {
+  const isPreview = node => node.type === 'button' && node.props['aria-label'] !== '更换自定义图标'
   const seen = new Set()
   for (const options of [
     {},
@@ -174,7 +191,7 @@ test('all preview choices keep a stationary clickable surface while only their n
       onOpenCropEditor: target => actions.push(target.kind),
       onPickCustomIcon: () => actions.push('add'),
     })
-    const buttons = collect(tree, node => node.type === 'button')
+    const buttons = collect(tree, isPreview)
     for (const button of buttons) {
       assert.match(button.props.className, /h-16 w-16/)
       assert.doesNotMatch(button.props.className, /translate|scale|transform/)
@@ -194,6 +211,8 @@ test('all preview choices keep a stationary clickable surface while only their n
   const disabledButtons = collect(render({ disabled: true }), node => node.type === 'button')
   assert.ok(disabledButtons.every(button => button.props.disabled))
   assert.ok(
-    disabledButtons.every(button => !button.props.children.props.className.includes('translate-y'))
+    disabledButtons
+      .filter(isPreview)
+      .every(button => !button.props.children.props.className.includes('translate-y'))
   )
 })

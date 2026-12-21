@@ -46,6 +46,7 @@ import {
 export type { IconCropResult } from './iconCropResult'
 
 type IconCropDialogProps = {
+  portalContainer?: HTMLElement
   open: boolean
   source: string
   initialColor: IconColorId
@@ -110,6 +111,7 @@ const CROP_CORNER_RADIUS_POINTS: Array<{ corner: CropCorner; className: string }
 ]
 
 export function IconCropDialog({
+  portalContainer,
   open,
   source,
   initialColor,
@@ -121,6 +123,7 @@ export function IconCropDialog({
   return (
     <IconCropDialogContent
       key={source}
+      portalContainer={portalContainer}
       open={open}
       source={source}
       initialColor={initialColor}
@@ -130,7 +133,13 @@ export function IconCropDialog({
   )
 }
 
-function IconCropDialogContent({ source, initialColor, onCancel, onApply }: IconCropDialogProps) {
+function IconCropDialogContent({
+  portalContainer = document.body,
+  source,
+  initialColor,
+  onCancel,
+  onApply,
+}: IconCropDialogProps) {
   const titleId = useId()
   const descriptionId = useId()
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -910,6 +919,6 @@ function IconCropDialogContent({ source, initialColor, onCancel, onApply }: Icon
         </NativeScrollArea>
       </div>
     </div>,
-    document.body
+    portalContainer
   )
 }

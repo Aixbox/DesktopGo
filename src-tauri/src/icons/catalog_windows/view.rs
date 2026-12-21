@@ -78,6 +78,7 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
         .filter(|item| item.hidden == hidden)
         .collect::<Vec<_>>();
     ordered_items.sort_by_key(|item| item.display_order);
+    let entry_dir = base_dir.join("icon-library-entries");
 
     ordered_items
         .into_iter()
@@ -88,9 +89,9 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
                     id: item.id.clone(),
                     name: item.name.clone(),
                     path: item.path.clone(),
-                    shell_path: shell_entry_path(item, &base_dir.join("icon-library-entries"))
-                        .to_string(),
+                    shell_path: shell_entry_path(item, &entry_dir).to_string(),
                     target_path: item.target_path.clone(),
+                    is_direct_shortcut: is_direct_shortcut(item, &entry_dir),
                     launch_arguments: item.launch_arguments.clone(),
                     working_directory: item.working_directory.clone(),
                     custom_icon_path: item.custom_icon_path.clone(),

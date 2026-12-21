@@ -132,14 +132,11 @@ pub(in crate::icons) fn get_all_icon_manager_items_windows(
 pub(in crate::icons) fn get_icon_edit_source(
     app_handle: &tauri::AppHandle,
     id: &str,
+    hidden: bool,
 ) -> Result<String, String> {
     let _library = lock_icon_library()?;
     let snapshot = load_icon_library_query_snapshot(app_handle)?;
-    let item = snapshot
-        .icons
-        .iter()
-        .find(|item| item.id == id && !item.hidden)
-        .ok_or_else(|| "Icon entry was not found".to_string())?;
+    let item = &snapshot.icons[super::edit_index(&snapshot, id, hidden)?];
     let rel_path = item.icon.as_str();
     if rel_path.is_empty() {
         return Ok(String::new());
@@ -153,7 +150,8 @@ pub(in crate::icons) fn get_icon_edit_source(
     }
 
     let source = read_icon_file_as_data_uri(&snapshot_base_dir(app_handle)?.join(rel_path));
-    if source.is_empty() {
+    // An unreadable cache must still allow replacement after an authorized lookup.
+    if source.is_empty() && !hidden {
         return Err("Icon edit source could not be read".to_string());
     }
     Ok(source)

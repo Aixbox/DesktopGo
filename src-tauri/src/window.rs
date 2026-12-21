@@ -644,7 +644,12 @@ fn attach_blur_handler(app: &tauri::AppHandle) {
             }
             tauri::WindowEvent::Focused(false) => {
                 #[cfg(windows)]
-                if crate::windows_drag_out::is_active() {
+                // Windows disables the owner while its native file picker has focus.
+                if crate::windows_drag_out::is_active()
+                    || app_handle
+                        .get_webview_window("main")
+                        .is_some_and(|owner| matches!(owner.is_enabled(), Ok(false)))
+                {
                     return;
                 }
                 let state = app_handle.state::<MainWindowState>();

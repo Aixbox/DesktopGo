@@ -38,6 +38,7 @@ pub struct IconManagerItem {
     pub path: String,
     pub shell_path: String,
     pub target_path: String,
+    pub is_direct_shortcut: bool,
     pub launch_arguments: String,
     pub working_directory: String,
     pub custom_icon_path: String,

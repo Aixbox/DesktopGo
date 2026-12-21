@@ -113,8 +113,17 @@ pub async fn get_icon_manager_items(
 }
 
 #[tauri::command]
-pub fn get_icon_edit_source(app_handle: tauri::AppHandle, id: String) -> Result<String, String> {
-    icons::get_icon_edit_source(app_handle, &id)
+pub fn get_icon_edit_source(
+    window: tauri::Window,
+    app_handle: tauri::AppHandle,
+    id: String,
+    access: Option<String>,
+) -> Result<String, String> {
+    let scope = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
+    scope.check()?;
+    let source = icons::get_icon_edit_source(app_handle, &id, scope.hidden())?;
+    scope.check()?;
+    Ok(source)
 }
 
 #[tauri::command]
@@ -248,10 +257,13 @@ pub async fn import_app_entries(
 
 #[tauri::command]
 pub fn update_icon_entry(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     input: icons::UpdateIconEntryInput,
+    access: Option<String>,
 ) -> Result<(), String> {
-    icons::update_icon_entry(app_handle, input)
+    let scope = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
+    icons::update_icon_entry(app_handle, input, &scope)
 }
 
 #[tauri::command]
@@ -261,13 +273,20 @@ pub async fn extract_website_icon(url: String) -> Result<WebsiteIconResult, Stri
 
 #[tauri::command]
 pub async fn rename_icon_entry(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     id: String,
     name: String,
+    access: Option<String>,
 ) -> Result<Vec<icons::IconRenameResult>, String> {
-    tauri::async_runtime::spawn_blocking(move || icons::rename_icon_entry(app_handle, &id, &name))
-        .await
-        .map_err(|error| format!("无法完成文件重命名：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
+        let changes = icons::rename_icon_entry(app_handle, &id, &name, &scope)?;
+        scope.check()?;
+        Ok(changes)
+    })
+    .await
+    .map_err(|error| format!("无法完成文件重命名：{error}"))?
 }
 
 #[tauri::command]
