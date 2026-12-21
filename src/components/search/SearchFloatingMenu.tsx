@@ -164,6 +164,6 @@ export function SearchFloatingMenu({
         </div>
       </NativeScrollArea>
     </div>,
-    document.body
+    document.getElementById('root')!
   )
 }

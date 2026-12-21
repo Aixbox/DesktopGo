@@ -90,32 +90,42 @@ body::before {
   pointer-events: none;
 }
 
-/* 菜单滚动锁会重设 body 内边距；窗口边界直接跟随视口，不依赖 body 布局。 */
-#root {
+/* 菜单滚动锁会重设 body 内边距。窗口和遮罩都用视口坐标，包括隐藏图标
+ * 编辑器内的 fixed Portal，避免对已内缩的父层再扣一次阴影留白。 */
+#root,
+.window-portal-overlay {
   position: fixed;
   inset: var(--window-shadow-inset);
   width: auto;
   height: auto;
-  /* 直角裁切，只负责兜住普通后代；圆角一律交给下面的 clip-path。
-   * 这里不能再写 border-radius：它和 clip-path 几何完全重合，两层圆角裁切各自生成
-   * 半透明边缘像素、覆盖率相乘（50% × 50% = 25%），alpha 过渡变陡就是肉眼可见的锯齿。 */
+}
+
+#root {
   overflow: hidden;
-  /* 窗口圆角的唯一来源。用 clip-path 而不是 border-radius，是因为只有它能裁到
-   * position: fixed 的后代，同时保留视口坐标，不影响拖拽和框选。
-   * 基础值 round 是回退形状（不支持 corner-shape / shape() 的环境，此时半径
-   * 也未经全局补偿）；连续曲率轮廓由文件末尾 @supports 块内的
-   * shape() 超椭圆（var(--window-corner-clip)）接管。 */
-  clip-path: inset(0 round var(--radius-2xl));
   isolation: isolate;
 }
 
-/* Portal 遮罩与内容使用同一边界，避免覆盖透明阴影区和圆角。 */
-.window-portal-overlay {
-  inset: var(--window-shadow-inset);
-  border-radius: var(--radius-2xl);
-  /* 背景边角形状须与 clip-path 的轮廓一致（回退 round；连续曲率见 @supports 块）。 */
-  corner-shape: round;
+/* 每个独立绘制层只裁一次。clip-path 能裁到 fixed 后代且保留视口坐标；
+ * 再叠加同形 border-radius 会使抗锯齿边缘的覆盖率相乘。 */
+#root,
+body > .window-portal-overlay,
+dialog.window-portal-overlay {
   clip-path: inset(0 round var(--radius-2xl));
+}
+
+/* showModal() 跳出祖先裁切。让顶层 dialog 自己画遮罩，面板和投影放在其内。
+ * ::backdrop 独立于 dialog 绘制，不依赖它继承窗口变量。 */
+dialog.window-portal-overlay {
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+dialog.window-portal-overlay::backdrop {
+  background: transparent;
+  pointer-events: none;
 }
 
 /* 连续曲率窗口轮廓：shape() 超椭圆 + 投影/遮罩同步换形。
@@ -126,12 +136,9 @@ body::before {
     corner-shape: var(--ui-corner-shape);
   }
 
-  #root {
-    clip-path: var(--window-corner-clip);
-  }
-
-  .window-portal-overlay {
-    corner-shape: var(--ui-corner-shape);
+  #root,
+  body > .window-portal-overlay,
+  dialog.window-portal-overlay {
     clip-path: var(--window-corner-clip);
   }
 }

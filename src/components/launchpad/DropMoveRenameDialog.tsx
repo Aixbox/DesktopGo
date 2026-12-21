@@ -64,9 +64,12 @@ export function DropMoveRenameDialog({
         if (!submitting.current) onCancel()
       }}
       onKeyDown={event => event.stopPropagation()}
-      className="m-auto w-[calc(100%-2rem)] max-w-sm overflow-hidden rounded-card border border-border bg-card text-card-foreground shadow-xl backdrop:bg-black/35"
+      className="window-portal-overlay bg-black/35 text-card-foreground open:flex"
     >
-      <form onSubmit={submit}>
+      <form
+        className="m-auto w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-card border border-border bg-card shadow-xl"
+        onSubmit={submit}
+      >
         <div className="space-y-1 border-b border-border/80 px-5 py-4">
           <h2 id={`${id}-title`} className="text-base font-semibold">
             {translate('重命名移入项目')}

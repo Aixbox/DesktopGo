@@ -24,7 +24,7 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 /**
  * 悬停卡片的放大预览：只放一张缩略图，不带名字和统计。
  *
- * 挂到 body 上而不是留在卡片里：抽屉是 `overflow-hidden`、卡片区是 `overflow-x-auto`，
+ * 挂到 #root 上而不是留在卡片里：抽屉是 `overflow-hidden`、卡片区是 `overflow-x-auto`，
  * 贴边的卡片会把自己上方的浮层裁掉。定位用 fixed，卡片在抽屉底部，默认往上弹。
  */
 export function LayoutHoverPreview({ anchor, iconImages }: LayoutHoverPreviewProps) {
@@ -87,6 +87,6 @@ export function LayoutHoverPreview({ anchor, iconImages }: LayoutHoverPreviewPro
         <LayoutThumbnailView thumbnail={anchor.thumbnail} iconImages={iconImages} />
       </div>
     </div>,
-    document.body
+    document.getElementById('root')!
   )
 }

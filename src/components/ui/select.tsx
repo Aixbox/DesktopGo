@@ -479,7 +479,7 @@ const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                   </div>
                 </NativeScrollArea>
               </div>,
-              document.body
+              document.getElementById('root')!
             )
           : null}
       </>

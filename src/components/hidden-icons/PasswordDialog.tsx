@@ -97,7 +97,7 @@ export function PasswordDialog({ prompt }: { prompt: Prompt }) {
     <dialog
       ref={dialog}
       aria-labelledby="hidden-password-title"
-      className="m-auto w-[min(22rem,92vw)] rounded-card border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-black/35"
+      className="window-portal-overlay bg-black/35 text-foreground open:flex"
       onCancel={event => {
         event.preventDefault()
         if (!busy || verify) hiddenIcons.lock()
@@ -106,7 +106,7 @@ export function PasswordDialog({ prompt }: { prompt: Prompt }) {
     >
       <form
         key={prompt}
-        className="space-y-3.5"
+        className="m-auto w-[min(22rem,92vw)] space-y-3.5 rounded-card border border-border bg-card p-5 shadow-lg"
         onSubmit={event => void submit(event)}
         autoComplete="off"
         noValidate

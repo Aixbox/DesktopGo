@@ -172,7 +172,7 @@ export default function HiddenEntryEditor({ initial, onClose }: Props) {
     <dialog
       ref={setDialog}
       aria-labelledby={titleId}
-      className="m-auto max-h-[94vh] w-[min(44rem,94vw)] rounded-xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/25 backdrop:backdrop-blur-[2px]"
+      className="window-portal-overlay overflow-hidden bg-black/25 text-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:backdrop-blur-[2px] open:flex"
       onCancel={event => {
         event.preventDefault()
         if (crop) setCrop(null)
@@ -188,7 +188,7 @@ export default function HiddenEntryEditor({ initial, onClose }: Props) {
     >
       <form
         inert={!!crop}
-        className="flex max-h-[93vh] flex-col"
+        className="m-auto flex max-h-[93vh] w-[min(44rem,94vw)] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
         onSubmit={event => void save(event)}
       >
         <div className="flex items-start justify-between gap-4 border-b border-border/80 px-5 py-3.5">

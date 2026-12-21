@@ -43,7 +43,7 @@ export const MenuSubContent = React.forwardRef<
   React.ElementRef<typeof MenuPrimitive.SubContent>,
   React.ComponentPropsWithoutRef<typeof MenuPrimitive.SubContent>
 >(({ className, ...props }, ref) => (
-  <MenuPrimitive.Portal>
+  <MenuPrimitive.Portal container={globalThis.document?.getElementById('root')}>
     <NativeScrollArea asChild gutter="auto">
       <MenuPrimitive.SubContent
         ref={ref}

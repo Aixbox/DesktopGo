@@ -70,7 +70,11 @@ test('clearing requires an explicit confirmation and consumes it exactly once', 
   })
   const [header, dialog] = exports.OperationLogPanel().props.children
   const request = header.props.children[1].props.children[1].props
-  const [cancel, confirm] = dialog.props.children[2].props.children.map(
+  const panel = dialog.props.children
+  assert.match(dialog.props.className, /window-portal-overlay/)
+  assert.doesNotMatch(dialog.props.className, /shadow-|backdrop:bg-/)
+  assert.match(panel.props.className, /shadow-lg/)
+  const [cancel, confirm] = panel.props.children[2].props.children.map(
     button => button.props.onClick
   )
   const modal = {

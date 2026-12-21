@@ -49,6 +49,6 @@ export function FocusedItemPresentation({
         className="pointer-events-none fixed inset-0 z-[281] overflow-visible"
       />
     </div>,
-    document.body
+    document.getElementById('root')!
   )
 }
