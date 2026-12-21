@@ -39,7 +39,8 @@ const invalidPins = [
   123456,
 ]
 
-function harness(configured = true, stored = pin) {
+function harness(configured = true) {
+  let stored = pin
   const commands = []
   const flow = createHiddenAccess(async (name, args) => {
     commands.push(name)
@@ -115,82 +116,53 @@ test('only complete ASCII PINs reach setup, change, confirmation and verificatio
   }
 })
 
-test('legacy changes preserve the complete original, including spaces, and require fresh verification', async () => {
-  const old = ' 旧版 arbitrary ' + 'x'.repeat(80) + ' '
-  for (const intent of ['open', 'manage', 'undo']) {
-    const { flow, commands } = harness(true, old)
-    const pending = intent === 'undo' ? flow.mutate('unhide', targets) : flow.request(intent)
-    await tick()
-    const initial = flow.snapshot().prompt
-    flow.toggleMigration()
-    flow.toggleMigration()
-    assert.equal(flow.snapshot().prompt, initial)
-    flow.toggleMigration()
-    assert.equal(flow.snapshot().prompt, 'migrate')
-    await assert.rejects(flow.submit({ ...credentials, current: '' }), /empty/)
-    await assert.rejects(flow.submit({ password: old, confirmation: old, current: old }), /format/)
-    await assert.rejects(
-      flow.submit({ ...credentials, confirmation: other, current: old }),
-      /mismatch/
-    )
-    assert.deepEqual(commands, ['hidden_password_configured'])
-    await assert.rejects(flow.submit({ ...credentials, current: old.trim() }), /invalid/)
-    assert.equal(flow.snapshot().prompt, 'migrate')
-    await flow.submit({ ...credentials, current: old })
-    assert.deepEqual(commands, [
-      'hidden_password_configured',
-      'set_hidden_password',
-      'set_hidden_password',
-    ])
-    assert.deepEqual(
-      flow.snapshot(),
-      intent === 'manage'
-        ? { configured: true }
-        : { configured: true, prompt: initial, migrated: true }
-    )
-    if (intent !== 'manage') await flow.submit({ password: pin })
-    assert.equal(await pending, intent === 'undo' ? 2 : null)
-    assert.equal(flow.snapshot().access, intent === 'open' ? 'grant' : undefined)
-  }
+test('changing a PIN requires the current PIN and a fresh unlock with the new one', async () => {
+  const { flow } = harness()
+  await flow.request('manage')
+  await assert.rejects(flow.submit({ password: other, confirmation: other }), /format/)
+  await flow.submit({ current: pin, password: other, confirmation: other })
+  assert.deepEqual(flow.snapshot(), { configured: true })
+  await flow.request('open')
+  await assert.rejects(flow.submit({ password: pin }), /invalid/)
+  await flow.submit({ password: other })
+  assert.equal(flow.snapshot().access, 'grant')
 })
 
-test('a delayed change event keeps the new PIN prompt and invalidates an in-flight grant', async () => {
+test('a password change cancels verification in flight and revokes a late grant', async () => {
   const grant = Promise.withResolvers()
-  const flow = createHiddenAccess(async name => {
+  const locks = []
+  const flow = createHiddenAccess(async (name, args) => {
     if (name === 'hidden_password_configured') return true
     if (name === 'unlock_hidden_icons') return grant.promise
+    if (name === 'lock_hidden_icons') locks.push(args.access)
   })
   await flow.request('open')
-  flow.toggleMigration()
-  await flow.submit({ ...credentials, current: 'old' })
-  flow.passwordChanged()
-  assert.equal(flow.snapshot().prompt, 'unlock')
   const verification = flow.submit({ password: pin })
   flow.passwordChanged()
   grant.resolve('late')
   await verification
-  assert.equal(flow.snapshot().access, undefined)
+  assert.deepEqual(flow.snapshot(), { configured: true })
+  assert.deepEqual(locks, [undefined, 'late'])
 })
 
-test('blur during migration cancels pending undo and a late save cannot reopen it', async () => {
-  const save = Promise.withResolvers()
+test('blur during undo verification cancels the action even if the PIN is accepted later', async () => {
+  const grant = Promise.withResolvers()
   const commands = []
   const flow = createHiddenAccess(async name => {
     commands.push(name)
     if (name === 'hidden_password_configured') return true
-    if (name === 'set_hidden_password') return save.promise
+    if (name === 'unlock_hidden_icons') return grant.promise
   })
   flow.subscribe(() => {})
   const pending = flow.mutate('unhide', targets)
   await tick()
-  flow.toggleMigration()
-  const submission = flow.submit({ ...credentials, current: 'old' })
+  const submission = flow.submit({ password: pin })
   flow.onBlur()
-  save.resolve()
+  grant.resolve('late')
   await submission
   assert.equal(await pending, null)
   assert.deepEqual(flow.snapshot(), { configured: true })
-  assert.deepEqual(commands, ['hidden_password_configured', 'set_hidden_password'])
+  assert.ok(!commands.includes('unhide_icons'))
 })
 
 test('legacy hidden rows, all, and path searches stay separate even with a mixed IPC response', async () => {
