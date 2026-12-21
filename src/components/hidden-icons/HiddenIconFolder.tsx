@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback, useLayoutEffect } from 'react'
 import { Eye } from 'lucide-react'
 import { hiddenIcons } from '@/lib/hiddenIcons'
+import { createPortal } from 'react-dom'
 import { translate } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { ICON_SIZE_CONFIG, getIconGridRowHeight } from '@/types'
@@ -81,13 +82,15 @@ export function HiddenIconFolder({ access }: { access: string }) {
     node.showModal()
     return () => node.close()
   }, [])
-  return (
+  // 让面板与遮罩一起继承启动台的材质规则，仍由 showModal 管理焦点和交互。
+  return createPortal(
     <dialog
       ref={dialog}
+      data-hidden-folder
       aria-label={translate('隐藏图标')}
       onCancel={hiddenIcons.lock}
       onKeyDown={event => event.stopPropagation()}
-      className="window-portal-overlay overflow-hidden bg-transparent text-foreground"
+      className="window-portal-overlay bg-transparent text-foreground"
     >
       <FolderModalView
         {...grid}
@@ -137,6 +140,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
           </div>
         )}
       />
-    </dialog>
+    </dialog>,
+    document.querySelector('.launchpad-bg') ?? document.body
   )
 }
