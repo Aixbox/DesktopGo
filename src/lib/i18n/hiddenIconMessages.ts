@@ -6,6 +6,8 @@ export const hiddenIconMessages = {
   修改密码: 'Change password',
   添加到启动台: 'Add to launchpad',
   移除启动台入口: 'Remove from launchpad',
+  默认图标: 'Default icon',
+  '仅修改启动台入口的名称和图标。': 'Edit the name and icon of the launchpad entry only.',
   设置隐藏图标密码: 'Set hidden icons password',
   修改隐藏图标密码: 'Change hidden icons password',
   解锁隐藏图标: 'Unlock hidden icons',

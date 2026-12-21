@@ -20,6 +20,7 @@ import {
   ICON_OPACITY_MIN,
 } from '@/types'
 import { isIconManagerViewMode } from './iconManager'
+import { isHiddenEntryAppearance, type HiddenEntryAppearance } from './hiddenEntryAppearance'
 import {
   DEFAULT_FOLDER_MATERIAL,
   isFolderMaterial,
@@ -77,6 +78,7 @@ type SettingKey =
   | 'launchpadOpenFocusTarget'
   | 'iconManagerViewMode'
   | 'showHiddenIconsEntry'
+  | 'hiddenIconsEntryAppearance'
   | 'iconContextMenuMode'
   | 'deleteIconSourceFile'
   | 'createFileTargetDir'
@@ -86,7 +88,7 @@ type SettingKey =
   | 'importedFilesDirectory'
 type ExtendedSettingKey = SettingKey
 
-type SettingValueMap = {
+export type SettingValueMap = {
   onboardingPending: boolean
   iconSize: IconSize
   iconCornerRadius: number
@@ -117,6 +119,7 @@ type SettingValueMap = {
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
   iconManagerViewMode: IconManagerViewMode
   showHiddenIconsEntry: boolean
+  hiddenIconsEntryAppearance: HiddenEntryAppearance
   iconContextMenuMode: IconContextMenuMode
   deleteIconSourceFile: boolean
   createFileTargetDir: string
@@ -156,6 +159,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'launchpadOpenFocusTarget',
   'iconManagerViewMode',
   'showHiddenIconsEntry',
+  'hiddenIconsEntryAppearance',
   'iconContextMenuMode',
   'deleteIconSourceFile',
   'createFileTargetDir',
@@ -193,6 +197,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   launchpadOpenFocusTarget: DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET,
   iconManagerViewMode: 'list',
   showHiddenIconsEntry: false,
+  hiddenIconsEntryAppearance: {},
   iconContextMenuMode: 'custom',
   deleteIconSourceFile: false,
   createFileTargetDir: '',
@@ -287,6 +292,7 @@ const validators: {
   launchpadOpenFocusTarget: isLaunchpadOpenFocus,
   iconManagerViewMode: isIconManagerViewMode,
   showHiddenIconsEntry: (value): value is boolean => typeof value === 'boolean',
+  hiddenIconsEntryAppearance: isHiddenEntryAppearance,
   iconContextMenuMode: isIconContextMenuMode,
   deleteIconSourceFile: (value): value is boolean => typeof value === 'boolean',
   createFileTargetDir: (value): value is string => typeof value === 'string',

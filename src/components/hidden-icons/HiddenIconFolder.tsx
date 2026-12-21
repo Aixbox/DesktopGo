@@ -1,5 +1,5 @@
 import { useRef, useState, useCallback, useLayoutEffect } from 'react'
-import { Pencil, Eye } from 'lucide-react'
+import { Eye } from 'lucide-react'
 import { hiddenIcons } from '@/lib/hiddenIcons'
 import { translate } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
@@ -14,7 +14,6 @@ import {
 import { Button } from '../ui/button'
 import { useToast } from '../ui/toast'
 import { useVisibilityRefresh } from './useHiddenAccess'
-import { HiddenIconEditor } from './HiddenIconEditor'
 
 const noop = () => {}
 const empty = new Set<string>()
@@ -37,7 +36,7 @@ function useHiddenItems(access: string, size: number) {
     }
   }, [access, size, toast])
   useVisibilityRefresh(refresh, true)
-  return { items, refresh }
+  return items
 }
 
 function useHiddenActions(access: string) {
@@ -68,8 +67,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
   const iconSize = useIconStore(store => store.iconSize)
   const titleLines = useIconStore(store => store.titleLineCount)
   const { columnWidth, logicalSize } = ICON_SIZE_CONFIG[iconSize]
-  const { items, refresh } = useHiddenItems(access, logicalSize)
-  const [editing, setEditing] = useState<IconItem | null>(null)
+  const items = useHiddenItems(access, logicalSize)
   const { restore, activate } = useHiddenActions(access)
   const children = items ?? []
   const grid = useFolderGridMeasurement({
@@ -110,7 +108,6 @@ export function HiddenIconFolder({ access }: { access: string }) {
         onPanelPointerDown={event => event.stopPropagation()}
         onPanelClick={noop}
         onActivateIcon={activate}
-        onEditIcon={setEditing}
         onExitComplete={noop}
         selectionMode={false}
         selectedSet={empty}
@@ -131,16 +128,6 @@ export function HiddenIconFolder({ access }: { access: string }) {
               variant="ghost"
               size="icon"
               className="size-7"
-              title={translate('编辑图标信息')}
-              aria-label={translate('编辑 {name}', { name: item.icon.name })}
-              onClick={() => setEditing(item)}
-            >
-              <Pencil />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
               title={translate('恢复')}
               aria-label={translate('恢复 {name}', { name: item.icon.name })}
               onClick={() => void restore(item)}
@@ -150,14 +137,6 @@ export function HiddenIconFolder({ access }: { access: string }) {
           </div>
         )}
       />
-      {editing && children.some(item => item.key === editing.key) && (
-        <HiddenIconEditor
-          access={access}
-          icon={editing.icon}
-          onClose={() => setEditing(null)}
-          onSaved={refresh}
-        />
-      )}
     </dialog>
   )
 }

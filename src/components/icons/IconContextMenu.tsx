@@ -1,9 +1,9 @@
 import { type ReactElement, type MouseEvent as ReactMouseEvent, useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { Copy, EyeOff, FolderCog, FolderOpen, Pencil, Play, Trash2 } from 'lucide-react'
+import { Copy, EyeOff, FolderCog, FolderOpen, Minus, Pencil, Play, Trash2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { shouldOpenCustomIconContextMenu } from '@/lib/iconContextMenu'
-import { getSetting } from '@/lib/settingsStore'
+import { getSetting, setSetting } from '@/lib/settingsStore'
 import { useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
 import { MenuItem, MenuSeparator, MenuShortcut } from '@/components/ui/menu'
@@ -50,16 +50,7 @@ export function IconContextMenu({
       onContextMenuCapture={handleContextMenuCapture}
     >
       {icon.hiddenEntry ? (
-        <>
-          <MenuItem
-            className="gap-2 px-2.5 py-2"
-            onSelect={() => (onOpen ? onOpen() : void useIconStore.getState().launchApp(icon.path))}
-          >
-            <Play className="h-4 w-4" />
-            {translate('打开')}
-          </MenuItem>
-          {resize && <GridItemSizeMenu label={translate('图标大小')} {...resize} />}
-        </>
+        <HiddenEntryActions icon={icon} onOpen={onOpen} resize={resize} />
       ) : (
         <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} />
       )}
@@ -69,6 +60,45 @@ export function IconContextMenu({
 
 // FocusedItemMenu only mounts its children while open. Keep store subscriptions,
 // setting reads and the menu tree out of the common path for every grid tile.
+function HiddenEntryActions({
+  icon,
+  onOpen,
+  resize,
+}: Pick<IconContextMenuProps, 'icon' | 'onOpen' | 'resize'>) {
+  const toast = useToast()
+  const remove = async () => {
+    try {
+      await setSetting('showHiddenIconsEntry', false)
+    } catch {
+      toast.error(translate('设置保存失败，请稍后重试。'))
+    }
+  }
+  return (
+    <>
+      <MenuItem
+        className="gap-2 px-2.5 py-2"
+        onSelect={() => (onOpen ? onOpen() : void useIconStore.getState().launchApp(icon.path))}
+      >
+        <Play className="h-4 w-4" />
+        {translate('打开')}
+      </MenuItem>
+      <MenuItem
+        className="gap-2 px-2.5 py-2"
+        onSelect={() => useIconStore.getState().requestIconEdit(icon)}
+      >
+        <Pencil className="h-4 w-4" />
+        {translate('编辑图标信息')}
+      </MenuItem>
+      {resize && <GridItemSizeMenu label={translate('图标大小')} {...resize} />}
+      <MenuSeparator />
+      <MenuItem className="gap-2 px-2.5 py-2" onSelect={remove}>
+        <Minus className="h-4 w-4" />
+        {translate('移除启动台入口')}
+      </MenuItem>
+    </>
+  )
+}
+
 function IconMenuActions({
   icon,
   onOpen,

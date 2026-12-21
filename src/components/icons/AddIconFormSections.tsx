@@ -75,7 +75,7 @@ type AddIconAppearanceFieldsProps = {
   iconText: string
   iconTextColor: TextIconColor
   textIconPreview: string
-  customIconPath: string
+  customIconPath?: string
   customPreview: string
   customPreviewLoading: boolean
   disabled: boolean
@@ -114,6 +114,7 @@ export function AddIconAppearanceFields({
   onPickCustomIcon,
 }: AddIconAppearanceFieldsProps) {
   const selectedColorPreset = resolveIconColor(iconColor)
+  const hasCustomIcon = Boolean(customIconPath ?? customPreview)
   const extractionSource =
     selectedIconSource === 'current'
       ? currentIconPreview
@@ -353,7 +354,7 @@ export function AddIconAppearanceFields({
             </div>
 
             <div className="flex w-16 shrink-0 flex-col items-center gap-1.5">
-              {customIconPath ? (
+              {hasCustomIcon ? (
                 <div className="relative h-16 w-16">
                   <IconPreviewButton
                     aria-pressed={selectedIconSource === 'custom'}
@@ -409,7 +410,7 @@ export function AddIconAppearanceFields({
                   <ImagePlus className="h-5 w-5" />
                 </IconPreviewButton>
               )}
-              {customIconPath ? (
+              {hasCustomIcon ? (
                 <button
                   type="button"
                   className="whitespace-nowrap text-[11px] leading-4 text-primary hover:underline"

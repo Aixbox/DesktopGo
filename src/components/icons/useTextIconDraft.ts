@@ -4,7 +4,9 @@ import type { TextIconColor } from '../../lib/textIconColor'
 import { DEFAULT_TEXT_ICON_TEXT, type AddIconDialogInitialState } from './addIconDialogState'
 
 /** 管理文字图标的文本、前景色和裁剪预览，编辑内容时重新生成图片。 */
-export function useTextIconDraft(initial: AddIconDialogInitialState) {
+export function useTextIconDraft(
+  initial: Pick<AddIconDialogInitialState, 'iconText' | 'iconTextColor' | 'editedTextIconPreview'>
+) {
   const [iconText, setIconText] = useState(initial.iconText)
   const [iconTextColor, setIconTextColor] = useState(initial.iconTextColor)
   const [editedTextIconPreview, setEditedTextIconPreview] = useState(initial.editedTextIconPreview)

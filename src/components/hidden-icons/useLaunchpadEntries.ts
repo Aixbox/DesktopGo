@@ -1,29 +1,58 @@
 import { useEffect, useMemo, useState } from 'react'
-import { getSetting, onSettingChange } from '@/lib/settingsStore'
+import { getSetting, onSettingChange, type SettingValueMap } from '@/lib/settingsStore'
 import { translate } from '@/lib/i18n'
 import { withHiddenEntry } from '@/lib/hiddenIcons'
+import { useToast } from '../ui/toast'
 import type { DesktopIcon, AppLanguage } from '@/types'
 
-export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage) {
-  const [enabled, setEnabled] = useState<boolean>()
+function useEntrySetting<K extends 'showHiddenIconsEntry' | 'hiddenIconsEntryAppearance'>(key: K) {
+  const [value, setValue] = useState<SettingValueMap[K]>()
+  const [failed, setFailed] = useState(false)
+  const toast = useToast()
   useEffect(() => {
     let active = true
-    const stop = onSettingChange('showHiddenIconsEntry', setEnabled)
-    void getSetting('showHiddenIconsEntry')
-      .then(value => {
-        if (active) setEnabled(current => current ?? value)
+    const stop = onSettingChange(key, next => {
+      if (active) setValue(next)
+    })
+    // Subscribe before reading. An event received during the read takes precedence.
+    void stop
+      .catch(() => {})
+      .then(() => getSetting(key))
+      .then(initial => {
+        if (active) setValue(current => current ?? initial)
       })
       .catch(() => {
-        if (active) setEnabled(false)
+        if (!active) return
+        setFailed(true)
+        toast.error(translate('无法读取启动台入口设置。'))
       })
     return () => {
       active = false
       void stop.then(dispose => dispose()).catch(() => {})
     }
-  }, [])
-  const entries = useMemo(
-    () => (enabled ? withHiddenEntry(icons, translate('隐藏图标', undefined, language)) : icons),
-    [enabled, icons, language]
+  }, [key, toast])
+  return { value, pending: !failed && value === undefined, setValue }
+}
+
+export function useHiddenEntryVisibility() {
+  return useEntrySetting('showHiddenIconsEntry')
+}
+
+export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage) {
+  const { value: enabled, pending } = useHiddenEntryVisibility()
+  const { value: appearance, pending: loadingAppearance } = useEntrySetting(
+    'hiddenIconsEntryAppearance'
   )
-  return { entries, pending: enabled === undefined }
+  const entries = useMemo(
+    () =>
+      enabled
+        ? withHiddenEntry(icons, translate('隐藏图标', undefined, language), appearance)
+        : icons,
+    [enabled, icons, language, appearance]
+  )
+  return {
+    entries,
+    appearance: appearance ?? {},
+    pending: pending || (!!enabled && loadingAppearance),
+  }
 }
