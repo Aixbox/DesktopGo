@@ -41,6 +41,26 @@ const patches = [
   \${If} $INSTDIR == "\${PLACEHOLDER_INSTALL_DIR}"`,
   },
   {
+    name: "direct overwrite for NSIS upgrades",
+    upstream: `  ; Upgrading
+  \${ElseIf} $R0 = 1`,
+    custom: `  ; Upgrading
+  \${ElseIf} $R0 = 1
+    ; Skip the maintenance page for in-place NSIS upgrades. WiX still needs migration.
+    \${IfThen} $WixMode <> 1 \${|} Abort \${|}`,
+  },
+  {
+    name: "never uninstall NSIS on upgrade when leaving the maintenance page",
+    upstream: `  \${ElseIf} $R0 = 1 ; Upgrading
+    \${If} $R1 = 1              ; User chose to uninstall
+      Goto reinst_uninstall
+    \${Else}
+      Goto reinst_done         ; User chose NOT to uninstall
+    \${EndIf}`,
+    custom: `  \${ElseIf} $R0 = 1 ; Upgrading
+    Goto reinst_done`,
+  },
+  {
     name: "custom installer pages hook",
     upstream: `; 6. Start menu shortcut page
 Var AppStartMenuFolder`,
