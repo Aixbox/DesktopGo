@@ -205,38 +205,7 @@ export function DockBar({
   const singleSlotFolderMetrics = getDesktopSingleSlotFolderMetrics(iconTileWidth, iconTileHeight)
   useDockReorderAnimation(gridRef, dockButtonSize + DOCK_GAP)
   const dockContentWidth = resolveDockContentWidth(renderEntries.length, dockButtonSize)
-  const dockContentHeight = resolveDockContentWidth(renderEntries.length, dockButtonSize)
   const hasVisibleItems = displaySlots.some(slot => typeof slot === 'string')
-
-  const updateOverflowState = useCallback(() => {
-    const panel = panelRef.current
-    if (!panel) return
-
-    const panelStyle = window.getComputedStyle(panel)
-    const horizontalChrome =
-      parseFloat(panelStyle.paddingLeft) +
-      parseFloat(panelStyle.paddingRight) +
-      parseFloat(panelStyle.borderLeftWidth) +
-      parseFloat(panelStyle.borderRightWidth)
-    const verticalChrome =
-      parseFloat(panelStyle.paddingTop) +
-      parseFloat(panelStyle.paddingBottom) +
-      parseFloat(panelStyle.borderTopWidth) +
-      parseFloat(panelStyle.borderBottomWidth)
-    const maxPanelContentWidth = Math.max(
-      0,
-      window.innerWidth - DOCK_PANEL_VIEWPORT_MARGIN * 2 - horizontalChrome
-    )
-    const maxPanelContentHeight = Math.max(
-      0,
-      window.innerHeight - DOCK_PANEL_VIEWPORT_MARGIN * 2 - verticalChrome
-    )
-    const nextOverflow = isVerticalHotseat
-      ? dockContentHeight - maxPanelContentHeight > DOCK_OVERFLOW_THRESHOLD
-      : dockContentWidth - maxPanelContentWidth > DOCK_OVERFLOW_THRESHOLD
-
-    setHasHorizontalOverflow(current => (current === nextOverflow ? current : nextOverflow))
-  }, [dockContentHeight, dockContentWidth, isVerticalHotseat])
 
   const syncIndicatorVisual = useCallback(() => {
     const scroller = scrollerRef.current
@@ -257,11 +226,6 @@ export function DockBar({
     const scrollPercent = maxScrollLeft > 0 ? Math.round((scroller.scrollLeft / maxScrollLeft) * 100) : 0
     indicatorTrackRef.current?.setAttribute('aria-valuenow', String(scrollPercent))
   }, [])
-
-  const refreshDockMetrics = useCallback(() => {
-    updateOverflowState()
-    syncIndicatorVisual()
-  }, [syncIndicatorVisual, updateOverflowState])
 
   const stopSmoothScroll = useCallback(() => {
     if (smoothScrollRafRef.current !== null) {
@@ -335,10 +299,7 @@ export function DockBar({
       parseFloat(panelStyle.paddingRight) +
       parseFloat(panelStyle.borderLeftWidth) +
       parseFloat(panelStyle.borderRightWidth)
-    const maxWidth = Math.max(
-      dockButtonSize + horizontalChrome,
-      window.innerWidth - DOCK_PANEL_VIEWPORT_MARGIN * 2
-    )
+    const maxWidth = Math.max(dockButtonSize + horizontalChrome, parseFloat(panelStyle.maxWidth))
     const nextWidth = Math.min(Math.ceil(dockContentWidth + horizontalChrome), maxWidth)
 
     if (!hasMountedRef.current) {
@@ -383,6 +344,14 @@ export function DockBar({
     if (!scroller || !grid) return
 
     let raf = 0
+    const refreshDockMetrics = () => {
+      // Use the rendered viewport, including space reserved for the resizable sidebar.
+      const overflow = isVerticalHotseat
+        ? grid.offsetHeight - scroller.clientHeight
+        : grid.offsetWidth - scroller.clientWidth
+      setHasHorizontalOverflow(overflow > DOCK_OVERFLOW_THRESHOLD)
+      syncIndicatorVisual()
+    }
     const scheduleMetricsUpdate = () => {
       cancelAnimationFrame(raf)
       raf = window.requestAnimationFrame(refreshDockMetrics)
@@ -399,7 +368,7 @@ export function DockBar({
       observer.disconnect()
       window.removeEventListener('resize', scheduleMetricsUpdate)
     }
-  }, [dockButtonSize, dockContentWidth, refreshDockMetrics])
+  }, [dockButtonSize, dockContentWidth, isVerticalHotseat, syncIndicatorVisual])
 
   useLayoutEffect(() => {
     if (!hasHorizontalOverflow) return

@@ -25,7 +25,7 @@ interface LaunchpadIconAreaProps {
   previewLayout?: PersistedLayout
   onPreviewChange?: (layout: PersistedLayout) => void
   sidebarCompact: boolean
-  onToggleSidebarCompact: () => void
+  onSidebarCompactChange: (compact: boolean) => void
   importPlacementRequest: LaunchpadImportPlacementRequest | null
   addIconDisabled: boolean
   onAddIcon: () => void
@@ -50,7 +50,7 @@ export function LaunchpadIconArea({
   previewLayout,
   onPreviewChange,
   sidebarCompact,
-  onToggleSidebarCompact,
+  onSidebarCompactChange,
   importPlacementRequest,
   addIconDisabled,
   onAddIcon,
@@ -169,7 +169,7 @@ export function LaunchpadIconArea({
             icons={icons}
             layoutResetToken={layoutResetToken}
             sidebarCompact={sidebarCompact}
-            onToggleSidebarCompact={onToggleSidebarCompact}
+            onSidebarCompactChange={onSidebarCompactChange}
             importPlacementRequest={importPlacementRequest}
             addIconDisabled={addIconDisabled || Boolean(previewLayout)}
             onAddIcon={onAddIcon}

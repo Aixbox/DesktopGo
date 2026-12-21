@@ -120,6 +120,8 @@ import {
   ContextMenuTrigger,
 } from '../../ui/context-menu'
 import { Input } from '../../ui/input'
+import { DOCK_FOLDER_SURFACE_CLASS } from './folderVisualPolicy'
+import { useScrollSidebarResize } from '../scroll/useScrollSidebarResize'
 import type { ScrollGridSection } from './scrollableOuterGridTypes'
 
 const GROUP_ICON_OPTIONS: Array<{
@@ -315,7 +317,7 @@ interface ScrollableGroupNavigationProps {
   currentPage: number
   dragHoveredGroupId: string | null
   itemDragHoveredGroupId: string | null
-  onToggleSidebarCompact: () => void
+  onSidebarCompactChange: (compact: boolean) => void
   onActivePageChange: (page: number) => void
   onAddGroup: (meta: Pick<ScrollGroupMeta, 'name' | 'icon'>) => void
   onEditGroup: (page: number, meta: Pick<ScrollGroupMeta, 'name' | 'icon'>) => void
@@ -330,7 +332,7 @@ export function ScrollableGroupNavigation({
   currentPage,
   dragHoveredGroupId,
   itemDragHoveredGroupId,
-  onToggleSidebarCompact,
+  onSidebarCompactChange,
   onActivePageChange,
   onAddGroup,
   onEditGroup,
@@ -344,6 +346,10 @@ export function ScrollableGroupNavigation({
   const [selectedGroupIcon, setSelectedGroupIcon] = useState<ScrollGroupIcon>('briefcase')
   const [groupName, setGroupName] = useState(() => translate('工作'))
   const [activeDraggedGroupIndex, setActiveDraggedGroupIndex] = useState<number | null>(null)
+  const { resizeProps, toggleSidebar } = useScrollSidebarResize(
+    sidebarCompact,
+    onSidebarCompactChange
+  )
   const groupSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -503,7 +509,7 @@ export function ScrollableGroupNavigation({
                               data-scroll-group-target={section.index}
                               data-scroll-group-id={section.groupId}
                               className={[
-                                'scroll-grid-group-item relative min-w-0 max-w-full overflow-hidden rounded-md',
+                                'scroll-grid-group-item relative isolate min-w-0 max-w-full overflow-hidden rounded-md',
                                 sidebarCompact ? 'scroll-grid-group-item-compact' : '',
                                 sortable.isDragging ? 'opacity-0' : '',
                                 (dragHoveredGroupId ?? itemDragHoveredGroupId) === section.groupId
@@ -514,6 +520,13 @@ export function ScrollableGroupNavigation({
                                   : 'text-foreground/72 hover:bg-accent/85 hover:text-foreground',
                               ].join(' ')}
                             >
+                              {active && (
+                                <span
+                                  aria-hidden="true"
+                                  data-folder-tile-material
+                                  className={`scroll-grid-group-surface ${DOCK_FOLDER_SURFACE_CLASS}`}
+                                />
+                              )}
                               <button
                                 type="button"
                                 data-grid-mode-nav
@@ -554,7 +567,7 @@ export function ScrollableGroupNavigation({
                                   </span>
                                   <span
                                     data-scroll-group-count
-                                    className="scroll-grid-group-count mt-0.5 block text-[11px] leading-3.5 text-muted-foreground"
+                                    className="scroll-grid-group-count mt-0.5 block truncate text-[11px] leading-3.5 text-muted-foreground"
                                   >
                                     {translate('{count} 项', { count: section.itemCount })}
                                   </span>
@@ -625,7 +638,7 @@ export function ScrollableGroupNavigation({
                               })}
                           </span>
                           {!sidebarCompact ? (
-                            <span className="mt-0.5 block text-[11px] leading-3.5 text-muted-foreground">
+                            <span className="mt-0.5 block truncate text-[11px] leading-3.5 text-muted-foreground">
                               {translate('{count} 项', { count: activeDraggedSection.itemCount })}
                             </span>
                           ) : null}
@@ -658,7 +671,7 @@ export function ScrollableGroupNavigation({
             title={translate(sidebarCompact ? '展开侧栏' : '收起侧栏')}
             aria-pressed={sidebarCompact}
             className="flex h-8 w-8 items-center justify-center rounded-md text-foreground/70 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-            onClick={onToggleSidebarCompact}
+            onClick={toggleSidebar}
           >
             {sidebarCompact ? (
               <PanelLeftOpen className="h-4 w-4" />
@@ -667,6 +680,19 @@ export function ScrollableGroupNavigation({
             )}
           </button>
         </div>
+        <button
+          type="button"
+          role="separator"
+          disabled={activeDraggedGroupIndex !== null}
+          aria-label={translate('调整侧栏宽度')}
+          aria-orientation="vertical"
+          aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+          title={translate('调整侧栏宽度')}
+          data-grid-mode-nav
+          data-no-window-drag="true"
+          className="scroll-grid-sidebar-resizer absolute inset-y-0 z-10 touch-none cursor-col-resize"
+          {...resizeProps}
+        />
       </aside>
 
       {groupComposerOpen && typeof document !== 'undefined'

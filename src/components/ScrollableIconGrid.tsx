@@ -70,7 +70,7 @@ interface IconGridProps {
   previewLayout?: PersistedLayout
   onPreviewChange?: (layout: PersistedLayout) => void
   sidebarCompact?: boolean
-  onToggleSidebarCompact?: () => void
+  onSidebarCompactChange?: (compact: boolean) => void
   addIconDisabled?: boolean
   onAddIcon?: (targetGroupId: string) => void
   importPlacementRequest?: ScrollImportPlacementRequest | null
@@ -85,7 +85,7 @@ export function ScrollableIconGrid({
   previewLayout,
   onPreviewChange,
   sidebarCompact = false,
-  onToggleSidebarCompact = () => {},
+  onSidebarCompactChange = () => {},
   addIconDisabled = false,
   onAddIcon,
   importPlacementRequest,
@@ -173,7 +173,6 @@ export function ScrollableIconGrid({
     columnWidth,
     rowHeight,
     layoutRowHeight,
-    sidebarCompact,
     tileRefs,
   })
   const [hoverPage, setHoverPage] = useState<number | null>(null)
@@ -710,7 +709,7 @@ export function ScrollableIconGrid({
             containerRef={containerRef}
             dockEnabled={dockEnabled}
             sidebarCompact={sidebarCompact}
-            onToggleSidebarCompact={onToggleSidebarCompact}
+            onSidebarCompactChange={onSidebarCompactChange}
             gridWidth={gridWidth}
             columns={columns}
             itemWidth={itemWidth}

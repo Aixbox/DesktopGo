@@ -4,8 +4,12 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import * as folderVisualPolicy from '../icon-grid/views/folderVisualPolicy.ts'
+import * as geometry from '../icon-grid/domain/geometry.ts'
+import * as pointerCapture from '../icon-grid/hooks/dragPointerCapture.ts'
+import { getId } from '../icon-grid/model.ts'
 
-function load(path, modules = {}) {
+function load(path, modules = {}, globals = {}) {
   const url = new URL(path, import.meta.url)
   const require = createRequire(url)
   const exports = {}
@@ -15,6 +19,7 @@ function load(path, modules = {}) {
   runInNewContext(outputText, {
     exports,
     window: { setTimeout },
+    ...globals,
     require: name => modules[name] ?? require(name.startsWith('./i18n/') ? name + '.ts' : name),
   })
   return exports
@@ -59,38 +64,56 @@ test('the grid menu displays the localized sidebar choice and still dispatches s
   }
 })
 
-test('one sidebar surface surrounds the scroll area and preserves group navigation and drops', () => {
-  const { ScrollableGroupNavigation } = load('../icon-grid/views/ScrollableGroupNavigation.tsx', {
+function loadNavigation(globals) {
+  const react = {
+    useRef: current => ({ current }),
+    useMemo: compute => compute(),
+    useEffect() {},
+    useState: initial => [initial, () => {}],
+  }
+  const resize = load(
+    '../icon-grid/scroll/useScrollSidebarResize.ts',
+    {
+      react,
+      '../domain/geometry': geometry,
+      '../hooks/dragPointerCapture': pointerCapture,
+    },
+    globals
+  )
+  return load('../icon-grid/views/ScrollableGroupNavigation.tsx', {
     '../../../lib/i18n': i18n,
-    '../model': {},
+    '../model': { getId },
+    './folderVisualPolicy': folderVisualPolicy,
+    '../scroll/useScrollSidebarResize': resize,
     '../../ui/context-menu': menu,
     '../../ui/input': {},
-    react: {
-      useRef: current => ({ current }),
-      useMemo: compute => compute(),
-      useEffect() {},
-      useState: initial => [initial, () => {}],
-    },
+    react,
     '@dnd-kit/core': { DndContext: 'dnd', useSensor() {}, useSensors() {} },
     '@dnd-kit/sortable': { SortableContext: 'sortable', useSortable: () => ({}) },
-  })
+  }).ScrollableGroupNavigation
+}
+
+test('only the current sidebar group gets the Dock material in both layouts', () => {
+  const ScrollableGroupNavigation = loadNavigation()
+  const items = ['x', 'y'].map(key => ({ kind: 'icon', key, icon: {} }))
   for (const sidebarCompact of [false, true]) {
     const calls = []
-    const tree = ScrollableGroupNavigation({
+    const props = {
       sidebarCompact,
-      sections: ['a', 'b'].map((groupId, index) => ({
+      sections: ['a', 'b', 'c', 'd'].map((groupId, index) => ({
         index,
         groupId,
-        previewItems: [],
-        itemCount: 0,
+        meta: index === 3 ? { name: 'Code', icon: 'code' } : undefined,
+        previewItems: items.slice(0, index),
+        itemCount: index,
       })),
       currentPage: 0,
       dragHoveredGroupId: 'b',
       containerRef: { current: { scrollTo: options => calls.push({ ...options }) } },
       onActivePageChange: page => calls.push(page),
       onReorderGroup: (from, to) => calls.push([from, to]),
-    })
-    const nodes = findAll(tree, () => true)
+    }
+    const nodes = findAll(ScrollableGroupNavigation(props), () => true)
     const sidebar = nodes.find(props => props['data-scroll-group-sidebar'])
     assert.match(sidebar.className, /launchpad-glass-panel/)
     assert.deepEqual(
@@ -101,13 +124,133 @@ test('one sidebar surface surrounds the scroll area and preserves group navigati
     const viewport = nodes.find(props => props.className?.includes('scroll-grid-sidebar-scroll'))
     assert.match(viewport.className, /overflow-y-auto/)
     const [first, second] = nodes.filter(props => props['data-scroll-group-id'])
-    assert.equal(first.children.props['aria-current'], 'page')
+    for (const currentPage of [0, 1, 2, 3]) {
+      const tree = ScrollableGroupNavigation({ ...props, currentPage })
+      const groups = findAll(tree, props => props['data-scroll-group-id'])
+      assert.equal(groups.length, 4)
+      for (const [index, group] of groups.entries()) {
+        const surfaces = findAll(group.children, props => props['data-folder-tile-material'])
+        if (index === currentPage) {
+          assert.equal(surfaces.length, 1)
+          assert.ok(surfaces[0].className.includes(folderVisualPolicy.DOCK_FOLDER_SURFACE_CLASS))
+          assert.equal(surfaces[0]['aria-hidden'], 'true')
+          assert.doesNotMatch(group.className, /bg-/)
+        } else {
+          assert.equal(surfaces.length, 0)
+          assert.match(group.className, /hover:bg-accent\/85/)
+          assert.doesNotMatch(group.className, /(?:^|\s)bg-/)
+        }
+      }
+    }
+    const buttons = nodes.filter(props => props.className?.includes('scroll-grid-group-button'))
+    assert.equal(buttons[0]['aria-current'], 'page')
     assert.match(first.className, /scroll-grid-group-active/)
     assert.match(second.className, /scroll-grid-group-drop-target/)
-    second.children.props.onClick()
+    buttons[1].onClick()
     const dnd = nodes.find(props => props.onDragEnd)
     dnd.onDragStart({ active: { id: 'a' } })
     dnd.onDragEnd({ active: { id: 'a' }, over: { id: 'b' } })
     assert.deepEqual(calls, [1, { top: 0, behavior: 'smooth' }, [0, 1]])
   }
+})
+
+test('sidebar separator uses the live rem limits and leaves ordering and window dragging alone', () => {
+  const rem = 20
+  let width = 12 * rem
+  let max = width
+  let compact = false
+  let captured = null
+  const properties = new Map()
+  const surface = {
+    dataset: {},
+    style: {
+      getPropertyValue: key => properties.get(key) ?? '',
+      setProperty: (key, value) => properties.set(key, value),
+      removeProperty: key => properties.delete(key),
+    },
+  }
+  const sidebar = { getBoundingClientRect: () => ({ width }) }
+  const handle = {
+    closest: selector =>
+      ({
+        '.launchpad-scroll-layout': surface,
+        '[data-scroll-group-sidebar]': sidebar,
+      })[selector],
+    setPointerCapture: id => (captured = id),
+    hasPointerCapture: id => captured === id,
+    releasePointerCapture: () => (captured = null),
+  }
+  const Navigation = loadNavigation({
+    document: { documentElement: {} },
+    getComputedStyle: () => ({ fontSize: rem, minWidth: 4.5 * rem, maxWidth: max }),
+  })
+  const nodes = findAll(
+    Navigation({
+      sidebarCompact: compact,
+      onSidebarCompactChange: next => (compact = next),
+      sections: [],
+      onReorderGroup: assert.fail,
+    }),
+    () => true
+  )
+  const edge = nodes.find(props => props.role === 'separator')
+  assert.equal(edge['data-no-window-drag'], 'true')
+  assert.equal(edge['data-grid-mode-nav'], true)
+  assert.equal(edge['aria-orientation'], 'vertical')
+  assert.equal(i18n.translate(edge.title, undefined, 'en'), 'Resize sidebar')
+  edge.ref.current = handle
+  const event = {
+    button: 0,
+    isPrimary: true,
+    pointerId: 17,
+    clientX: 245,
+    currentTarget: handle,
+    preventDefault() {},
+    stopPropagation() {},
+  }
+  const requested = () => properties.get('--scroll-grid-sidebar-requested')
+  edge.onPointerDown({ ...event, button: 2 })
+  edge.onPointerDown({ ...event, isPrimary: false })
+  assert.equal(captured, null)
+  edge.onPointerDown(event)
+  assert.equal(captured, 17)
+  assert.equal(surface.dataset.sidebarResizing, 'true')
+  edge.onPointerMove({ ...event, clientX: 32, pointerId: 18 })
+  assert.equal(requested(), 'var(--scroll-grid-sidebar-max)')
+  edge.onPointerMove({ ...event, clientX: 32 })
+  assert.equal(requested(), '4.5rem')
+  assert.equal(compact, true)
+  edge.onPointerUp({ ...event, type: 'pointerup', clientX: 165 })
+  assert.equal(requested(), '8rem')
+  assert.equal(captured, null)
+  assert.equal(surface.dataset.sidebarResizing, undefined)
+  edge.onLostPointerCapture(event)
+  assert.equal(requested(), '8rem')
+
+  width = 8 * rem
+  max = 10.5 * rem
+  for (const end of [edge.onPointerCancel, edge.onLostPointerCapture]) {
+    edge.onPointerDown(event)
+    edge.onPointerMove({ ...event, clientX: 300 })
+    assert.equal(requested(), 'var(--scroll-grid-sidebar-max)')
+    end(event)
+    assert.equal(requested(), '8rem')
+    assert.equal(captured, null)
+    assert.equal(surface.dataset.sidebarResizing, undefined)
+  }
+  edge.onKeyDown({ ...event, key: 'ArrowRight' })
+  assert.equal(requested(), '8.5rem')
+  // The rendered width is still 8rem while the previous key's transition runs.
+  edge.onKeyDown({ ...event, key: 'ArrowRight' })
+  assert.equal(requested(), '9rem')
+  edge.onKeyDown({ ...event, key: 'End' })
+  assert.equal(requested(), 'var(--scroll-grid-sidebar-max)')
+  edge.onKeyDown({ ...event, key: 'ArrowLeft' })
+  assert.equal(requested(), '10rem')
+  edge.onKeyDown({ ...event, key: 'Home' })
+  assert.equal(requested(), '4.5rem')
+  const toggle = nodes.find(props => props['aria-pressed'] === false)
+  toggle.onClick()
+  assert.equal(requested(), undefined)
+  assert.equal(compact, true)
 })

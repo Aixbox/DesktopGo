@@ -73,7 +73,6 @@ interface UseScrollableIconGridLayoutParams {
   columnWidth: number
   rowHeight: number
   layoutRowHeight: number
-  sidebarCompact: boolean
   tileRefs: MutableRefObject<Map<string, HTMLDivElement>>
 }
 
@@ -90,7 +89,6 @@ export function useScrollableIconGridLayout({
   columnWidth,
   rowHeight,
   layoutRowHeight,
-  sidebarCompact,
   tileRefs,
 }: UseScrollableIconGridLayoutParams) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -123,7 +121,6 @@ export function useScrollableIconGridLayout({
   const currentPageRef = useRef(0)
   const pageSizeRef = useRef(1)
   const layoutReadyRef = useRef(false)
-  const previousSidebarCompactRef = useRef(sidebarCompact)
   const latestColumnsRef = useRef(1)
 
   const [columns, setColumns] = useState(1)
@@ -421,12 +418,8 @@ export function useScrollableIconGridLayout({
     const element = containerRef.current
     if (!element) return
     let animationFrame = 0
-    let sidebarTransitionTimer = 0
-    let sidebarTransitioning =
-      launchpadGridViewMode === 'scroll' &&
-      previousSidebarCompactRef.current !== sidebarCompact &&
-      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    previousSidebarCompactRef.current = sidebarCompact
+    const layout = element.closest<HTMLElement>('.scroll-grid-layout')
+    let sidebarTransitioning = false
 
     const recalculate = () => {
       let width = element.clientWidth
@@ -495,6 +488,7 @@ export function useScrollableIconGridLayout({
         launchpadGridViewMode === 'scroll' &&
         layoutReadyRef.current &&
         !onInitialGridReady &&
+        !element.closest('[data-sidebar-resizing]') &&
         finalColumns !== latestColumnsRef.current
       ) {
         captureScrollGridItemPositions()
@@ -517,15 +511,18 @@ export function useScrollableIconGridLayout({
         })
       )
     }
-    if (sidebarTransitioning) {
-      sidebarTransitionTimer = window.setTimeout(
-        () => {
-          sidebarTransitioning = false
-          schedule()
-        },
-        sidebarCompact ? 180 : 220
-      )
-    } else if (onInitialGridReady) {
+    // Only defer reflow for an actual button transition. Grabbing the edge
+    // mid-transition cancels it and returns measurement to ResizeObserver.
+    const handleTransition = (event: TransitionEvent) => {
+      if (event.target !== layout || event.propertyName !== 'grid-template-columns') return
+      sidebarTransitioning = event.type === 'transitionrun'
+      if (sidebarTransitioning) cancelAnimationFrame(animationFrame)
+      else schedule()
+    }
+    layout?.addEventListener('transitionrun', handleTransition)
+    layout?.addEventListener('transitionend', handleTransition)
+    layout?.addEventListener('transitioncancel', handleTransition)
+    if (onInitialGridReady) {
       recalculate()
     } else {
       schedule()
@@ -536,7 +533,9 @@ export function useScrollableIconGridLayout({
     window.addEventListener('resize', schedule)
     return () => {
       cancelAnimationFrame(animationFrame)
-      window.clearTimeout(sidebarTransitionTimer)
+      layout?.removeEventListener('transitionrun', handleTransition)
+      layout?.removeEventListener('transitionend', handleTransition)
+      layout?.removeEventListener('transitioncancel', handleTransition)
       observer.disconnect()
       window.removeEventListener('resize', schedule)
     }
@@ -552,7 +551,6 @@ export function useScrollableIconGridLayout({
     layoutRowHeight,
     rowHeight,
     scrollGroupCount,
-    sidebarCompact,
   ])
 
   useEffect(() => {

@@ -103,6 +103,17 @@ test('default search and sidebar glass restore the shared panel blur on their ou
 })
 
 test('the sidebar keeps one theme-aware panel and a legible selection over the wallpaper', () => {
+  const sidebarTint = material.nodes.find(node => node.selector === glassSidebarSelector)
+  assert.match(declaration(sidebarTint, 'background-color').value, /transparent/)
+  for (const stylesheet of [globals, material]) {
+    stylesheet.walkRules(rule => {
+      if (!/\.scroll-grid-group-(active|surface)\b/.test(rule.selector)) return
+      for (const property of ['background', 'background-color', 'box-shadow']) {
+        const value = declaration(rule, property)?.value
+        if (value) assert.equal(value, 'transparent', rule.selector)
+      }
+    })
+  }
   globals.walkRules(rule => {
     if (!rule.selectors.some(selector => selector.endsWith('.scroll-grid-sidebar'))) return
     assert.equal(declaration(rule, 'background'), undefined, 'avoid overriding the shared tint')
@@ -115,7 +126,6 @@ test('the sidebar keeps one theme-aware panel and a legible selection over the w
       node => node.selector === prefix + '.scroll-grid-group-active'
     )
     assert.ok(declaration(active, 'color').value.includes('--accent-selected-foreground-' + theme))
-    assert.ok(declaration(active, 'background').value.includes('var(--background)'))
   }
   const fallback = material.nodes.find(
     node => node.name === 'supports' && node.params.startsWith('not ')

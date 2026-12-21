@@ -833,7 +833,7 @@ export function Launchpad() {
                 gridViewMode={aiPreview?.scope ?? launchpadGridViewMode}
                 layoutResetToken={aiPreview ? 0 : layoutResetToken}
                 sidebarCompact={isScrollSidebarCompact}
-                onToggleSidebarCompact={() => setIsScrollSidebarCompact(current => !current)}
+                onSidebarCompactChange={setIsScrollSidebarCompact}
                 importPlacementRequest={previewLayout ? null : importPlacementRequest}
                 addIconDisabled={isImportingDrop || addIconDialogOpen}
                 onAddIcon={() => handleAddIcons()}

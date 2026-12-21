@@ -44,7 +44,7 @@ interface ScrollableOuterGridViewProps {
   containerRef: MutableRefObject<HTMLDivElement | null>
   dockEnabled: boolean
   sidebarCompact: boolean
-  onToggleSidebarCompact: () => void
+  onSidebarCompactChange: (compact: boolean) => void
   gridWidth: number
   columns: number
   itemWidth: number
@@ -124,7 +124,7 @@ export function ScrollableOuterGridView({
   containerRef,
   dockEnabled,
   sidebarCompact,
-  onToggleSidebarCompact,
+  onSidebarCompactChange,
   gridWidth,
   columns,
   itemWidth,
@@ -261,7 +261,7 @@ export function ScrollableOuterGridView({
         currentPage={currentPage}
         dragHoveredGroupId={dragHoveredGroupId}
         itemDragHoveredGroupId={hoveredGroupId}
-        onToggleSidebarCompact={onToggleSidebarCompact}
+        onSidebarCompactChange={onSidebarCompactChange}
         onActivePageChange={onActivePageChange}
         onAddGroup={onAddGroup}
         onEditGroup={onEditGroup}

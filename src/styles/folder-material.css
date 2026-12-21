@@ -63,6 +63,11 @@
   backdrop-filter: blur(16px) saturate(138%) !important;
 }
 
+/* Let the wallpaper show through the selected group's Dock material. */
+[data-folder-material='glass'] .scroll-grid-sidebar {
+  background-color: color-mix(in srgb, var(--background) 46%, transparent);
+}
+
 .launchpad-search-bar:has(.launchpad-search-input:focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: 0;
