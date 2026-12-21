@@ -77,6 +77,37 @@ function render(overrides = {}) {
   })
 }
 
+test('the display name follows the target as an editable value and stays cleared while typing', () => {
+  let customName = null
+  function input(effectiveName) {
+    const tree = exports.AddIconMetadataFields({
+      entryKind: 'app',
+      nameInputId: 'display-name',
+      customName,
+      effectiveName,
+      onNameChange: value => {
+        customName = value
+      },
+    })
+    return collect(tree, node => node.props.id === 'display-name')[0].props
+  }
+
+  assert.equal(input('').value, '')
+  assert.equal(input('Terminal').value, 'Terminal')
+  assert.equal(input('Terminal').placeholder, undefined)
+  assert.equal(input('Editor').value, 'Editor')
+  input('Editor').onChange({ target: { value: '' } })
+  assert.equal(input('Editor').value, '')
+  input('Editor').onChange({ target: { value: 'My ' } })
+  assert.equal(input('My').value, 'My ')
+  input('My').onBlur()
+  assert.equal(customName, 'My ')
+  input('My').onChange({ target: { value: '' } })
+  input('Editor').onBlur()
+  assert.equal(input('Editor').value, 'Editor')
+  assert.equal(customName, null)
+})
+
 test('current artwork is first, before automatic, text and custom choices, and is the only selected choice', () => {
   const tree = render()
   const images = collect(tree, node => node.type === 'img').map(node => node.props.src)

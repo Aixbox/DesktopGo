@@ -442,13 +442,13 @@ export function AddIconAppearanceFields({
 type AddIconMetadataFieldsProps = {
   entryKind: AddIconKind
   nameInputId: string
-  name: string
+  customName: string | null
   effectiveName: string
   advancedOpen: boolean
   launchArguments: string
   workingDirectory: string
   disabled: boolean
-  onNameChange: (name: string) => void
+  onNameChange: (name: string | null) => void
   onToggleAdvanced: () => void
   onLaunchArgumentsChange: (value: string) => void
   onWorkingDirectoryChange: (value: string) => void
@@ -458,7 +458,7 @@ type AddIconMetadataFieldsProps = {
 export function AddIconMetadataFields({
   entryKind,
   nameInputId,
-  name,
+  customName,
   effectiveName,
   advancedOpen,
   launchArguments,
@@ -476,14 +476,13 @@ export function AddIconMetadataFields({
         <div className="min-w-0">
           <Input
             id={nameInputId}
-            value={name}
+            value={customName ?? effectiveName}
             onChange={event => onNameChange(event.target.value)}
+            onBlur={() => {
+              if (!customName?.trim()) onNameChange(null)
+            }}
             maxLength={64}
-            placeholder={
-              effectiveName
-                ? translate('留空则使用：{name}', { name: effectiveName })
-                : translate('选择目标后自动生成')
-            }
+            placeholder={effectiveName ? undefined : translate('选择目标后自动生成')}
             disabled={disabled}
           />
         </div>
