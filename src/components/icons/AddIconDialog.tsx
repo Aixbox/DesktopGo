@@ -106,7 +106,13 @@ function AddIconDialogSession({
   const panelRef = useRef<HTMLDivElement | null>(null)
   const targetPreviewRequestRef = useRef(0)
   const customPreviewRequestRef = useRef(0)
-  const [name, setName] = useState(initialState.name)
+  // null 跟随目标生成名称，空字符串则保留用户清空后继续输入的状态。
+  const [customName, setCustomName] = useState<string | null>(initialState.name || null)
+  const [websiteTitle, setWebsiteTitle] = useState(
+    initialState.entryKind === 'website' && initialDraft?.displayNameCustomized === false
+      ? initialDraft.displayName.trim()
+      : ''
+  )
   const [targetPath, setTargetPath] = useState(initialState.targetPath)
   const websitePreviewRequestRef = useRef(0)
   const [entryKind, setEntryKind] = useState<AddIconKind>(initialState.entryKind)
@@ -285,10 +291,12 @@ function AddIconDialogSession({
 
   const updateTargetPath = (nextPath: string) => {
     setTargetPath(nextPath)
+    setCustomName(current => (current?.trim() ? current : null))
     setCropEditorTarget(null)
     setEditedRasterPreviews([])
     if (entryKind === 'website') {
       websitePreviewRequestRef.current += 1
+      setWebsiteTitle('')
       setWebsitePreview('')
       setWebsitePreviews([])
       setWebsitePreviewLoading(false)
@@ -310,7 +318,8 @@ function AddIconDialogSession({
     customPreviewRequestRef.current += 1
     websitePreviewRequestRef.current += 1
     setEntryKind(nextKind)
-    setName('')
+    setCustomName(null)
+    setWebsiteTitle('')
     setTargetPath('')
     setTargetPickerOpen(false)
     setAdvancedOpen(false)
@@ -342,14 +351,7 @@ function AddIconDialogSession({
     }
     if (source !== 'text') return
 
-    const normalizedTarget =
-      entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
-    const fallbackText =
-      name.trim() ||
-      (entryKind === 'website'
-        ? deriveWebsiteName(normalizedTarget)
-        : deriveIconEntryName(normalizedTarget))
-    setIconText(current => current || normalizeTextIconText(fallbackText))
+    setIconText(current => current || normalizeTextIconText(effectiveName))
     setIconColor(current => (current === 'none' ? pickRandomIconColor() : current))
   }
 
@@ -409,7 +411,7 @@ function AddIconDialogSession({
       setWebsitePreviews(extractedPreviews)
       setWebsitePreview(extractedPreviews[0] ?? '')
       setWebsitePreviewResolved(true)
-      if (!name.trim()) setName(result.title.trim() || deriveWebsiteName(result.url))
+      setWebsiteTitle(result.title.trim())
     } catch (error) {
       if (websitePreviewRequestRef.current !== requestId) return
       setWebsitePreviewError(String(error))
@@ -576,7 +578,7 @@ function AddIconDialogSession({
       const draft: AddIconDialogDraft = {
         entryKind,
         displayName,
-        displayNameCustomized: Boolean(name.trim()),
+        displayNameCustomized: Boolean(customName?.trim()),
         targetPath: normalizedTargetPath,
         launchArguments: entryKind === 'app' ? launchArguments.trim() : '',
         workingDirectory: entryKind === 'app' ? workingDirectory.trim() : '',
@@ -630,9 +632,9 @@ function AddIconDialogSession({
       ? plannedTargetPath
       : undefined
   const effectiveName =
-    name.trim() ||
+    customName?.trim() ||
     (entryKind === 'website'
-      ? deriveWebsiteName(normalizedTargetPath)
+      ? websiteTitle || deriveWebsiteName(normalizedTargetPath)
       : (normalizedTargetPath === initialDraft?.targetPath.trim() && droppedAutomaticName) ||
         deriveIconEntryName(normalizedTargetPath))
   const hasTargetPreviewFailure = Boolean(
@@ -941,13 +943,13 @@ function AddIconDialogSession({
                 <AddIconMetadataFields
                   entryKind={entryKind}
                   nameInputId={nameInputId}
-                  name={name}
+                  customName={customName}
                   effectiveName={effectiveName}
                   advancedOpen={advancedOpen}
                   launchArguments={launchArguments}
                   workingDirectory={workingDirectory}
                   disabled={submitting}
-                  onNameChange={setName}
+                  onNameChange={setCustomName}
                   onToggleAdvanced={() => setAdvancedOpen(current => !current)}
                   onLaunchArgumentsChange={setLaunchArguments}
                   onWorkingDirectoryChange={setWorkingDirectory}

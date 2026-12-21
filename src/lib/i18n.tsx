@@ -644,7 +644,6 @@ const EN_MESSAGES: Record<string, string> = {
   名称: 'Name',
   显示名称: 'Display name',
   自动生成: 'Generated automatically',
-  '留空则使用：{name}': 'Leave blank to use: {name}',
   选择目标后自动生成: 'Generated after choosing a target',
   '可选；留空时使用目标文件名。': 'Optional; leave blank to use the target file name.',
   '例如：Visual Studio Code': 'For example: Visual Studio Code',
