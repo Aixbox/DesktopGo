@@ -3,7 +3,7 @@ mod item;
 pub(crate) mod operation_log;
 pub(super) mod operations;
 pub(crate) mod preview;
-mod shell_entry;
+pub(super) mod shell_entry;
 mod source;
 mod storage;
 mod view;

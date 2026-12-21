@@ -114,18 +114,39 @@ enum BatchEntryOutcome {
     Invalid,
 }
 
-/// 为「快捷导入」准备单个条目：创建托管快捷方式并生成快照数据。
+fn pasted_entry(
+    snapshot: &IconSnapshot,
+    target_path: String,
+) -> Result<NormalizedIconEntry, BatchEntryOutcome> {
+    let input = paste_input(target_path).ok_or(BatchEntryOutcome::Invalid)?;
+    let entry = NormalizedIconEntry::from_create(&input).map_err(|_| BatchEntryOutcome::Invalid)?;
+    let scanned = &entry.scanned_item;
+    if scanned.item_type == "shortcut"
+        && (scanned.target_path.is_empty()
+            || super::super::view::invalid_target(&scanned.target_path).is_some())
+    {
+        return Err(BatchEntryOutcome::Invalid);
+    }
+    // A wrapped .url stores its file path, while scanning the original returns
+    // its URL. A copied managed shortcut can also have custom launch options.
+    if snapshot.icons.iter().any(|item| {
+        item.path.eq_ignore_ascii_case(&scanned.path)
+            || item.target_path.eq_ignore_ascii_case(&scanned.path)
+    }) {
+        return Err(BatchEntryOutcome::Duplicate);
+    }
+    Ok(entry)
+}
+
+/// 为批量导入准备单个条目：创建托管快捷方式并生成快照数据。
 /// 失败时自行清理已产生的中间文件，调用方只需按结果计数。
 fn prepare_batch_entry(
     app_handle: &tauri::AppHandle,
     entry_dir: &Path,
     snapshot: &IconSnapshot,
     display_order: u64,
-    input: CreateIconEntryInput,
+    entry: NormalizedIconEntry,
 ) -> BatchEntryOutcome {
-    let Ok(entry) = NormalizedIconEntry::from_create(&input) else {
-        return BatchEntryOutcome::Invalid;
-    };
     if has_duplicate_entry(snapshot, None, &entry) {
         return BatchEntryOutcome::Duplicate;
     }
@@ -176,12 +197,49 @@ fn prepare_batch_entry(
     }
 }
 
-/// 批量创建图标条目。「快捷导入」一次导入几十上百个应用，不能像拖入导入那样
-/// 逐条 load/write 快照 —— 那是 O(n²) 的文件读写。这里整体加载一次快照，
-/// 循环创建条目，最后写回一次；单个条目失败只计数，不中断整批。
+fn paste_input(target_path: String) -> Option<CreateIconEntryInput> {
+    let path = Path::new(&target_path);
+    imported_files::validate_local_path(path).ok()?;
+    let metadata = path.metadata().ok()?;
+    let name = if metadata.is_dir() {
+        path.file_name()?
+    } else if metadata.is_file() {
+        path.file_stem()?
+    } else {
+        return None;
+    };
+    // Paste always uses the copy-only batch importer, even for cut files and
+    // when the separate move-on-drop preference is enabled.
+    Some(CreateIconEntryInput {
+        display_name: name.to_str()?.to_owned(),
+        target_path,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn import_pasted_files(
+    app_handle: &tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<ImportDroppedPathsResult, String> {
+    create_batch(app_handle, paths, pasted_entry)
+}
+
 pub(in crate::icons) fn create_icon_entries_windows(
     app_handle: &tauri::AppHandle,
     inputs: Vec<CreateIconEntryInput>,
+) -> Result<ImportDroppedPathsResult, String> {
+    create_batch(app_handle, inputs, |_, input| {
+        NormalizedIconEntry::from_create(&input).map_err(|_| BatchEntryOutcome::Invalid)
+    })
+}
+
+/// 批量创建图标条目。「快捷导入」一次导入几十上百个应用，不能像拖入导入那样
+/// 逐条 load/write 快照 —— 那是 O(n²) 的文件读写。这里整体加载一次快照，
+/// 循环创建条目，最后写回一次；单个条目失败只计数，不中断整批。
+fn create_batch<T>(
+    app_handle: &tauri::AppHandle,
+    inputs: Vec<T>,
+    prepare: fn(&IconSnapshot, T) -> Result<NormalizedIconEntry, BatchEntryOutcome>,
 ) -> Result<ImportDroppedPathsResult, String> {
     let mut result = ImportDroppedPathsResult {
         imported_count: 0,
@@ -201,7 +259,13 @@ pub(in crate::icons) fn create_icon_entries_windows(
 
     for input in inputs {
         let display_order = next_display_order.saturating_add(1);
-        match prepare_batch_entry(app_handle, &entry_dir, &snapshot, display_order, input) {
+        let outcome = match prepare(&snapshot, input) {
+            Ok(entry) => {
+                prepare_batch_entry(app_handle, &entry_dir, &snapshot, display_order, entry)
+            }
+            Err(reason) => reason,
+        };
+        match outcome {
             BatchEntryOutcome::Duplicate => {
                 result.duplicate_count = result.duplicate_count.saturating_add(1);
             }
@@ -398,6 +462,55 @@ mod tests {
     use super::*;
     use crate::imported_files::tests::TestDirectory;
     use std::fs;
+
+    #[test]
+    fn paste_preserves_source_paths_and_dotted_folder_names_and_skips_missing_files() {
+        let temp = TestDirectory::new("paste-entries");
+        let folder = temp.0.join("资料.2026");
+        fs::create_dir(&folder).unwrap();
+        let file = folder.join("笔记.txt");
+        fs::write(&file, b"original").unwrap();
+        let paths = [file.clone(), folder.clone(), temp.0.join("missing")];
+        let entries: Vec<_> = paths
+            .iter()
+            .filter_map(|path| paste_input(path.to_str().unwrap().into()))
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].display_name, "笔记");
+        assert_eq!(entries[1].display_name, "资料.2026");
+        for (entry, path) in entries.iter().zip(&paths) {
+            assert_eq!(entry.target_path, path.to_str().unwrap());
+            assert!(!entry.move_source_file);
+            assert!(entry.source_move_destination.is_empty());
+        }
+        assert!(paste_input("shell:AppsFolder".into()).is_none());
+        assert!(paste_input("https://example.com".into()).is_none());
+        assert_eq!(fs::read(file).unwrap(), b"original");
+    }
+
+    #[test]
+    fn paste_detects_managed_url_duplicates_and_broken_shortcuts() {
+        let temp = TestDirectory::new("paste-links");
+        let url = temp.0.join("site.url");
+        fs::write(&url, "[InternetShortcut]\r\nURL=https://example.com/\r\n").unwrap();
+        let snapshot = IconSnapshot {
+            version: 1,
+            icons: vec![serde_json::from_value(serde_json::json!({
+                "id": "existing", "key": "key", "name": "site", "item_type": "shortcut",
+                "path": temp.0.join("managed.lnk"), "target_path": url
+            }))
+            .unwrap()],
+        };
+        let check = |path: &Path| pasted_entry(&snapshot, path.to_str().unwrap().into());
+        assert!(matches!(check(&url), Err(BatchEntryOutcome::Duplicate)));
+        let target = temp.0.join("note.txt");
+        let link = temp.0.join("note.lnk");
+        fs::write(&target, b"test").unwrap();
+        crate::icons::create_shortcut_for_drag_out_test(&link, &target).unwrap();
+        assert!(check(&link).is_ok());
+        fs::remove_file(target).unwrap();
+        assert!(matches!(check(&link), Err(BatchEntryOutcome::Invalid)));
+    }
 
     #[test]
     fn moved_shortcuts_can_share_launch_identity_but_not_a_referenced_physical_file() {

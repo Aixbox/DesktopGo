@@ -156,7 +156,7 @@ fn is_non_filesystem_path(path: &str) -> bool {
             .is_some_and(|(scheme, _)| scheme.len() > 1)
 }
 
-fn invalid_target(target: &str) -> Option<&'static str> {
+pub(super) fn invalid_target(target: &str) -> Option<&'static str> {
     (!is_non_filesystem_path(target)
         && probe_path(Path::new(target), filesystem_access) == PathStatus::Missing)
         .then_some("target_missing")

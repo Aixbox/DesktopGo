@@ -1,24 +1,16 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
 import { shouldOpenCustomIconContextMenu } from './iconContextMenu.ts'
 
-const assert = (condition, message) => {
-  if (!condition) throw new Error(message)
+for (const mode of ['custom', 'system']) {
+  test(mode + ' menu is inverted once for any combination of Shift, Ctrl and Alt', () => {
+    for (let mask = 0; mask < 8; mask++) {
+      const event = { shiftKey: !!(mask & 1), ctrlKey: !!(mask & 2), altKey: !!(mask & 4) }
+      assert.equal(
+        shouldOpenCustomIconContextMenu(mode, event),
+        mask === 0 ? mode === 'custom' : mode === 'system',
+        JSON.stringify(event)
+      )
+    }
+  })
 }
-
-assert(
-  shouldOpenCustomIconContextMenu('custom', false) === true,
-  '自定义菜单为默认时，普通右键应打开自定义菜单'
-)
-assert(
-  shouldOpenCustomIconContextMenu('custom', true) === false,
-  '自定义菜单为默认时，Shift + 右键应打开系统菜单'
-)
-assert(
-  shouldOpenCustomIconContextMenu('system', false) === false,
-  '系统菜单为默认时，普通右键应打开系统菜单'
-)
-assert(
-  shouldOpenCustomIconContextMenu('system', true) === true,
-  '系统菜单为默认时，Shift + 右键应打开自定义菜单'
-)
-
-console.log('iconContextMenu 测试通过')

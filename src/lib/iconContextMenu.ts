@@ -1,4 +1,9 @@
 import type { IconContextMenuMode } from '@/types'
 
-export const shouldOpenCustomIconContextMenu = (mode: IconContextMenuMode, shiftKey: boolean) =>
-  mode === 'custom' ? !shiftKey : shiftKey
+export function shouldOpenCustomIconContextMenu(
+  mode: IconContextMenuMode,
+  { shiftKey, ctrlKey, altKey }: Pick<MouseEvent, 'shiftKey' | 'ctrlKey' | 'altKey'>
+) {
+  const invert = shiftKey || ctrlKey || altKey
+  return mode === 'custom' ? !invert : invert
+}

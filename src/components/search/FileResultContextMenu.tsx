@@ -23,7 +23,7 @@ interface FileResultContextMenuProps {
 /**
  * 最佳匹配里的文件条目不属于启动台，套用 `IconContextMenu` 会给出重命名、
  * 从启动台隐藏这类不适用的操作，所以单独给一套面向文件的菜单。
- * 右键手势与图标菜单保持一致（跟随 `iconContextMenuMode`，Shift 反转）。
+ * 右键手势与图标菜单保持一致。
  */
 export function FileResultContextMenu({ path, children, onOpen }: FileResultContextMenuProps) {
   const { iconContextMenuMode } = useIconStore()
@@ -35,7 +35,7 @@ export function FileResultContextMenu({ path, children, onOpen }: FileResultCont
   }
 
   const handleContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
-    if (shouldOpenCustomIconContextMenu(iconContextMenuMode, event.shiftKey)) return
+    if (shouldOpenCustomIconContextMenu(iconContextMenuMode, event)) return
     event.preventDefault()
     event.stopPropagation()
     openSystemMenu()
@@ -46,7 +46,7 @@ export function FileResultContextMenu({ path, children, onOpen }: FileResultCont
       <ContextMenuTrigger asChild onContextMenuCapture={handleContextMenuCapture}>
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent className="w-56 p-1 shadow-xl">
+      <ContextMenuContent className="w-80 p-1 shadow-xl">
         <ContextMenuItem className="gap-2 px-2.5 py-2" onSelect={onOpen}>
           <Play className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <span>{translate('打开')}</span>
@@ -82,8 +82,8 @@ export function FileResultContextMenu({ path, children, onOpen }: FileResultCont
         >
           <FolderCog className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
           <span>{translate('Windows 原生菜单')}</span>
-          <ContextMenuShortcut>
-            {translate(iconContextMenuMode === 'custom' ? 'Shift + 右键' : '右键')}
+          <ContextMenuShortcut className="shrink-0 whitespace-nowrap tracking-normal">
+            {translate(iconContextMenuMode === 'custom' ? 'Shift/Ctrl/Alt + 右键' : '右键')}
           </ContextMenuShortcut>
         </ContextMenuItem>
       </ContextMenuContent>

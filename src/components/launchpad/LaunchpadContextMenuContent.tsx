@@ -3,6 +3,7 @@ import { useIconStore } from '@/stores/iconStore'
 import type { IconSize, LaunchpadGridViewMode, TitleLineCount, WindowMode } from '@/types'
 import {
   Bot,
+  ClipboardPaste,
   FilePlus,
   FileSpreadsheet,
   FileCode,
@@ -109,6 +110,7 @@ interface LaunchpadContextMenuContentProps {
   onAiOrganize: () => void
   addIconDisabled: boolean
   onAddIcon: () => void
+  onPaste: () => void
   onCreateNewFile: (kind: NewFileMenuKind) => void
   onSelectIcons: () => void
   onOpenLayoutLibrary: () => void
@@ -125,6 +127,7 @@ export function LaunchpadContextMenuContent({
   onAiOrganize,
   addIconDisabled,
   onAddIcon,
+  onPaste,
   onCreateNewFile,
   onSelectIcons,
   onOpenLayoutLibrary,
@@ -223,6 +226,10 @@ export function LaunchpadContextMenuContent({
       </ContextMenuSub>
 
       <ContextMenuSeparator />
+      <ContextMenuItem className="gap-2" disabled={addIconDisabled} onSelect={onPaste}>
+        <ClipboardPaste className={MENU_ICON_CLASS} aria-hidden="true" />
+        {translate('粘贴')}
+      </ContextMenuItem>
       <ContextMenuItem className="gap-2" disabled={addIconDisabled} onSelect={onAddIcon}>
         <Plus className={MENU_ICON_CLASS} aria-hidden="true" />
         {translate('添加快捷入口')}

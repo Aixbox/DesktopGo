@@ -46,6 +46,8 @@ mod window_style;
 mod windows_drag_drop;
 #[cfg(windows)]
 mod windows_drag_out;
+#[cfg(windows)]
+mod windows_file_clipboard;
 mod windows_file_name;
 
 use ai::{ai_cancel, get_builtin_icon_categories};
@@ -234,6 +236,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_running_app_states,
         launch_app,
         show_shell_context_menu,
+        commands::icon_file_action,
+        commands::paste_icon_files,
         set_window_mode,
         import_dropped_paths,
         create_icon_entry,

@@ -869,6 +869,7 @@ export function Launchpad() {
         onAiOrganize={enterAiOrganizeMode}
         addIconDisabled={isImportingDrop || addIconDialogOpen}
         onAddIcon={() => handleAddIcons()}
+        onPaste={() => void iconImport.handlePasteFiles()}
         onCreateNewFile={kind => void handleCreateNewFile(kind)}
         onSelectIcons={handleEnterSelectionMode}
         onOpenLayoutLibrary={() => {
