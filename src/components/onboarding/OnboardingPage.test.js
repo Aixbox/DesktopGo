@@ -185,7 +185,10 @@ test('all preferences survive navigation and are passed to the final import acti
     .onSelect(appearance)
   assert.equal(render().find(item => item.type === 'wallpaper').profile, appearance)
   click('下一步')
+  assert.ok(render().some(item => item.text.includes('分页网格或侧栏分组')))
   button('分页网格').onKeyDown({ key: 'ArrowRight', preventDefault() {}, currentTarget: {} })
+  assert.ok(render().some(item => item['aria-live'] === 'polite' && item.text.includes('侧栏分组')))
+  assert.ok(render().some(item => item.className === 'preview-sidebar'))
   click('大')
   toggles()[0].onClick()
   toggles()[1].onClick()
@@ -199,7 +202,7 @@ test('all preferences survive navigation and are passed to the final import acti
   click('更改导入目录')
   await settle()
   click('上一步')
-  assert.equal(button('侧栏滚动')['aria-checked'], true)
+  assert.equal(button('侧栏分组')['aria-checked'], true)
   assert.equal(button('大')['aria-checked'], true)
   assert.deepEqual(
     toggles().map(item => item['aria-checked']),

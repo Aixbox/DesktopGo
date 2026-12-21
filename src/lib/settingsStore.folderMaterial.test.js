@@ -92,6 +92,7 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
 test('folder material migrates, persists and restores through saved appearance', async () => {
   const saved = new Map([
     ['settingsVersion', 15],
+    ['launchpadGridViewMode', 'scroll'],
     ['windowMode', 'large'],
     ['launchpadLabelTone', 'black'],
   ])
@@ -113,6 +114,7 @@ test('folder material migrates, persists and restores through saved appearance',
   assert.equal(await settings.getSetting('moveDroppedFiles'), false)
   assert.equal(await settings.getSetting('hideOnIconDragOut'), false)
   assert.equal(await settings.getSetting('windowMode'), 'large')
+  assert.equal(await settings.getSetting('launchpadGridViewMode'), 'scroll')
   assert.equal(await settings.getSetting('launchpadLabelTone'), 'black')
 
   await settings.setSetting('folderMaterial', 'coloros')
@@ -122,6 +124,7 @@ test('folder material migrates, persists and restores through saved appearance',
   assert.equal(await reopened.getSetting('hideOnIconDragOut'), true)
   assert.equal(await reopened.getSetting('moveDroppedFiles'), false)
   assert.equal(await reopened.getSetting('folderMaterial'), 'coloros')
+  assert.equal(await reopened.getSetting('launchpadGridViewMode'), 'scroll')
 
   rejectWrite = true
   await assert.rejects(settings.setSetting('folderMaterial', 'glass'), /disk unavailable/)

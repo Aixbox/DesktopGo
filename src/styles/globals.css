@@ -120,21 +120,8 @@
   transition: left 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.scroll-grid-sidebar {
-  min-width: 0;
-  border-color: color-mix(in oklch, var(--border) 76%, transparent);
-  background: color-mix(in oklch, var(--background) 72%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(0.86);
-  backdrop-filter: blur(20px) saturate(0.86);
-  box-shadow: 12px 0 32px color-mix(in oklch, var(--foreground) 5%, transparent);
-}
-
-/*
- * 深色基底只有 0.13 亮度，72% 玻璃在壁纸上显得过透；深色下把底色浓度提到 90%，
- * 读作清晰面板的同时保留一点玻璃感。
- */
-.dark .scroll-grid-sidebar {
-  background: color-mix(in oklch, var(--background) 90%, transparent);
+.scroll-grid-sidebar.launchpad-glass-panel {
+  border-width: 0 1px 0 0;
 }
 
 .scroll-grid-layout {
@@ -299,14 +286,13 @@
 }
 
 .scroll-grid-group-active {
-  --scroll-group-active-foreground: var(--accent-selected-foreground-light, var(--primary));
-  color: var(--scroll-group-active-foreground);
-  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  color: var(--accent-selected-foreground-light, var(--primary));
+  background: color-mix(in oklch, var(--primary) 14%, var(--background));
   box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 28%, transparent);
 }
 
 .scroll-grid-group-active [data-scroll-group-count] {
-  color: color-mix(in oklch, var(--scroll-group-active-foreground) 68%, transparent);
+  color: inherit;
 }
 
 .scroll-grid-group-item {
@@ -401,8 +387,8 @@
 }
 
 .dark .scroll-grid-group-active {
-  --scroll-group-active-foreground: var(--accent-selected-foreground-dark, var(--primary));
-  background: color-mix(in oklch, var(--primary) 18%, transparent);
+  color: var(--accent-selected-foreground-dark, var(--primary));
+  background: color-mix(in oklch, var(--primary) 18%, var(--background));
   box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 32%, transparent);
 }
 
@@ -1555,6 +1541,11 @@ body:focus-visible {
 
   .settings-sidebar-surface {
     border-right: 1px solid ButtonText;
+  }
+
+  .scroll-grid-group-active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   .settings-titlebar-surface {

@@ -437,7 +437,7 @@ export function ScrollableGroupNavigation({
         data-grid-mode-nav
         data-no-window-drag="true"
         data-scroll-group-sidebar
-        className="scroll-grid-sidebar relative z-30 flex h-full min-h-0 min-w-0 flex-col border-r"
+        className="scroll-grid-sidebar launchpad-glass-panel launchpad-material-surface relative z-30 flex h-full min-h-0 min-w-0 flex-col"
       >
         <div
           className={[
@@ -450,7 +450,7 @@ export function ScrollableGroupNavigation({
               sidebarCompact ? 'sr-only' : 'truncate text-[13px] font-semibold text-foreground/82'
             }
           >
-            {translate('网格分组')}
+            {translate('侧栏分组')}
           </span>
           <button
             type="button"

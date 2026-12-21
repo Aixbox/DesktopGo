@@ -12,6 +12,7 @@ const globals = postcss.parse(
 const surfaceSelector =
   "[data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface)"
 const glassSearchSelector = "[data-folder-material='glass'] .launchpad-search-bar"
+const glassSidebarSelector = "[data-folder-material='glass'] .scroll-grid-sidebar"
 const glassFolderSelector = "[data-folder-material='glass'] [data-folder-tile-material]"
 const surface = material.nodes.find(node => node.selector === surfaceSelector)
 const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)
@@ -61,9 +62,14 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   }
   const optIns = []
   material.walkDecls('backdrop-filter', decl => {
-    if (decl.value !== 'none') optIns.push(decl.parent.selector)
+    if (decl.value !== 'none') optIns.push(...decl.parent.selectors)
   })
-  assert.deepEqual(optIns, [surfaceSelector, glassFolderSelector, glassSearchSelector])
+  assert.deepEqual(optIns, [
+    surfaceSelector,
+    glassFolderSelector,
+    glassSearchSelector,
+    glassSidebarSelector,
+  ])
 })
 
 test('default folder glass uses the same blur utility on the tile and its return surface', () => {
@@ -81,16 +87,43 @@ test('default folder glass uses the same blur utility on the tile and its return
   assert.equal(declaration(fallback, 'display').value, 'none')
 })
 
-test('default search glass restores the shared panel blur on the outer surface alone', () => {
-  const glass = material.nodes.find(node => node.selector === glassSearchSelector)
+test('default search and sidebar glass restore the shared panel blur on their outer surfaces', () => {
+  const search = material.nodes.find(node => node.selector === glassSearchSelector)
+  const glass = material.nodes.find(node => node.selectors?.includes(glassSidebarSelector))
+  assert.ok(glass.selectors.includes(glassSearchSelector))
   const panel = globals.nodes.find(node => node.selector === '.launchpad-glass-panel')
-  assert.match(declaration(glass, 'background-color').value, /transparent/)
+  assert.match(declaration(search, 'background-color').value, /transparent/)
+  assert.match(declaration(panel, 'background').value, /var\(--background\).*transparent/)
   for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
     const blur = declaration(glass, property)
     assert.match(blur.value, /blur\([1-9]\d*px\)/)
     assert.equal(blur.value, declaration(panel, property).value)
     assert.equal(blur.important, true)
   }
+})
+
+test('the sidebar keeps one theme-aware panel and a legible selection over the wallpaper', () => {
+  globals.walkRules(rule => {
+    if (!rule.selectors.some(selector => selector.endsWith('.scroll-grid-sidebar'))) return
+    assert.equal(declaration(rule, 'background'), undefined, 'avoid overriding the shared tint')
+  })
+  for (const [prefix, theme] of [
+    ['', 'light'],
+    ['.dark ', 'dark'],
+  ]) {
+    const active = globals.nodes.find(
+      node => node.selector === prefix + '.scroll-grid-group-active'
+    )
+    assert.ok(declaration(active, 'color').value.includes('--accent-selected-foreground-' + theme))
+    assert.ok(declaration(active, 'background').value.includes('var(--background)'))
+  }
+  const fallback = material.nodes.find(
+    node => node.name === 'supports' && node.params.startsWith('not ')
+  )
+  const sidebar = fallback.nodes.find(
+    node => node.selector === '[data-folder-material] .scroll-grid-sidebar'
+  )
+  assert.equal(declaration(sidebar, 'background').value, 'var(--background)')
 })
 
 test('standard backdrop declarations follow their prefixed fallback for production CSS', () => {
@@ -124,6 +157,7 @@ for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colo
     const media = material.nodes.find(node => node.type === 'atrule' && node.params === condition)
     const accessible = media.nodes.find(node => node.selectors?.includes(surfaceSelector))
     assert.ok(accessible.selectors.includes(glassSearchSelector))
+    assert.ok(accessible.selectors.includes(glassSidebarSelector))
     assert.ok(accessible.selectors.includes(glassFolderSelector))
     assert.equal(declaration(accessible, 'filter')?.value, 'none')
     for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
@@ -168,6 +202,7 @@ test('folder hover, drag and landing wrappers keep live backdrop sampling availa
     "[data-folder-material='glass'] .launchpad-dock-motion:has([data-folder-tile-material])",
     "[data-folder-material='coloros'] .folder-tile-body",
     "[data-folder-material='coloros'] [data-dock-panel]",
+    "[data-folder-material='coloros'] .scroll-grid-sidebar",
     "[data-folder-material='coloros'] .launchpad-dock-motion:has([data-item-focus-visual])",
     "[data-folder-material='coloros'] .launchpad-drag-ghost:has(.folder-icon-surface)",
     "[data-folder-material='coloros'] .launchpad-drop-flight:has(.folder-icon-surface)",

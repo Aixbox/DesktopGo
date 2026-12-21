@@ -48,6 +48,8 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(chineseMatch[0]?.setting.id, 'icon-corner-radius')
   assert.equal(chineseMatch[0]?.navKey, 'settings')
   assert.equal(findSettingsSearchResults('opacity', 'en')[0]?.setting.id, 'icon-opacity')
+  assert.equal(findSettingsSearchResults('侧栏分组', 'zh')[0]?.setting.id, 'folder-material')
+  assert.equal(findSettingsSearchResults('Sidebar groups', 'en')[0]?.setting.id, 'folder-material')
   assert.equal(findSettingsSearchResults('星夜篝火', 'zh')[0]?.setting.id, 'appearance-presets')
   assert.equal(findSettingsSearchResults('presets', 'en')[0]?.setting.id, 'appearance-presets')
   assert.equal(findSettingsSearchResults('CLI', 'zh')[0]?.setting.id, 'ai-cli')

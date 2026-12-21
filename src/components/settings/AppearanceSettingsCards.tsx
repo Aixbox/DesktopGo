@@ -703,7 +703,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
         settingId="folder-material"
         label={translate('启动台材质')}
         desc={translate(
-          '统一设置文件夹、Dock 栏和顶部搜索框的材质。柔雾实时模糊背景，并叠加半透明底色。'
+          '文件夹、Dock 栏、侧栏分组和顶部搜索框共用此材质。柔雾实时模糊背景，并叠加半透明底色。'
         )}
       >
         <fieldset disabled={isSavingFolderMaterial} aria-busy={isSavingFolderMaterial}>

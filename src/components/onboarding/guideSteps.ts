@@ -17,7 +17,7 @@ export const guideSteps = [
     id: 'layout',
     label: '布局',
     title: '设置你的启动台',
-    introduction: '选择翻页或侧栏滚动，再调整图标大小和常用入口。',
+    introduction: '选择分页网格或侧栏分组，再调整图标大小和常用入口。',
   },
   {
     id: 'icons',

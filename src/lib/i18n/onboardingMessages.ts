@@ -21,7 +21,7 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   仅本次跳过: 'Skip for now',
   保存并进入: 'Save and open',
   保存并选择应用: 'Save and choose apps',
-  从侧栏跳转到不同分组: 'Jump to a group from the sidebar',
+  点击侧栏分组切换内容: 'Click a sidebar group to see its icons',
   通过底部圆点切换页面: 'Switch pages with the dots below the grid',
   搜索应用和文件: 'Search apps and files',
   外观: 'Appearance',
@@ -29,8 +29,8 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   外观预览: 'Appearance preview',
   '选择一套喜欢的配色和壁纸，预览启动台的实际效果。':
     'Pick a color scheme and wallpaper to preview your launchpad.',
-  '选择翻页或侧栏滚动，再调整图标大小和常用入口。':
-    'Choose pages or a scrolling sidebar, then adjust the icon size and Dock.',
+  '选择分页网格或侧栏分组，再调整图标大小和常用入口。':
+    'Choose Paged grid or Sidebar groups, then adjust the icon size and Dock.',
   '把启动台贴在桌面上，显示桌面时仍然可见。':
     'Keep the launchpad on the desktop, even when using Show desktop.',
   '磁贴模式下，启动台会保留在桌面层。': 'Tile mode keeps the launchpad on the desktop layer.',

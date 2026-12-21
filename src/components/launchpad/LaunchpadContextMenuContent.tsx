@@ -62,7 +62,7 @@ const TITLE_LINE_OPTIONS: MenuOption<TitleLineCount>[] = [
 
 const GRID_VIEW_MODE_OPTIONS: MenuOption<LaunchpadGridViewMode>[] = [
   { label: '分页网格', value: 'paged' },
-  { label: '侧栏滚动', value: 'scroll' },
+  { label: '侧栏分组', value: 'scroll' },
 ]
 
 interface MenuRadioSubProps<T extends string> {

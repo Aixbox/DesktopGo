@@ -1,4 +1,4 @@
-/* Live frost: folders, Dock and search sample the actual backdrop in the browser.
+/* Live frost: folders, Dock, sidebar and search sample the actual backdrop in the browser.
  * Geometry stays with the existing component styles; no wallpaper texture is needed. */
 [data-folder-material='coloros'] {
   --coloros-folder-fill: rgb(255 255 255 / 30%);
@@ -36,12 +36,12 @@
 }
 
 /* Ancestor filters cut the live blur off from the wallpaper, including during
- * drag and landing. The Dock panel also owns every icon as a child, so clear
- * its brightness filter to keep the artwork from receiving a white wash. */
+ * drag and landing. Keep the Dock and sidebar contents at their original brightness. */
 [data-folder-material='glass'] .folder-tile-body,
 [data-folder-material='glass'] .launchpad-dock-motion:has([data-folder-tile-material]),
 [data-folder-material='coloros'] .folder-tile-body,
 [data-folder-material='coloros'] [data-dock-panel],
+[data-folder-material='coloros'] .scroll-grid-sidebar,
 [data-folder-material='coloros'] .launchpad-dock-motion:has([data-item-focus-visual]),
 [data-folder-material='coloros'] .launchpad-drag-ghost:has(.folder-icon-surface),
 [data-folder-material='coloros'] .launchpad-drop-flight:has(.folder-icon-surface) {
@@ -55,6 +55,10 @@
 
 [data-folder-material='glass'] .launchpad-search-bar {
   background-color: color-mix(in srgb, var(--background) 64%, transparent);
+}
+
+[data-folder-material='glass'] .launchpad-search-bar,
+[data-folder-material='glass'] .scroll-grid-sidebar {
   -webkit-backdrop-filter: blur(16px) saturate(138%) !important;
   backdrop-filter: blur(16px) saturate(138%) !important;
 }
@@ -81,9 +85,16 @@
   filter: none;
 }
 
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-folder-material] .scroll-grid-sidebar {
+    background: var(--background);
+  }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   [data-folder-material='glass'] [data-folder-tile-material],
   [data-folder-material='glass'] .launchpad-search-bar,
+  [data-folder-material='glass'] .scroll-grid-sidebar,
   [data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface) {
     background: color-mix(in srgb, var(--background) 88%, var(--foreground) 12%);
     filter: none;
@@ -100,6 +111,7 @@
 @media (forced-colors: active) {
   [data-folder-material='glass'] [data-folder-tile-material],
   [data-folder-material='glass'] .launchpad-search-bar,
+  [data-folder-material='glass'] .scroll-grid-sidebar,
   [data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface) {
     background: Canvas;
     border-color: CanvasText;

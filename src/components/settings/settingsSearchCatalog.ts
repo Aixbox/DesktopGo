@@ -163,7 +163,16 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'folder-material',
         label: '启动台材质',
         englishLabel: 'Launchpad material',
-        keywords: ['柔雾', '玻璃', '模糊', '背景材质', 'frost', 'glass'],
+        keywords: [
+          '柔雾',
+          '玻璃',
+          '模糊',
+          '背景材质',
+          '侧栏分组',
+          'frost',
+          'glass',
+          'sidebar groups',
+        ],
       },
       {
         id: 'custom-background',

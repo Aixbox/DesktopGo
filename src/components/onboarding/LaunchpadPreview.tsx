@@ -302,7 +302,7 @@ export function LaunchpadPreview({ preferences, topic }: PreviewProps) {
           {topic === 'layout' && (
             <span className="text-right text-xs" aria-live="polite">
               {launchpadGridViewMode === 'scroll'
-                ? t('从侧栏跳转到不同分组')
+                ? t('点击侧栏分组切换内容')
                 : t('通过底部圆点切换页面')}
             </span>
           )}

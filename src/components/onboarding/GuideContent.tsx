@@ -19,7 +19,7 @@ function LayoutOptions({ draft, setDraft }: PreferencesProps) {
           onChange={launchpadGridViewMode => setDraft({ ...draft, launchpadGridViewMode })}
           options={[
             { value: 'paged', label: t('分页网格'), icon: <Grid2X2 size={15} /> },
-            { value: 'scroll', label: t('侧栏滚动'), icon: <PanelLeft size={15} /> },
+            { value: 'scroll', label: t('侧栏分组'), icon: <PanelLeft size={15} /> },
           ]}
         />
       </div>
