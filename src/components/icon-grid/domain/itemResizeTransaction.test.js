@@ -58,7 +58,21 @@ test('bottom-right growth cannot move the anchor backwards; dock targets are rej
   assert.equal(planItemResize({ ...input, dockKeys: ['app'] }), null)
 })
 
-test('every legal icon/folder anchor clamps each resize axis independently on either page', () => {
+test('a one-row page cannot borrow space above a folder from the previous page', () => {
+  const input = {
+    items: [icon('keeper'), { kind: 'folder', id: 'app', name: 'App', size: '1x1', children: [] }],
+    slots: ['keeper', null, null, 'folder:app', null, null],
+    itemId: 'folder:app',
+    columns: 3,
+    pageSize: 3,
+  }
+  assert.equal(planItemResize({ ...input, size: '1x2' }), null)
+  const plan = planItemResize({ ...input, size: '2x2' })
+  assert.equal(plan.size, '2x1')
+  assert.equal(plan.anchorIndex, 3)
+})
+
+test('only bottom-row folders growing taller move their anchor on either page', () => {
   for (const kind of ['icon', 'folder'])
     for (const page of [0, 1])
       for (const previousSize of sizes)
@@ -82,7 +96,10 @@ test('every legal icon/folder anchor clamps each resize axis independently on ei
             slots[anchor] = id
             const before = structuredClone({ items, slots })
             for (const size of sizes) {
-              const expected = `${Math.min(Number(size[0]), 4 - col)}x${Math.min(Number(size[2]), 4 - row)}`
+              const growUp = kind === 'folder' && row === 3 && size.endsWith('x2')
+              const expectedAnchor = growUp ? anchor - 4 : anchor
+              const expectedRows = growUp ? 2 : Math.min(Number(size[2]), 4 - row)
+              const expected = `${Math.min(Number(size[0]), 4 - col)}x${expectedRows}`
               const plan = planItemResize({
                 items,
                 slots,
@@ -98,8 +115,8 @@ test('every legal icon/folder anchor clamps each resize axis independently on ei
               assert.ok(plan, `${kind} ${previousSize} -> ${size} at ${anchor}`)
               assert.equal(plan.size, expected)
               assert.equal(plan.items[0].size, expected)
-              assert.equal(plan.anchorIndex, anchor)
-              assert.equal(plan.slots.indexOf(id), anchor, 'resize never shifts up or left')
+              assert.equal(plan.anchorIndex, expectedAnchor)
+              assert.equal(plan.slots.indexOf(id), expectedAnchor)
               assert.deepEqual({ items, slots }, before)
             }
           }
