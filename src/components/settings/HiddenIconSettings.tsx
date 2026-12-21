@@ -1,23 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { LockKeyhole, Plus, Minus } from 'lucide-react'
 import { hiddenIcons } from '@/lib/hiddenIcons'
 import { translate } from '@/lib/i18n'
-import { getSetting, setSetting } from '@/lib/settingsStore'
+import { setSetting } from '@/lib/settingsStore'
+import { useHiddenEntryVisibility } from '../hidden-icons/useLaunchpadEntries'
 import { Button } from '../ui/button'
 import { SettingCard } from '../ui/setting-components'
 import { useToast } from '../ui/toast'
 
 export function HiddenIconSettings({ configured }: { configured?: boolean }) {
-  const [added, setAdded] = useState<boolean>()
+  const { value: added, setValue: setAdded } = useHiddenEntryVisibility()
   const [busy, setBusy] = useState(false)
   const toast = useToast()
-  useEffect(() => {
-    void getSetting('showHiddenIconsEntry')
-      .then(setAdded)
-      .catch(() => {
-        toast.error(translate('无法读取启动台入口设置。'))
-      })
-  }, [toast])
 
   async function toggle() {
     if (added === undefined || busy) return

@@ -89,6 +89,30 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
   assert.equal(await upgraded.getSetting('onboardingPending'), false)
 })
 
+test('removing and re-adding the hidden entry preserves its independent appearance across restarts', async () => {
+  const saved = new Map([['showHiddenIconsEntry', true]])
+  globalThis[storeKey] = {
+    get: key => saved.get(key),
+    set: (key, value) => saved.set(key, value),
+    keys: () => [...saved.keys()],
+  }
+  const settings = await import('./settingsStore.ts?entry-upgrade')
+  assert.deepEqual(await settings.getSetting('hiddenIconsEntryAppearance'), {})
+  assert.equal(await settings.getSetting('showHiddenIconsEntry'), true)
+  const custom = { name: 'Vault', image: 'data:image/png;base64,AAAA', text: 'V' }
+  await settings.setSetting('hiddenIconsEntryAppearance', custom)
+  await settings.setSetting('showHiddenIconsEntry', false)
+  const reopened = await import('./settingsStore.ts?entry-reopen')
+  assert.equal(await reopened.getSetting('showHiddenIconsEntry'), false)
+  await reopened.setSetting('showHiddenIconsEntry', true)
+  assert.deepEqual(await reopened.getSetting('hiddenIconsEntryAppearance'), custom)
+
+  saved.set('hiddenIconsEntryAppearance', { image: 'file:///other' })
+  const repaired = await import('./settingsStore.ts?entry-repair')
+  assert.deepEqual(await repaired.getSetting('hiddenIconsEntryAppearance'), {})
+  assert.equal(await repaired.getSetting('showHiddenIconsEntry'), true)
+})
+
 test('folder material migrates, persists and restores through saved appearance', async () => {
   const saved = new Map([
     ['settingsVersion', 15],

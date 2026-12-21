@@ -4,7 +4,13 @@ import type { TextIconColor } from '../../lib/textIconColor'
 import { DEFAULT_TEXT_ICON_TEXT, type AddIconDialogInitialState } from './addIconDialogState'
 
 /** 管理文字图标的文本、前景色和裁剪预览，编辑内容时重新生成图片。 */
-export function useTextIconDraft(initial: AddIconDialogInitialState, effectiveName: string) {
+export function useTextIconDraft(
+  initial: Pick<
+    AddIconDialogInitialState,
+    'iconText' | 'iconTextCustomized' | 'iconTextColor' | 'editedTextIconPreview'
+  >,
+  effectiveName: string
+) {
   // null 跟随显示名称，空字符串保留用户主动清空的输入。
   const initialText = initial.iconTextCustomized ? initial.iconText : null
   const [customText, setCustomText] = useState(initialText)

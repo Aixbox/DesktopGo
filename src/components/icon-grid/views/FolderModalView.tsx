@@ -62,7 +62,6 @@ interface FolderModalViewProps {
   onClose: () => void
   onRenameFolder?: (folderId: string, name: string) => void
   renderItemAction?: (item: IconItem) => ReactNode
-  onEditIcon?: (item: IconItem) => void
   emptyContent?: ReactNode
   onActivateIcon: (icon: IconItem) => void
   onFolderTilePointerDown: (
@@ -256,7 +255,6 @@ export function FolderModalView({
   onClose,
   onRenameFolder,
   renderItemAction,
-  onEditIcon,
   emptyContent,
   onActivateIcon,
   onFolderTilePointerDown,
@@ -701,12 +699,6 @@ export function FolderModalView({
                                   onFolderTilePointerDown(event, openFolder.id, entry)
                                 }
                                 onClickCapture={onTileClickCapture}
-                                onContextMenuCapture={event => {
-                                  if (!onEditIcon) return
-                                  event.preventDefault()
-                                  event.stopPropagation()
-                                  onEditIcon(item)
-                                }}
                                 onClick={e => e.stopPropagation()}
                               >
                                 <Icon

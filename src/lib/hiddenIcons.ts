@@ -1,24 +1,31 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { HiddenEntryAppearance } from './hiddenEntryAppearance'
 import type { DesktopIcon, IconManagerItem, IconMutationTarget } from '../types'
 
 export const HIDDEN_ENTRY = 'desktopgo-hidden-icons'
 export const HIDDEN_PATH = 'desktopgo://hidden-icons'
 export const VISIBILITY_CHANGED = 'desktopgo://icon-visibility-changed'
 
-export function withHiddenEntry(icons: DesktopIcon[], name: string): DesktopIcon[] {
+const art =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128"><rect width="64" height="64" rx="14" fill="#345665"/><path d="M22 29V22a10 10 0 1 1 20 0v7" fill="none" stroke="#c3e0e6" stroke-width="5"/><rect x="15" y="26" width="34" height="26" rx="6" fill="#e7f5f7"/><path d="M32 38v5" stroke="#345665" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="37" r="3.5" fill="#345665"/></svg>'
+export const HIDDEN_ENTRY_LOCK = 'data:image/svg+xml,' + encodeURIComponent(art)
+
+export function withHiddenEntry(
+  icons: DesktopIcon[],
+  defaultName: string,
+  appearance: HiddenEntryAppearance = {}
+): DesktopIcon[] {
   if (icons.some(icon => icon.id === HIDDEN_ENTRY)) return icons
-  const art =
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="128" height="128"><rect width="64" height="64" rx="14" fill="#345665"/><path d="M22 29V22a10 10 0 1 1 20 0v7" fill="none" stroke="#c3e0e6" stroke-width="5"/><rect x="15" y="26" width="34" height="26" rx="6" fill="#e7f5f7"/><path d="M32 38v5" stroke="#345665" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="37" r="3.5" fill="#345665"/></svg>'
   return [
     ...icons,
     {
       id: HIDDEN_ENTRY,
-      name,
+      name: appearance.name || defaultName,
       path: HIDDEN_PATH,
       target_path: '',
       item_type: 'special',
       origin: 'import',
-      icon_base64: 'data:image/svg+xml,' + encodeURIComponent(art),
+      icon_base64: appearance.image || HIDDEN_ENTRY_LOCK,
       hiddenEntry: true,
     },
   ]

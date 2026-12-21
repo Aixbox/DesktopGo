@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createHiddenAccess, HIDDEN_ENTRY, withHiddenEntry } from './hiddenIcons.ts'
+import {
+  createHiddenAccess,
+  HIDDEN_ENTRY,
+  HIDDEN_PATH,
+  HIDDEN_ENTRY_LOCK,
+  withHiddenEntry,
+} from './hiddenIcons.ts'
+import { isHiddenEntryAppearance } from './hiddenEntryAppearance.ts'
 import { filterIconManagerItems } from './iconManager.ts'
 import { hydrateLayout, serializeItems } from '../components/icon-grid/services/layoutStore.ts'
 import { normalizeOuterSlots } from '../components/icon-grid/domain/slots.ts'
@@ -283,6 +290,36 @@ test('picker completion cannot revive access after loss of focus, lock or passwo
   }
 })
 
+test('appearance overrides only change the virtual label and artwork, with localized defaults', () => {
+  const image = 'data:image/png;base64,AAAA'
+  const [entry] = withHiddenEntry([], '隐藏图标', {
+    name: 'Vault',
+    image,
+    id: 'other',
+    path: 'other',
+  })
+  assert.equal(entry.name, 'Vault')
+  assert.equal(entry.icon_base64, image)
+  assert.equal(entry.id, HIDDEN_ENTRY)
+  assert.equal(entry.path, HIDDEN_PATH)
+  assert.equal(entry.hiddenEntry, true)
+  assert.equal(withHiddenEntry([], 'Hidden icons', { image })[0].name, 'Hidden icons')
+  assert.equal(withHiddenEntry([], '隐藏图标', { name: 'Vault' })[0].icon_base64, HIDDEN_ENTRY_LOCK)
+  assert.equal(
+    isHiddenEntryAppearance({ name: 'Vault', image, text: '保密', color: 'ocean' }),
+    true
+  )
+  for (const value of [
+    null,
+    [],
+    { name: 1 },
+    { image: 'https://example.com' },
+    { artwork: 'file:///private' },
+  ]) {
+    assert.equal(isHiddenEntryAppearance(value), false)
+  }
+})
+
 test('one preview-free entry survives paged placement, group drag and layout hydration', () => {
   const visible = [icons[0]]
   const entries = withHiddenEntry(visible, 'Hidden icons')
@@ -306,7 +343,9 @@ test('one preview-free entry survives paged placement, group drag and layout hyd
   const scrollGroups = moveScrollGroupItem(groups, HIDDEN_ENTRY, 'two')
   const raw = JSON.stringify({ items: serializeItems(items), slots, scrollGroups, dockKeys: [] })
   assert.doesNotMatch(raw, /private|legacy|data:image|desktopgo:\/\//)
-  const restored = hydrateLayout(entries, JSON.parse(raw))
+  const renamed = withHiddenEntry(visible, 'Hidden icons', { name: 'Renamed' })
+  const restored = hydrateLayout(renamed, JSON.parse(raw))
+  assert.equal(restored.items[1].icon.name, 'Renamed')
   assert.equal(restored.layout.slots[3], HIDDEN_ENTRY)
   assert.equal(restored.layout.slots.filter(id => id === HIDDEN_ENTRY).length, 1)
   assert.deepEqual(

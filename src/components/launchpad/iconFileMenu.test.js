@@ -100,6 +100,43 @@ test('both menu triggers stop native events exactly once and leave custom events
   }
 })
 
+test('hidden entry always uses the local edit and reversible removal actions', async () => {
+  const { state, calls, notices, modules } = setup()
+  const { IconContextMenu } = load('../icons/IconContextMenu.tsx', modules)
+  state.iconContextMenuMode = 'system'
+  const entry = {
+    id: 'desktopgo-hidden-icons',
+    path: 'desktopgo://hidden-icons',
+    hiddenEntry: true,
+  }
+  state.requestIconEdit = icon => calls.push(['edit', icon])
+  state.launchApp = path => calls.push(['open', path])
+  modules['@/lib/settingsStore'].setSetting = async (key, value) => {
+    if (state.failure) throw state.failure
+    calls.push([key, value])
+  }
+  const trigger = IconContextMenu({ icon: entry, resize: { size: '2x1' } })
+  trigger.props.onContextMenuCapture({})
+  const action = trigger.props.children
+  const [open, edit, resize, separator, remove] = action.type(action.props).props.children
+  assert.equal(edit.props.children[1], '编辑图标信息')
+  assert.equal(resize.props.size, '2x1')
+  assert.equal(separator.type, 'MenuSeparator')
+  assert.equal(remove.props.children[1], '移除启动台入口')
+  open.props.onSelect()
+  edit.props.onSelect()
+  state.failure = 'unavailable'
+  await remove.props.onSelect()
+  assert.deepEqual(notices, [['error', '设置保存失败，请稍后重试。']])
+  state.failure = null
+  await remove.props.onSelect()
+  assert.deepEqual(calls, [
+    ['open', entry.path],
+    ['edit', entry],
+    ['showHiddenIconsEntry', false],
+  ])
+})
+
 test('copy and reveal send the icon ID and guard hidden, virtual and invalid entries', async () => {
   const { state, calls, notices, modules } = setup()
   const { IconContextMenu } = load('../icons/IconContextMenu.tsx', modules)

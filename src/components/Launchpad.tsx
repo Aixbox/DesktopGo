@@ -63,6 +63,7 @@ const QuickImportDialog = lazy(() =>
 
 const loadOnboardingPage = () => import('./onboarding/OnboardingPage')
 const OnboardingPage = lazy(loadOnboardingPage)
+const HiddenEntryEditor = lazy(() => import('./hidden-icons/HiddenEntryEditor'))
 
 const SEARCH_FLOATING_MENU_SELECTOR = '[data-search-floating-menu="true"]'
 
@@ -95,7 +96,8 @@ export function Launchpad() {
     editRequestedIcon,
     clearIconEditRequest,
   } = useIconStore()
-  const { entries, pending: entryPending } = useLaunchpadEntries(icons, language)
+  const { entries, appearance, pending: entryPending } = useLaunchpadEntries(icons, language)
+  const editingHiddenEntry = Boolean(editRequestedIcon?.hiddenEntry)
 
   const invalidIconIds = useMemo(() => new Set(Object.keys(invalidIcons)), [invalidIcons])
 
@@ -170,16 +172,16 @@ export function Launchpad() {
   }, [])
   const [isQuickImportOpen, setIsQuickImportOpen] = useState(openImportOnReplacement)
   const iconImport = useLaunchpadIconImportController({
-    dropEnabled: !onboarding && !isQuickImportOpen,
+    dropEnabled: !onboarding && !isQuickImportOpen && !editingHiddenEntry,
     icons,
     fetchIcons,
     customNames,
     clearCustomName,
-    editRequestedIcon,
+    editRequestedIcon: editingHiddenEntry ? null : editRequestedIcon,
     clearIconEditRequest,
   })
+  const addIconDialogOpen = iconImport.addIconDialogOpen || editingHiddenEntry
   const {
-    addIconDialogOpen,
     handleAddIcons,
     handleCreateNewFile,
     importPlacementRequest,
@@ -901,6 +903,9 @@ export function Launchpad() {
       <LaunchpadIconImportLayer controller={iconImport} />
 
       <Suspense fallback={null}>
+        {editingHiddenEntry && (
+          <HiddenEntryEditor initial={appearance} onClose={clearIconEditRequest} />
+        )}
         {isQuickImportOpen ? (
           <QuickImportDialog
             open
