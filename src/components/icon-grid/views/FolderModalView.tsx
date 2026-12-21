@@ -278,6 +278,7 @@ export function FolderModalView({
 
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
+  const isEditingRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const modalRootRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -377,11 +378,17 @@ export function FolderModalView({
   }, [editing])
 
   const commitRename = () => {
-    if (!openFolder) return
+    if (!openFolder || !isEditingRef.current) return
+    isEditingRef.current = false
     const trimmed = editName.trim()
     if (trimmed && trimmed !== openFolder.name) {
       onRenameFolder(openFolder.id, trimmed)
     }
+    setEditing(false)
+  }
+
+  const cancelRename = () => {
+    isEditingRef.current = false
     setEditing(false)
   }
 
@@ -488,37 +495,43 @@ export function FolderModalView({
                 style={{ width: `${panelWidth}px` }}
                 onPointerDown={e => e.stopPropagation()}
               >
-                {editing ? (
-                  <Input
-                    ref={inputRef}
-                    type="text"
-                    value={editName}
-                    onChange={e => setEditName(e.target.value)}
-                    maxLength={64}
-                    onBlur={commitRename}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') commitRename()
-                      if (e.key === 'Escape') setEditing(false)
-                    }}
-                    className="h-auto w-auto max-w-[240px] border-border/55 bg-background/78 py-1 text-center font-medium text-foreground shadow-sm backdrop-blur-sm focus-visible:border-ring/70 focus-visible:ring-ring/20 dark:border-white/25 dark:bg-black/50 dark:text-white/90 dark:focus-visible:border-white/40 dark:focus-visible:ring-white/10"
-                    style={{ minWidth: '80px' }}
-                  />
-                ) : (
-                  <motion.span
-                    data-folder-modal-header
-                    layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
-                    layoutCrossfade
-                    transition={
-                      prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
-                    }
-                    className="pointer-events-none z-10 flex h-8 w-[240px] shrink-0 items-center justify-center overflow-hidden"
-                  >
+                {/* Remounting this shared node after editing replays the flight from the tile. */}
+                <motion.span
+                  data-folder-modal-header
+                  layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
+                  layoutCrossfade
+                  transition={
+                    prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
+                  }
+                  className="pointer-events-none z-10 flex h-8 w-[240px] shrink-0 items-center justify-center"
+                >
+                  {editing ? (
+                    <Input
+                      ref={inputRef}
+                      type="text"
+                      value={editName}
+                      onChange={event => setEditName(event.target.value)}
+                      maxLength={64}
+                      onBlur={commitRename}
+                      onKeyDown={event => {
+                        if (event.key !== 'Enter' && event.key !== 'Escape') return
+                        event.stopPropagation()
+                        if (event.nativeEvent.isComposing) return
+                        event.preventDefault()
+                        if (event.key === 'Enter') commitRename()
+                        else cancelRename()
+                      }}
+                      className="pointer-events-auto h-auto w-auto max-w-[240px] border-border/55 bg-background/78 py-1 text-center font-medium text-foreground shadow-sm backdrop-blur-sm focus-visible:border-ring/70 focus-visible:ring-ring/20 dark:border-white/25 dark:bg-black/50 dark:text-white/90 dark:focus-visible:border-white/40 dark:focus-visible:ring-white/10"
+                      style={{ minWidth: '80px' }}
+                    />
+                  ) : (
                     <button
                       type="button"
                       aria-label={translate('重命名文件夹 {name}', { name: openFolder.name })}
                       className="launchpad-wallpaper-text pointer-events-auto block max-w-full truncate rounded-md px-3 py-1 text-center text-[12px] font-medium leading-[13px] text-foreground/90 transition-colors hover:bg-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:text-white/90 dark:hover:bg-white/10"
                       title={openFolder.name}
                       onClick={() => {
+                        isEditingRef.current = true
                         setEditName(openFolder.name)
                         setEditing(true)
                       }}
@@ -526,8 +539,8 @@ export function FolderModalView({
                     >
                       {openFolder.name}
                     </button>
-                  </motion.span>
-                )}
+                  )}
+                </motion.span>
                 <motion.button
                   type="button"
                   aria-label={translate('关闭文件夹')}
