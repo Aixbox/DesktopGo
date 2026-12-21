@@ -244,7 +244,7 @@ test('the hidden entry prompts on every activation without toggling the window o
   })
   await store.getState().launchApp(HIDDEN_PATH)
   assert.equal(hiddenIcons.snapshot().prompt, 'unlock')
-  await hiddenIcons.submit({ password: 'test' })
+  await hiddenIcons.submit({ password: '000123' })
   hiddenIcons.lock()
   await store.getState().launchApp(HIDDEN_PATH)
   assert.equal(hiddenIcons.snapshot().prompt, 'unlock')
