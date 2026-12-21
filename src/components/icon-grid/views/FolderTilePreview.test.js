@@ -253,6 +253,34 @@ test('drag replicas cannot take over the shell or artwork return destinations', 
   }
 })
 
+test('dragging a preview child keeps the overflow artwork mounted under the modal', () => {
+  for (const size of ['2x2', '1x1', '2x1', '1x2']) {
+    const { props, buttons } = fixture(size, 18, { withImage: true, sharedLayoutActive: true })
+    const boundary = buttons.findIndex(button => button.props.disabled)
+    const child = props.folder.children[boundary]
+    const artworkFor = children => {
+      const preview = FolderTilePreview({ ...props, folder: { ...props.folder, children } })
+      const [shortcut] = collect(
+        preview,
+        node => node.props['data-folder-preview-key'] === child.key
+      )
+      const artwork = shortcut.type(shortcut.props).props.children
+      return { shortcut, image: artwork.type(artwork.props).props.children[0] }
+    }
+
+    // Removing an earlier child promotes the first overflow item into the preview.
+    // A new Motion element with the same layoutId would take the lead from the modal.
+    const before = artworkFor(props.folder.children)
+    const during = artworkFor(props.folder.children.slice(1))
+    assert.equal(before.image.props.src, undefined)
+    assert.ok(during.image.props.src)
+    assert.equal(during.shortcut.key, before.shortcut.key)
+    assert.equal(during.image.props.layoutId, before.image.props.layoutId)
+    assert.equal(during.image.type, before.image.type)
+    assert.equal(during.image.key, before.image.key)
+  }
+})
+
 test('only expanded direct shortcuts expose the running state on the preview', () => {
   for (const size of ['1x1', '2x2']) {
     const { buttons } = fixture(size, 6)

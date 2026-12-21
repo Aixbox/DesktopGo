@@ -66,6 +66,17 @@ function PreviewArtwork({
     image ? FOLDER_PREVIEW_ICON_SCALE : FOLDER_PREVIEW_ICON_FALLBACK_SCALE,
     slot.stacked ? 5 : image ? 20 : 16
   )
+  // Keep the same Motion node when dragging a sibling moves this child across
+  // the preview boundary. A remounted preview would take the lead from the modal.
+  const artworkProps = {
+    layoutId,
+    layoutCrossfade: sharedLayoutSource || undefined,
+    transition,
+    'data-folder-return-artwork': layoutId,
+    'data-folder-hidden-artwork-anchor': !slot.visible || undefined,
+    'aria-hidden': !slot.visible || undefined,
+    style: slot.visible ? undefined : { opacity: 0 },
+  }
   // Shared bounds match the painted artwork; preview ancestors have no scale
   // or translation that could be reapplied at the end of a shared flight.
   return (
@@ -78,37 +89,20 @@ function PreviewArtwork({
         height: artworkSize,
       }}
     >
-      {!slot.visible ? (
-        <motion.span
-          aria-hidden="true"
-          data-folder-hidden-artwork-anchor
-          layoutId={layoutId}
-          data-folder-return-artwork={layoutId}
-          layoutCrossfade
-          transition={transition}
-          className="h-full w-full"
-          style={{ opacity: 0 }}
-        />
-      ) : image ? (
+      {image ? (
         <motion.img
-          layoutId={layoutId}
-          data-folder-return-artwork={layoutId}
-          layoutCrossfade={sharedLayoutSource || undefined}
-          transition={transition}
-          src={slot.stacked ? iconPreviewSize(image, 64) : image}
+          {...artworkProps}
+          src={!slot.visible ? undefined : slot.stacked ? iconPreviewSize(image, 64) : image}
           alt=""
           className="launchpad-icon-artwork h-full w-full object-contain"
           draggable={false}
         />
       ) : (
         <motion.span
-          layoutId={layoutId}
-          data-folder-return-artwork={layoutId}
-          layoutCrossfade={sharedLayoutSource || undefined}
-          transition={transition}
+          {...artworkProps}
           className="h-full w-full text-foreground/55 dark:text-white/70"
         >
-          <AppWindow className="h-full w-full" />
+          {slot.visible && <AppWindow className="h-full w-full" />}
         </motion.span>
       )}
       <FolderChildPreviewAnchors
