@@ -46,7 +46,8 @@ import {
   type ForegroundTone,
 } from './appearancePolicy'
 
-export const DEFAULT_LAUNCHPAD_SHORTCUT = 'Ctrl+Space'
+export const DEFAULT_LAUNCHPAD_SHORTCUT =
+  globalThis.window?.__DESKTOPGO_DEFAULTS__?.shortcut ?? 'Ctrl+Space'
 
 type SettingKey =
   | 'onboardingPending'

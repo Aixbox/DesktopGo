@@ -113,12 +113,12 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   '交给外部 Agent 整理': 'Organize with an external agent',
   复制提示词: 'Copy prompt',
   '复制失败，请选中文本后手动复制。': 'Copy failed. Select the text and copy it manually.',
-  '使用 DesktopGo CLI 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。':
-    'Use DesktopGo CLI to organize my launchpad icons into folders by category and make the layout look better. Keep the Dock icons in place.',
+  '使用 {cli} 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。':
+    'Use {cli} to organize my launchpad icons into folders by category and make the layout look better. Keep the Dock icons in place.',
   '请稍候…': 'Please wait…',
   '让终端和外部 Agent 读取图标、预览并应用布局。安装会将命令目录加入当前用户的 PATH。':
     'Let terminals and external agents list icons, preview and apply layouts. Installation adds the CLI directory to your user PATH.',
-  '保持 DesktopGo 运行，在新终端中执行': 'Keep DesktopGo running and run this in a new terminal',
+  '保持 {product} 运行，在新终端中执行': 'Keep {product} running and run this in a new terminal',
   选择布局版本: 'Select a layout version',
   最新: 'Latest',
   同步预览中: 'Syncing preview',

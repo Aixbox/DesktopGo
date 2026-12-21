@@ -17,7 +17,7 @@ Only apply changes approved by the user. Unlisted icons are preserved."#;
 
 const MAX_REQUEST: u64 = 1024 * 1024;
 
-fn request(args: &[String]) -> Result<String, String> {
+fn request(args: &[String], command: &str) -> Result<String, String> {
     let parts: Vec<_> = args.iter().map(String::as_str).collect();
     match parts.as_slice() {
         ["icons", "list", options @ ..] => {
@@ -60,12 +60,11 @@ fn request(args: &[String]) -> Result<String, String> {
         {
             Ok(format!("{action}\n{{\"planId\":\"{id}\"}}"))
         }
-        _ => Err("Invalid command. Run desktopgo-cli --help".into()),
+        _ => Err(format!("Invalid command. Run {command} --help")),
     }
 }
 
-fn exchange(input: &str) -> io::Result<(bool, String)> {
-    let executable = std::env::current_exe()?;
+fn exchange(executable: &std::path::Path, input: &str) -> io::Result<(bool, String)> {
     let id = fs::read_to_string(executable.with_file_name("cli.pipe"))?;
     if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(io::ErrorKind::InvalidData.into());
@@ -91,13 +90,27 @@ fn exchange(input: &str) -> io::Result<(bool, String)> {
 }
 
 fn run() -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let command = executable
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("Invalid CLI name")?;
+    let product = if command.eq_ignore_ascii_case("desktopgo-test-cli") {
+        "DesktopGo Test"
+    } else {
+        "DesktopGo"
+    };
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
-        None | Some("--help" | "-h") => println!("{HELP}"),
-        Some("--version" | "-V") => println!("desktopgo-cli {}", env!("CARGO_PKG_VERSION")),
+        None | Some("--help" | "-h") => println!(
+            "{}",
+            HELP.replace("DesktopGo", product)
+                .replace("desktopgo-cli", command)
+        ),
+        Some("--version" | "-V") => println!("{command} {}", env!("CARGO_PKG_VERSION")),
         _ => {
-            let (ok, response) = exchange(&request(&args)?)
-                .map_err(|error| format!("Open DesktopGo and retry: {error}"))?;
+            let (ok, response) = exchange(&executable, &request(&args, command)?)
+                .map_err(|error| format!("Open {product} and retry: {error}"))?;
             if !ok {
                 return Err(response);
             }

@@ -4,8 +4,6 @@ use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
-pub(crate) const DEFAULT_LAUNCHPAD_SHORTCUT: &str = "Ctrl+Space";
-
 pub(crate) struct LaunchpadShortcutState {
     current: Mutex<Option<String>>,
 }
@@ -51,7 +49,7 @@ fn register_handler(app: &tauri::AppHandle, shortcut: &str) -> Result<String, St
     Ok(normalized)
 }
 
-fn read_saved(app: &tauri::AppHandle) -> String {
+fn read_saved(app: &tauri::AppHandle) -> Option<String> {
     app.store(storage_profile::settings_store_path())
         .ok()
         .and_then(|store| {
@@ -59,7 +57,6 @@ fn read_saved(app: &tauri::AppHandle) -> String {
                 .get("launchpadShortcut")
                 .and_then(|value| value.as_str().map(str::to_owned))
         })
-        .unwrap_or_else(|| DEFAULT_LAUNCHPAD_SHORTCUT.to_string())
 }
 
 fn persist(app: &tauri::AppHandle, shortcut: &str) {
@@ -70,10 +67,12 @@ fn persist(app: &tauri::AppHandle, shortcut: &str) {
 }
 
 pub(crate) fn initialize(app: &tauri::AppHandle) {
-    let saved_shortcut = read_saved(app);
+    let default = crate::edition::for_product(&app.package_info().name).shortcut;
+    let saved = read_saved(app);
+    let saved_shortcut = saved.as_deref().unwrap_or(default);
     let shortcut_state = app.state::<LaunchpadShortcutState>();
 
-    match update_registration(app, shortcut_state.inner(), &saved_shortcut) {
+    match update_registration(app, shortcut_state.inner(), saved_shortcut) {
         Ok(normalized) => {
             log::info!("Launchpad shortcut registered: {normalized}");
             if normalized != saved_shortcut {
@@ -86,18 +85,17 @@ pub(crate) fn initialize(app: &tauri::AppHandle) {
                 saved_shortcut, error
             );
 
-            if saved_shortcut == DEFAULT_LAUNCHPAD_SHORTCUT {
+            if saved_shortcut == default {
                 return;
             }
 
-            match update_registration(app, shortcut_state.inner(), DEFAULT_LAUNCHPAD_SHORTCUT) {
+            match update_registration(app, shortcut_state.inner(), default) {
                 Ok(normalized) => {
                     log::info!("Fallback launchpad shortcut registered: {normalized}");
                     persist(app, &normalized);
                 }
                 Err(fallback_error) => eprintln!(
-                    "Warning: Failed to register default launchpad shortcut `{}`: {}",
-                    DEFAULT_LAUNCHPAD_SHORTCUT, fallback_error
+                    "Warning: Failed to register default launchpad shortcut `{default}`: {fallback_error}"
                 ),
             }
         }
@@ -140,8 +138,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalize_accepts_default_shortcut() {
-        assert!(normalize(DEFAULT_LAUNCHPAD_SHORTCUT).is_ok());
+    fn installer_editions_have_distinct_valid_defaults() {
+        let defaults = |config: &str| {
+            let config: serde_json::Value = serde_json::from_str(config).unwrap();
+            crate::edition::for_product(config["productName"].as_str().unwrap())
+        };
+        let release = defaults(include_str!("../tauri.conf.json"));
+        let test = defaults(include_str!("../tauri.nsis.test.conf.json"));
+        assert_eq!(release.shortcut, "Ctrl+Space");
+        assert_eq!(test.shortcut, "Ctrl+Alt+Space");
+        assert_ne!(
+            normalize(release.shortcut).unwrap(),
+            normalize(test.shortcut).unwrap()
+        );
+        assert_ne!(release.cli, test.cli);
     }
 
     #[test]

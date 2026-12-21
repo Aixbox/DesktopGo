@@ -7,6 +7,7 @@ mod cli;
 mod commands;
 mod console_exit;
 mod desktop_tile;
+mod edition;
 mod everything;
 #[cfg(windows)]
 mod foreground_app;
