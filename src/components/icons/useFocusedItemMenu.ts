@@ -12,6 +12,7 @@ import type { FocusedItemVisual, MenuRect } from './focusedItemMenuGeometry'
 import { isFocusTargetInteraction, readFocusedItemVisual } from './focusedItemVisual'
 
 interface FocusSnapshot {
+  shiftPointer: boolean
   item: MenuRect
   visual: FocusedItemVisual
   viewport: MenuRect
@@ -32,7 +33,7 @@ export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
   useEffect(() => {
     if (disabled) close()
   }, [disabled, close])
-  const show = () => {
+  const show = (shiftPointer = false) => {
     const target = targetRef.current
     if (disabled || !target) return
     const viewport = document.getElementById('root')?.getBoundingClientRect() ?? {
@@ -43,6 +44,7 @@ export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
     }
     const direction = window.getComputedStyle(target).direction === 'rtl' ? 'rtl' : 'ltr'
     setSnapshot({
+      shiftPointer,
       item: target.getBoundingClientRect(),
       visual: readFocusedItemVisual(target),
       viewport,
@@ -55,7 +57,7 @@ export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
     if (event.defaultPrevented) return
     event.preventDefault()
     event.stopPropagation()
-    show()
+    show(event.shiftKey)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
