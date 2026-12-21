@@ -529,6 +529,7 @@ for (const action of ['Enter', 'Escape', 'blur']) {
       }
       return [state.value, setState]
     })
+    let headerKey
     const render = () => {
       hookIndex = 0
       const view = View(props)
@@ -539,7 +540,10 @@ for (const action of ['Enter', 'Escape', 'blur']) {
       const dialog = tree.find(node => node.props.role === 'dialog')
       const [header, close] = dialog.props.children[0].props.children
       assert.equal(header.type, 'motion-span')
-      assert.equal(header.key, null)
+      if (headerKey === undefined) headerKey = header.key
+      assert.equal(header.key, headerKey)
+      assert.match(header.props.className, /\bh-8\b/)
+      assert.match(header.props.className, /w-\[240px\]/)
       assert.equal(header.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId(folder.id))
       assert.equal(header.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
       const shell = tree.find(node => node.props.className?.includes('launchpad-folder-shell'))
@@ -553,6 +557,7 @@ for (const action of ['Enter', 'Escape', 'blur']) {
     render().control.props.onClick()
     const input = render().control
     assert.equal(input.type, 'input')
+    assert.match(input.props.className, /\bpointer-events-auto\b/)
     assert.equal(input.props.value, folder.name)
     input.props.onChange({ target: { value: '  Utilities  ' } })
     const draft = render().control

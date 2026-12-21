@@ -495,6 +495,7 @@ export function FolderModalView({
                 style={{ width: `${panelWidth}px` }}
                 onPointerDown={e => e.stopPropagation()}
               >
+                {/* Remounting this shared node after editing replays the flight from the tile. */}
                 <motion.span
                   data-folder-modal-header
                   layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
