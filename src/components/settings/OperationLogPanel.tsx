@@ -13,6 +13,7 @@ export function OperationLogPanel() {
   const [entries, setEntries] = useState<Operation[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const clearDialog = useRef<HTMLDialogElement>(null)
   const request = useRef(0)
   const time = useMemo(
     () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }),
@@ -51,12 +52,10 @@ export function OperationLogPanel() {
     }
   }, [reload])
 
-  const clear = async () => {
-    if (
-      clearing ||
-      !window.confirm(t('确定清空本机的所有操作日志吗？清空后无法恢复，文件和图标不受影响。'))
-    )
-      return
+  const confirmClear = async () => {
+    const dialog = clearDialog.current
+    if (!dialog?.open || clearing) return
+    dialog.close()
     setClearing(true)
     try {
       await invoke('clear_operation_log')
@@ -89,13 +88,35 @@ export function OperationLogPanel() {
             variant="outline"
             className="text-destructive"
             disabled={clearing || (!failed && !entries?.length)}
-            onClick={clear}
+            onClick={() => clearDialog.current?.showModal()}
           >
             <Trash2 />
             {t('清空日志')}
           </Button>
         </div>
       </div>
+      <dialog
+        ref={clearDialog}
+        aria-labelledby="clear-log-title"
+        aria-describedby="clear-log-description"
+        onKeyDown={event => event.stopPropagation()}
+        className="m-auto w-[min(24rem,92vw)] space-y-4 rounded-card border border-border bg-card p-5 text-foreground shadow-lg backdrop:bg-black/35"
+      >
+        <h3 id="clear-log-title" className="font-semibold">
+          {t('清空日志')}
+        </h3>
+        <p id="clear-log-description" className="text-sm text-muted-foreground">
+          {t('确定清空本机的所有操作日志吗？清空后无法恢复，文件和图标不受影响。')}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={() => clearDialog.current?.close()}>
+            {t('取消')}
+          </Button>
+          <Button variant="destructive" size="sm" disabled={clearing} onClick={confirmClear}>
+            {t('清空')}
+          </Button>
+        </div>
+      </dialog>
       <div className="overflow-hidden rounded-card border border-border/80 bg-card">
         {failed ? (
           <p role="alert" className="p-4 text-sm text-destructive">
