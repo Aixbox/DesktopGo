@@ -2,7 +2,7 @@ import { useEffect, type MutableRefObject, type PointerEvent } from 'react'
 import type { DragState, PendingDrag } from '../state/types'
 import { usePointerDragController } from './usePointerDragController'
 import { useDirectIconDragOut } from './useDirectIconDragOut'
-import { armGridPointerDrag, type GridPointerStart } from './gridPointerStart'
+import { armGridPointerDrag, pressedItem, type GridPointerStart } from './gridPointerStart'
 
 type TilePress = PointerEvent<HTMLDivElement>
 
@@ -57,6 +57,7 @@ export function useGridDragLifecycle({
   selectionMode,
   suppressClickUntilRef,
 }: UseGridDragLifecycleParams) {
+  const { pendingPointerCaptureTargetRef } = pointerStart
   const { cancelWatch, prepareDragOut } = useDirectIconDragOut(
     selectionMode,
     () => {
@@ -67,10 +68,32 @@ export function useGridDragLifecycle({
           : undefined
         : pendingRef.current?.dragOutOrigin
     },
-    pointerId => {
+    (pointerId, pending) => {
       suppressClickUntilRef.current = performance.now() + 300
-      if (dragRef.current?.pointerId === pointerId) controllerRefs.cancelDrag.current(pointerId)
-      else controllerRefs.abortPending.current(pointerId)
+      const active = dragRef.current
+      if (active?.pointerId === pointerId) {
+        // Auto-opening a folder can change the committed source before handoff.
+        if (pending && active.sourceFolderId) {
+          pending.context = 'folder'
+          pending.sourceFolderId = active.sourceFolderId
+        }
+        controllerRefs.cancelDrag.current(pointerId)
+      } else controllerRefs.abortPending.current(pointerId)
+    },
+    (pending, capture, x, y) => {
+      if (dragRef.current || pendingRef.current) return false
+      const item = pressedItem(pointerStart.itemById, pending)
+      if (item?.kind !== 'icon' || item.icon.id !== pending.dragOutOrigin?.iconId) return false
+      suppressClickUntilRef.current = performance.now() + 300
+      pendingPointerCaptureTargetRef.current = capture.isConnected ? capture : document.body
+      pendingRef.current = pending
+      actions.beginDrag(pending, x, y)
+      actions.flushDragMove(pending.pointerId, x, y)
+      return Boolean(dragRef.current)
+    },
+    (pointerId, x, y) => {
+      controllerRefs.flushDragMove.current(pointerId, x, y)
+      controllerRefs.finishDrag.current(pointerId)
     }
   )
   const armPointerControllerSession = () => updateDragControllerRefs(controllerRefs, actions)

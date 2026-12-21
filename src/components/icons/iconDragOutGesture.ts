@@ -1,4 +1,4 @@
-export type DragOutResult = 'cancelled' | 'retained' | 'moved'
+export type DragOutResult = 'cancelled' | 'retained' | 'moved' | { reentered: [number, number] }
 
 export function hasDragOutTravel(
   start: { x: number; y: number },

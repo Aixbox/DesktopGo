@@ -159,6 +159,7 @@ function fixture(t, overrides = {}, dragOut = null) {
   const viewport = new ElementStub(),
     background = new ElementStub()
   const globals = {
+    crypto,
     window,
     document,
     performance: { now: () => 100 },
@@ -248,6 +249,7 @@ function fixture(t, overrides = {}, dragOut = null) {
     ...overrides,
   }
   const pendingRef = { current: null }
+  const pendingPointerCaptureTargetRef = { current: null }
   const itemTimer = { current: null }
   const itemById = new Map()
   const clearTimer = () => window.clearTimeout(itemTimer.current)
@@ -316,7 +318,7 @@ function fixture(t, overrides = {}, dragOut = null) {
             clearTimer,
             timerRef: itemTimer,
             dragOriginFocusRef: {},
-            pendingPointerCaptureTargetRef: {},
+            pendingPointerCaptureTargetRef,
           },
           pendingRef,
           dragRef: params.dragRef,
@@ -338,6 +340,7 @@ function fixture(t, overrides = {}, dragOut = null) {
     })
   render()
   const api = {
+    pendingPointerCaptureTargetRef,
     params,
     controller,
     surfaceParams,

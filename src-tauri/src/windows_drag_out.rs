@@ -78,7 +78,7 @@ impl HiddenSource {
     }
 
     fn finish(&mut self, result: DragResult) {
-        if result != DragResult::Cancelled {
+        if matches!(result, DragResult::Retained | DragResult::ShellMoved) {
             self.restore = None;
         }
     }
@@ -118,6 +118,7 @@ impl DragMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DragResult {
     Cancelled,
+    Reentered([i32; 2]),
     Retained,
     ShellMoved,
 }
@@ -171,7 +172,7 @@ pub(crate) fn drag_file(
         return Ok(DragResult::Cancelled);
     }
     let mut hidden = HiddenSource::begin(hwnd, options.hide_window)?;
-    let result = drag_to_target(path, hwnd, anchor, options.can_move).map_err(error)?;
+    let result = drag_to_target(path, hwnd, anchor, options).map_err(error)?;
     hidden.finish(result);
     Ok(result)
 }
@@ -180,15 +181,17 @@ fn drag_to_target(
     path: &Path,
     hwnd: HWND,
     anchor: Option<DragOutAnchor>,
-    can_move: bool,
+    options: DragOptions,
 ) -> windows::core::Result<DragResult> {
+    // Only direct grid gestures supply a grab anchor. Menu drags start inside the window.
+    let return_window = (anchor.is_some() && !options.hide_window).then_some(hwnd);
     // The allowed effects passed to OLE are immutable. When crossing between
     // Explorer and another app, renegotiate while the same button is down.
     // Never present a MOVE-capable drag to a chat app at drop time.
     while drop_source::primary_button_pressed() {
-        let mode = target::current_mode(can_move);
+        let mode = target::current_mode(options.can_move);
         let (object, feedback) = data::file_data_object(path, hwnd, mode)?;
-        let (source, retarget) = drop_source::new(mode, can_move);
+        let (source, continuation) = drop_source::new(mode, options.can_move, return_window);
         if let Err(error) = image::initialize(&object, path, hwnd, anchor) {
             log::debug!("Could not attach a custom Windows file drag image: {error}");
         }
@@ -197,8 +200,12 @@ fn drag_to_target(
         }
         let mut effect = DROPEFFECT_NONE;
         let result = start_shell_drag(&object, &source, mode, &mut effect);
-        if result == DRAGDROP_S_CANCEL && retarget.get() {
-            continue;
+        if result == DRAGDROP_S_CANCEL {
+            return Ok(match continuation.get() {
+                drop_source::Continuation::Retarget => continue,
+                drop_source::Continuation::Reenter(point) => DragResult::Reentered(point),
+                drop_source::Continuation::Stop => DragResult::Cancelled,
+            });
         }
         result.ok()?;
         return Ok(drop_result(result, mode, effect, feedback.get()));

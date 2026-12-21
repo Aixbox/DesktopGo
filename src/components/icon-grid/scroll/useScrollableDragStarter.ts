@@ -240,7 +240,12 @@ export function useScrollableDragStarter(params: ScrollableDragStarterParams) {
       })
     }
 
-    if (pending.context === 'folder' && draggingIds.length > 1 && draggingItem.kind === 'icon') {
+    if (
+      pending.context === 'folder' &&
+      (draggingIds.length > 1 ||
+        (pending.dragOutOrigin && openFolderId !== pending.sourceFolderId)) &&
+      draggingItem.kind === 'icon'
+    ) {
       commitDragState(moveDragToTopLevelContext(nextState, 'outer', x, y))
       clearPending()
       return

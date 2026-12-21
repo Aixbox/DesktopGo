@@ -13,7 +13,10 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{MonitorFromPoint, ScreenToClient, MONITOR_DEFAULTTONULL},
-    UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, IsWindowVisible, SM_CXDRAG, SM_CYDRAG},
+    UI::WindowsAndMessaging::{
+        GetClientRect, GetCursorPos, IsChild, IsWindowVisible, WindowFromPoint, SM_CXDRAG,
+        SM_CYDRAG,
+    },
 };
 
 type Watch = (String, Arc<AtomicBool>);
@@ -29,6 +32,21 @@ pub(crate) struct Candidate {
     pub token: String,
 }
 
+#[derive(Clone, Serialize)]
+struct Notice {
+    #[serde(flatten)]
+    candidate: Candidate,
+    action: Action,
+}
+
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Action {
+    Exit,
+    Cancel,
+    Release([i32; 2]),
+}
+
 pub(crate) fn threshold(window: &tauri::WebviewWindow) -> Result<[f64; 2], String> {
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
@@ -37,7 +55,11 @@ pub(crate) fn threshold(window: &tauri::WebviewWindow) -> Result<[f64; 2], Strin
     Ok([to_css(SM_CXDRAG), to_css(SM_CYDRAG)])
 }
 
-pub(crate) fn register(window: tauri::WebviewWindow, candidate: Candidate) -> Result<(), String> {
+pub(crate) fn register(
+    window: tauri::WebviewWindow,
+    candidate: Candidate,
+    resumed: bool,
+) -> Result<(), String> {
     use tauri::Manager;
     if !crate::imported_files::move_dropped_files_enabled(window.app_handle()) {
         return Err("Moving files is disabled in Settings".into());
@@ -55,12 +77,7 @@ pub(crate) fn register(window: tauri::WebviewWindow, candidate: Candidate) -> Re
             let hwnd = HWND(hwnd as *mut _);
             let mut edge_since = None;
             while !stopped.load(Ordering::Acquire) {
-                if !super::drop_source::primary_button_pressed()
-                    || !unsafe { IsWindowVisible(hwnd) }.as_bool()
-                {
-                    break;
-                }
-                if reached_boundary(cursor_position(hwnd), &mut edge_since, Instant::now()) {
+                if let Some(action) = poll(hwnd, resumed, &mut edge_since) {
                     let mut watch = WATCH.lock().unwrap_or_else(|error| error.into_inner());
                     if watch
                         .as_ref()
@@ -68,13 +85,14 @@ pub(crate) fn register(window: tauri::WebviewWindow, candidate: Candidate) -> Re
                     {
                         *watch = None;
                         drop(watch);
-                        let _ = window.emit(EVENT, candidate.clone());
+                        if resumed || action == Action::Exit {
+                            let _ = window.emit(EVENT, Notice { candidate, action });
+                        }
                     }
                     return;
                 }
                 thread::sleep(Duration::from_millis(16));
             }
-            cancel(&candidate.token);
         });
     if let Err(error) = spawned {
         *watch = None;
@@ -92,7 +110,7 @@ pub(crate) fn cancel(token: &str) {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Position {
     Inside,
     Outside,
@@ -110,24 +128,88 @@ fn reached_boundary(position: Position, since: &mut Option<Instant>, now: Instan
     }
 }
 
-fn cursor_position(hwnd: HWND) -> Position {
+struct Cursor {
+    point: [i32; 2],
+    over_source: bool,
+    position: Position,
+}
+
+impl Cursor {
+    fn reentry(&self) -> Option<[i32; 2]> {
+        // The last pixel itself initiated an edge drag. Wait for a move back in.
+        (self.position == Position::Inside && self.over_source).then_some(self.point)
+    }
+
+    fn release(&self) -> Action {
+        if self.position != Position::Outside && self.over_source {
+            Action::Release(self.point)
+        } else {
+            Action::Cancel
+        }
+    }
+}
+
+pub(super) fn reentry_point(hwnd: HWND) -> Option<[i32; 2]> {
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return None;
+    }
+    cursor_position(hwnd, true)?.reentry()
+}
+
+fn poll(hwnd: HWND, resumed: bool, edge_since: &mut Option<Instant>) -> Option<Action> {
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool()
+        || (resumed && super::drop_source::cancel_pressed())
+    {
+        return Some(Action::Cancel);
+    }
+    let pressed = super::drop_source::primary_button_pressed();
+    let Some(cursor) = cursor_position(hwnd, resumed) else {
+        return Some(Action::Cancel);
+    };
+    if !pressed {
+        // OLE may have consumed WebView capture and the corresponding pointerup.
+        return Some(if resumed {
+            cursor.release()
+        } else {
+            Action::Cancel
+        });
+    }
+    let outside = resumed && !cursor.over_source;
+    (outside || reached_boundary(cursor.position, edge_since, Instant::now()))
+        .then_some(Action::Exit)
+}
+
+fn cursor_position(hwnd: HWND, hit_test: bool) -> Option<Cursor> {
     let mut screen = POINT::default();
     let mut client = RECT::default();
-    if unsafe { GetCursorPos(&mut screen) }.is_err()
-        || unsafe { GetClientRect(hwnd, &mut client) }.is_err()
-    {
-        return Position::Inside;
-    }
+    unsafe { GetCursorPos(&mut screen) }.ok()?;
+    unsafe { GetClientRect(hwnd, &mut client) }.ok()?;
     let mut cursor = screen;
-    if !unsafe { ScreenToClient(hwnd, &mut cursor) }.as_bool() {
-        return Position::Inside;
+    if client.right <= client.left
+        || client.bottom <= client.top
+        || !unsafe { ScreenToClient(hwnd, &mut cursor) }.as_bool()
+    {
+        return None;
     }
-    classify_position(cursor, client, |dx, dy| {
+    let position = classify_position(cursor, client, |dx, dy| {
         let beyond = POINT {
             x: screen.x + dx,
             y: screen.y + dy,
         };
         unsafe { MonitorFromPoint(beyond, MONITOR_DEFAULTTONULL) }.is_invalid()
+    });
+    // Desktop tile mode parents the launchpad to the Shell. Test the exact
+    // source or a WebView descendant, not the root window or just its bounds.
+    let over_source = hit_test
+        && position != Position::Outside
+        && unsafe {
+            let hit = WindowFromPoint(screen);
+            hit == hwnd || IsChild(hwnd, hit).as_bool()
+        };
+    Some(Cursor {
+        point: [cursor.x, cursor.y],
+        over_source,
+        position,
     })
 }
 
@@ -153,6 +235,25 @@ fn classify_position(p: POINT, rect: RECT, blocked: impl Fn(i32, i32) -> bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn covered_client_and_blocked_edges_do_not_restart_the_grid_drag() {
+        let point = [25, 80];
+        let mut cursor = Cursor {
+            point,
+            over_source: false,
+            position: Position::Inside,
+        };
+        assert_eq!(cursor.reentry(), None);
+        assert_eq!(cursor.release(), Action::Cancel);
+        cursor.over_source = true;
+        assert_eq!(cursor.reentry(), Some(point));
+        assert_eq!(cursor.release(), Action::Release(point));
+        cursor.position = Position::BlockedEdge;
+        assert_eq!(cursor.reentry(), None);
+        cursor.position = Position::Outside;
+        assert_eq!(cursor.release(), Action::Cancel);
+    }
 
     #[test]
     fn client_edges_use_win32_exclusive_right_and_bottom() {

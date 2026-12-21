@@ -24,7 +24,7 @@ interface GridPointerHandlers extends GridPointerStart {
   beginDrag: (pending: PendingDrag, x: number, y: number) => void
 }
 
-function pressedItem(items: GridPointerStart['itemById'], source: Source) {
+export function pressedItem(items: GridPointerStart['itemById'], source: Source) {
   if (source.context !== 'folder') return items.get(source.itemId)
   const folder = items.get(`folder:${source.sourceFolderId}`)
   return folder?.kind === 'folder'
@@ -40,24 +40,25 @@ export function armGridPointerDrag(params: GridPointerHandlers, event: TilePress
   const rect = event.currentTarget.getBoundingClientRect()
   // Preview gestures always reorder locally, even when dragging out to Explorer is enabled.
   const preview = Boolean(event.currentTarget.closest?.('[data-layout-preview]'))
-  const { dragOutOrigin, captureTarget } = params.prepareDragOut(
-    preview ? undefined : pressedItem(params.itemById, source),
-    event,
-    rect
-  )
-  params.pendingPointerCaptureTargetRef.current = captureTarget
   const pending: PendingDrag = {
     ...source,
-    activateOnMove: Boolean(
-      preview || dragOutOrigin || (source.context === 'outer' && params.compactOuterDrop)
-    ),
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
     offsetX: event.clientX - rect.left,
     offsetY: event.clientY - rect.top,
-    dragOutOrigin,
   }
+  const { dragOutOrigin, captureTarget } = params.prepareDragOut(
+    preview ? undefined : pressedItem(params.itemById, source),
+    event,
+    rect,
+    pending
+  )
+  params.pendingPointerCaptureTargetRef.current = captureTarget
+  pending.dragOutOrigin = dragOutOrigin
+  pending.activateOnMove = Boolean(
+    preview || dragOutOrigin || (source.context === 'outer' && params.compactOuterDrop)
+  )
   pendingRef.current = pending
   params.clearTimer()
   params.timerRef.current = window.setTimeout(() => {

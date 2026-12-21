@@ -122,7 +122,12 @@ export function usePagedDragStarter(params: UsePagedDragStarterParams) {
         fallbackY: y,
       })
     }
-    if (pending.context === 'folder' && draggingIds.length > 1 && draggingItem.kind === 'icon') {
+    if (
+      pending.context === 'folder' &&
+      (draggingIds.length > 1 ||
+        (pending.dragOutOrigin && params.openFolderId !== pending.sourceFolderId)) &&
+      draggingItem.kind === 'icon'
+    ) {
       params.commitDragState(params.moveDragToTopLevelContext(nextState, 'outer', x, y))
       params.clearPending()
       return
