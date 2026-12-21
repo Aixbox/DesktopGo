@@ -517,7 +517,7 @@ export function ScrollableGroupNavigation({
                                   : '',
                                 active
                                   ? 'scroll-grid-group-active'
-                                  : 'text-foreground/72 hover:bg-accent/85 hover:text-foreground',
+                                  : 'text-foreground/72 hover:bg-(--scroll-grid-group-hover) hover:text-foreground',
                               ].join(' ')}
                             >
                               {active && (

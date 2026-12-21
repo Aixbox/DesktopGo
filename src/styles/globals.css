@@ -349,6 +349,8 @@
 }
 
 .scroll-grid-group-item {
+  /* Half the Dock folder tint on hover. Only the selected row gets live blur. */
+  --scroll-grid-group-hover: color-mix(in srgb, var(--background) 23%, transparent);
   width: 100%;
   height: 2.75rem;
   transition:
@@ -356,6 +358,14 @@
     color 160ms ease,
     background-color 160ms ease,
     opacity 160ms ease;
+}
+
+.dark .scroll-grid-group-item {
+  --scroll-grid-group-hover: rgb(0 0 0 / 12%);
+}
+
+[data-folder-material='coloros'] .scroll-grid-group-item {
+  --scroll-grid-group-hover: color-mix(in srgb, var(--coloros-folder-fill) 50%, transparent);
 }
 
 .scroll-grid-group-item.scroll-grid-group-active {
@@ -384,10 +394,6 @@
 .dark .scroll-grid-custom-group-icon {
   color: var(--accent-selected-foreground-dark, var(--primary));
   background: color-mix(in oklch, var(--primary) 16%, transparent);
-}
-
-.scroll-grid-group-active .scroll-grid-custom-group-icon {
-  background: transparent;
 }
 
 .scroll-grid-group-copy {

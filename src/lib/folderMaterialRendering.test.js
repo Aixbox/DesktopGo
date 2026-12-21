@@ -108,9 +108,14 @@ test('the sidebar keeps one theme-aware panel and a legible selection over the w
   for (const stylesheet of [globals, material]) {
     stylesheet.walkRules(rule => {
       if (!/\.scroll-grid-group-(active|surface)\b/.test(rule.selector)) return
-      for (const property of ['background', 'background-color', 'box-shadow']) {
-        const value = declaration(rule, property)?.value
-        if (value) assert.equal(value, 'transparent', rule.selector)
+      for (const property of [
+        'background',
+        'background-color',
+        'border',
+        'border-color',
+        'box-shadow',
+      ]) {
+        assert.equal(declaration(rule, property)?.value, undefined, rule.selector)
       }
     })
   }
@@ -126,6 +131,10 @@ test('the sidebar keeps one theme-aware panel and a legible selection over the w
       node => node.selector === prefix + '.scroll-grid-group-active'
     )
     assert.ok(declaration(active, 'color').value.includes('--accent-selected-foreground-' + theme))
+    const icon = globals.nodes.find(
+      node => node.selector === prefix + '.scroll-grid-custom-group-icon'
+    )
+    assert.match(declaration(icon, 'background').value, /var\(--primary\) [1-9]\d?%, transparent/)
   }
   const fallback = material.nodes.find(
     node => node.name === 'supports' && node.params.startsWith('not ')
@@ -134,6 +143,21 @@ test('the sidebar keeps one theme-aware panel and a legible selection over the w
     node => node.selector === '[data-folder-material] .scroll-grid-sidebar'
   )
   assert.equal(declaration(sidebar, 'background').value, 'var(--background)')
+})
+
+test('sidebar hover uses a lighter tint of each Dock material without adding blur', () => {
+  for (const [prefix, tint] of [
+    ['', 'color-mix(in srgb, var(--background) 23%, transparent)'],
+    ['.dark ', 'rgb(0 0 0 / 12%)'],
+    [
+      "[data-folder-material='coloros'] ",
+      'color-mix(in srgb, var(--coloros-folder-fill) 50%, transparent)',
+    ],
+  ]) {
+    const row = globals.nodes.find(node => node.selector === prefix + '.scroll-grid-group-item')
+    assert.equal(declaration(row, '--scroll-grid-group-hover')?.value, tint)
+    assert.equal(declaration(row, 'backdrop-filter'), undefined)
+  }
 })
 
 test('standard backdrop declarations follow their prefixed fallback for production CSS', () => {

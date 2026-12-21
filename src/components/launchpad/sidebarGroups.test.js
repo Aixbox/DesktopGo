@@ -129,6 +129,16 @@ test('only the current sidebar group gets the Dock material in both layouts', ()
       const groups = findAll(tree, props => props['data-scroll-group-id'])
       assert.equal(groups.length, 4)
       for (const [index, group] of groups.entries()) {
+        const [icon] = findAll(group.children, props =>
+          props.className?.includes('scroll-grid-group-icon')
+        )
+        const [plate] = findAll(icon.children, () => true)
+        if (props.sections[index].meta) {
+          assert.match(plate.className, /scroll-grid-custom-group-icon/)
+        } else {
+          assert.match(plate.className, /bg-foreground\/6/)
+          assert.match(plate.className, /dark:bg-white\/8/)
+        }
         const surfaces = findAll(group.children, props => props['data-folder-tile-material'])
         if (index === currentPage) {
           assert.equal(surfaces.length, 1)
@@ -137,7 +147,7 @@ test('only the current sidebar group gets the Dock material in both layouts', ()
           assert.doesNotMatch(group.className, /bg-/)
         } else {
           assert.equal(surfaces.length, 0)
-          assert.match(group.className, /hover:bg-accent\/85/)
+          assert.match(group.className, /hover:bg-\(--scroll-grid-group-hover\)/)
           assert.doesNotMatch(group.className, /(?:^|\s)bg-/)
         }
       }
