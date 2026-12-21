@@ -2,6 +2,8 @@ import {
   useCallback,
   useLayoutEffect,
   useState,
+  type FocusEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
@@ -23,6 +25,27 @@ interface FocusedItemMenuProps {
   onContextMenuCapture?: (event: MouseEvent<HTMLElement>) => void
 }
 type FocusController = ReturnType<typeof useFocusedItemMenu>
+
+const TILE_TRIGGER = '[data-icon], [data-dock-item]'
+
+// Blink 在 Shift 的 keydown 之前就会让鼠标焦点匹配 :focus-visible，松键后也不会还原。
+// 在获得焦点时记录来源，让原本由 Tab 导航到的图标继续显示焦点提示。
+function trackTileFocus({ currentTarget, target }: FocusEvent<HTMLElement>) {
+  if (!currentTarget.matches(TILE_TRIGGER)) return
+  if (target.matches(':focus-visible')) delete currentTarget.dataset.tilePointerFocus
+  else currentTarget.dataset.tilePointerFocus = 'true'
+}
+
+function markShiftPointerFocus(target: HTMLElement) {
+  if (target.matches(TILE_TRIGGER)) target.dataset.tilePointerFocus = 'shift'
+}
+
+function trackTileKey({ currentTarget, key }: KeyboardEvent<HTMLElement>) {
+  if (!currentTarget.dataset.tilePointerFocus) return
+  if (key === 'Control' || key === 'Alt' || key === 'Meta') return
+  if (key === 'Shift') markShiftPointerFocus(currentTarget)
+  else delete currentTarget.dataset.tilePointerFocus
+}
 
 export function FocusedItemMenu({
   trigger,
@@ -53,6 +76,8 @@ export function FocusedItemMenu({
             data-item-menu-focused={focus.open ? 'true' : undefined}
             onContextMenuCapture={onContextMenuCapture}
             onContextMenu={focus.onContextMenu}
+            onFocusCapture={trackTileFocus}
+            onKeyDownCapture={trackTileKey}
             onKeyDown={focus.onKeyDown}
             onPointerDownCapture={event => {
               // Capture can flush before the handle receives pointerdown. Let the
@@ -60,6 +85,8 @@ export function FocusedItemMenu({
               const resizeHandle = (event.target as Element | null)?.closest?.(
                 '[data-folder-resize-hit-area]'
               )
+              // Shift 点击已聚焦的按钮不会触发新的 focus 事件。
+              if (event.shiftKey && !resizeHandle) markShiftPointerFocus(event.currentTarget)
               if (event.button === 0 && !resizeHandle) focus.close()
             }}
           >
@@ -147,7 +174,11 @@ function FocusedMenuContent({
       }}
       onCloseAutoFocus={event => {
         event.preventDefault()
-        if (focus.restoreFocusRef.current) focus.targetRef.current?.focus({ preventScroll: true })
+        const target = focus.targetRef.current
+        if (!focus.restoreFocusRef.current || !target) return
+        target.focus({ preventScroll: true })
+        // Esc 会使归还的焦点匹配 :focus-visible，沿用打开菜单时的手势。
+        if (focus.snapshot?.shiftPointer) markShiftPointerFocus(target)
       }}
     >
       {children}

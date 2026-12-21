@@ -193,6 +193,17 @@
   opacity: var(--launchpad-icon-opacity, 1);
 }
 
+[data-tile-pointer-focus='shift']:focus-visible,
+[data-tile-pointer-focus='shift'] > button:focus-visible {
+  outline: none;
+}
+
+[data-tile-pointer-focus='shift']
+  .folder-tile-body
+  button:not([data-folder-resize-hit-area]):focus-visible {
+  --tw-ring-color: transparent;
+}
+
 .icon-item[data-icon-invalid='true'] .icon-image {
   filter: grayscale(1) brightness(0.76) !important;
 }

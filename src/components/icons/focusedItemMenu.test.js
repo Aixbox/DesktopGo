@@ -747,8 +747,58 @@ test('glass and sharp foreground share one lifetime without a clipping stencil o
   h.unmount()
 })
 
+test('Shift suppresses the pointer focus ring until keyboard navigation resumes', () => {
+  const h = menuFixture()
+  const tile = { matches: selector => selector.includes('[data-icon]'), dataset: {} }
+  const { onFocusCapture, onKeyDownCapture, onPointerDownCapture } = h.slot().props
+  const focus = visible =>
+    onFocusCapture({ currentTarget: tile, target: { matches: () => visible } })
+  const key = key => onKeyDownCapture({ currentTarget: tile, key })
+
+  focus(false)
+  key('Control')
+  key('Shift')
+  key('Alt')
+  assert.equal(tile.dataset.tilePointerFocus, 'shift')
+  key('Tab')
+  assert.equal(tile.dataset.tilePointerFocus, undefined)
+  focus(true)
+  key('Shift')
+  assert.equal(tile.dataset.tilePointerFocus, undefined, 'keep the existing Tab indicator')
+
+  const down = pointer({ currentTarget: tile, shiftKey: true })
+  onPointerDownCapture(down)
+  assert.equal(tile.dataset.tilePointerFocus, 'shift', 'same-button clicks do not refocus')
+  assert.equal(down.defaultPrevented, false)
+  assert.equal(down.stopped, false)
+  focus(true)
+  assert.equal(tile.dataset.tilePointerFocus, undefined)
+  h.unmount()
+})
+
+test('Shift right click and Escape restore pointer focus only for launchpad tiles', () => {
+  for (const marker of ['[data-icon]', '[data-dock-item]', '[data-search-result]']) {
+    const h = menuFixture()
+    h.target.matches = selector => selector.includes(marker)
+    h.target.dataset = {}
+    h.slot().props.onContextMenu(pointer({ button: 2, shiftKey: true }))
+    assert.equal(h.render().props.open, true)
+    const menu = h.renderContent()
+    h.win.dispatch('keydown', pointer({ key: 'Escape' }))
+    menu.props.onCloseAutoFocus(pointer())
+    assert.equal(h.target.focusCount, 1)
+    assert.equal(
+      h.target.dataset.tilePointerFocus,
+      marker === '[data-search-result]' ? undefined : 'shift'
+    )
+    h.unmount()
+  }
+})
+
 test('keyboard context menu and Escape restore focus without escaping the launchpad', () => {
   const h = menuFixture()
+  h.target.matches = () => true
+  h.target.dataset = {}
   const key = pointer({ key: 'F10', shiftKey: true })
   h.slot().props.onKeyDown(key)
   assert.equal(key.defaultPrevented, true)
@@ -760,6 +810,7 @@ test('keyboard context menu and Escape restore focus without escaping the launch
   assert.equal(escape.stopped, true)
   menu.props.onCloseAutoFocus(pointer())
   assert.equal(h.target.focusCount, 1)
+  assert.equal(h.target.dataset.tilePointerFocus, undefined)
   assert.equal(h.render().props.open, false)
   h.unmount()
 })
