@@ -17,7 +17,7 @@ import {
 import { deriveIconEntryName } from '@/lib/iconManager'
 import type { CropCornerRadii } from '@/lib/imageCrop'
 import { deriveWebsiteName, normalizeWebsiteUrl } from '@/lib/websiteIcon'
-import { normalizeTextIconText, pickRandomIconColor, type IconColorId } from '@/lib/textIcon'
+import { pickRandomIconColor, type IconColorId } from '@/lib/textIcon'
 import { translate, useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -129,14 +129,16 @@ function AddIconDialogSession({
     initialState.selectedIconSource
   )
   const [iconColor, setIconColor] = useState<IconColorId>(initialState.iconColor)
-  const {
-    iconText,
-    iconTextColor,
-    textIconPreview,
-    setIconText,
-    setEditedTextIconPreview,
-    ...textIconDraft
-  } = useTextIconDraft(initialState)
+  const normalizedTargetPath =
+    entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
+  const effectiveName =
+    customName?.trim() ||
+    (entryKind === 'website'
+      ? websiteTitle || deriveWebsiteName(normalizedTargetPath)
+      : (normalizedTargetPath === initialDraft?.targetPath.trim() && droppedAutomaticName) ||
+        deriveIconEntryName(normalizedTargetPath))
+  const textIconDraft = useTextIconDraft(initialState, effectiveName)
+  const { iconText, iconTextColor, textIconPreview, setEditedTextIconPreview } = textIconDraft
   const [targetPreview, setTargetPreview] = useState(initialState.targetPreview)
   const [targetPreviewLoading, setTargetPreviewLoading] = useState(
     initialState.targetPreviewLoading
@@ -298,7 +300,7 @@ function AddIconDialogSession({
     setTargetPath(nextPath)
     setCustomName(current => (current?.trim() ? current : null))
     setCropEditorTarget(null)
-    setEditedRasterPreviews([])
+    setEditedRasterPreviews(current => current.filter(preview => preview === customPreview))
     if (entryKind === 'website') {
       websitePreviewRequestRef.current += 1
       setWebsiteTitle('')
@@ -307,8 +309,6 @@ function AddIconDialogSession({
       setWebsitePreviewLoading(false)
       setWebsitePreviewError('')
       setWebsitePreviewResolved(false)
-      setSelectedIconSource('target')
-      setIconColor('none')
       return
     }
 
@@ -331,8 +331,8 @@ function AddIconDialogSession({
     setLaunchArguments('')
     setWorkingDirectory('')
     setCustomIconPath('')
-    setSelectedIconSource('text')
-    setIconColor(DEFAULT_TEXT_ICON_COLOR)
+    setSelectedIconSource(nextKind === 'website' ? 'target' : 'text')
+    setIconColor(nextKind === 'website' ? 'none' : DEFAULT_TEXT_ICON_COLOR)
     textIconDraft.reset()
     setTargetPreview('')
     setTargetPreviewLoading(false)
@@ -356,7 +356,6 @@ function AddIconDialogSession({
     }
     if (source !== 'text') return
 
-    setIconText(current => current || normalizeTextIconText(effectiveName))
     setIconColor(current => (current === 'none' ? pickRandomIconColor() : current))
   }
 
@@ -402,7 +401,6 @@ function AddIconDialogSession({
     setWebsitePreviewLoading(true)
     setWebsitePreviewError('')
     setWebsitePreviewResolved(false)
-    setSelectedIconSource('target')
     try {
       const result = await invoke<WebsiteIconResult>('extract_website_icon', {
         url: normalizedUrl,
@@ -584,6 +582,7 @@ function AddIconDialogSession({
         entryKind,
         displayName,
         displayNameCustomized: Boolean(customName?.trim()),
+        iconTextCustomized: appearance.iconSource === 'text' && textIconDraft.iconTextCustomized,
         targetPath: normalizedTargetPath,
         launchArguments: entryKind === 'app' ? launchArguments.trim() : '',
         workingDirectory: entryKind === 'app' ? workingDirectory.trim() : '',
@@ -630,18 +629,10 @@ function AddIconDialogSession({
       setSubmitting(false)
     }
   }
-  const normalizedTargetPath =
-    entryKind === 'website' ? normalizeWebsiteUrl(targetPath) : targetPath.trim()
   const displayedMoveDestination =
     entryKind === 'app' && normalizedTargetPath === initialDraft?.targetPath.trim()
       ? plannedTargetPath
       : undefined
-  const effectiveName =
-    customName?.trim() ||
-    (entryKind === 'website'
-      ? websiteTitle || deriveWebsiteName(normalizedTargetPath)
-      : (normalizedTargetPath === initialDraft?.targetPath.trim() && droppedAutomaticName) ||
-        deriveIconEntryName(normalizedTargetPath))
   const hasTargetPreviewFailure = Boolean(
     entryKind === 'app' && normalizedTargetPath && !targetPreviewLoading && !targetPreview
   )

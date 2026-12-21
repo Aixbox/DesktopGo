@@ -37,6 +37,8 @@ export interface AddIconDialogDraft {
   iconSource?: IconSource
   iconColor?: IconColorId
   iconText?: string
+  /** 自动文字的草稿重开后继续跟随名称，旧文字图标默认保留原文。 */
+  iconTextCustomized?: boolean
   iconTextColor?: TextIconColor
 }
 
@@ -51,6 +53,7 @@ export interface AddIconDialogInitialState {
   currentIconPreview: string
   iconColor: IconColorId
   iconText: string
+  iconTextCustomized: boolean
   iconTextColor: TextIconColor
   editedTextIconPreview: string
   targetPreview: string
@@ -77,6 +80,7 @@ export function createAddIconDialogInitialState(
       currentIconPreview: '',
       iconColor: DEFAULT_TEXT_ICON_COLOR,
       iconText: DEFAULT_TEXT_ICON_TEXT,
+      iconTextCustomized: false,
       iconTextColor: 'black',
       editedTextIconPreview: '',
       targetPreview: '',
@@ -111,6 +115,8 @@ export function createAddIconDialogInitialState(
     currentIconPreview,
     iconColor: normalizeIconColor(draft.iconColor),
     iconText: draft.iconText ?? '',
+    iconTextCustomized:
+      draft.iconTextCustomized ?? (selectedIconSource === 'text' || Boolean(draft.iconText)),
     iconTextColor: resolveTextIconColor(draft.iconTextColor, draft.iconColor),
     editedTextIconPreview:
       selectedIconSource === 'text' ? draft.iconArtworkBase64 || generatedPreview : '',
