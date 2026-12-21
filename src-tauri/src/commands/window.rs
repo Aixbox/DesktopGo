@@ -132,6 +132,25 @@ pub fn apply_window_style(
 }
 
 #[tauri::command]
+pub fn get_launchpad_shortcut_status(
+    state: tauri::State<'_, LaunchpadShortcutState>,
+) -> launchpad_shortcut::ShortcutStatus {
+    state.status()
+}
+
+#[tauri::command]
+pub fn take_launchpad_shortcut_notice(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, LaunchpadShortcutState>,
+) -> Option<launchpad_shortcut::ShortcutStatus> {
+    // 隐藏预热、设置窗口以及重建后的主窗口都不能提前或重复消费提醒。
+    let visible = window.label() == "main"
+        && window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(false);
+    state.take_notice(visible)
+}
+
+#[tauri::command]
 pub fn update_launchpad_shortcut(
     app_handle: tauri::AppHandle,
     shortcut_state: tauri::State<'_, LaunchpadShortcutState>,

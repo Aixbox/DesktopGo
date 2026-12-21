@@ -205,7 +205,9 @@ The settings window is mainly divided into the following areas:
 
 Shortcut notes:
 
-- The default shortcut is `Ctrl+Space`
+- The default shortcut is `Ctrl+Space` in DesktopGo and `Ctrl+Alt+Space` in DesktopGo Test.
+- If the shortcut is in use, DesktopGo shows Launchpad with a single alert, even at sign-in. It keeps your custom shortcut and uses the default for this session if available.
+- Click **Change shortcut** in the alert or open **Settings → Shortcut and focus** from the tray. Choose a new combination and click **Save shortcut**, or free the original combination and save it again.
 - Some IMEs or system shortcuts may intercept this combination
 - If it does not work reliably on your machine, change it in settings
 

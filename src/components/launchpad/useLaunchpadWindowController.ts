@@ -32,6 +32,7 @@ import {
 import { useToast } from '@/components/ui/toast'
 import { buildIconSelectionKey, useIconStore } from '@/stores/iconStore'
 import { findNewlyAddedIconKeys } from './iconRefreshPolicy'
+import { useLaunchpadShortcutNotice } from './useLaunchpadShortcutNotice'
 import { loadIconGrid, loadScrollableIconGrid } from './launchpadGridChunks'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
 import { clearIconColors } from '@/lib/iconColorSampling'
@@ -76,6 +77,7 @@ export function useLaunchpadWindowController({
   openOnboarding,
   onNewIconsImported,
 }: UseLaunchpadWindowControllerParams) {
+  useLaunchpadShortcutNotice()
   const toast = useToast()
   const launchpadSurfaceRef = useRef<HTMLDivElement | null>(null)
   const bypassNextFocusGuardRef = useRef(false)

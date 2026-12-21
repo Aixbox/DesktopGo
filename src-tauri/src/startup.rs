@@ -1,3 +1,4 @@
+use tauri::Manager;
 #[cfg(not(all(windows, debug_assertions)))]
 use tauri_plugin_store::StoreExt;
 
@@ -13,8 +14,8 @@ pub(crate) fn is_hidden_launch_args(args: &[String]) -> bool {
     args.iter().any(|arg| arg == HIDDEN_LAUNCH_FLAG)
 }
 
-pub(crate) fn should_show_on_launch() -> bool {
-    !is_hidden_launch_args(&std::env::args().skip(1).collect::<Vec<_>>())
+pub(crate) fn should_show_on_launch(hidden: bool, shortcut_unavailable: bool) -> bool {
+    !hidden || shortcut_unavailable
 }
 
 pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
@@ -25,7 +26,9 @@ pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
         crate::updater::schedule_startup_update_check(handle);
     });
 
-    if should_show_on_launch() {
+    let hidden = is_hidden_launch_args(&std::env::args().skip(1).collect::<Vec<_>>());
+    let shortcut = app.state::<crate::launchpad_shortcut::LaunchpadShortcutState>();
+    if should_show_on_launch(hidden, shortcut.needs_attention()) {
         crate::window::request_main_window_show(app);
     } else {
         crate::window::warm_main_window(app);
