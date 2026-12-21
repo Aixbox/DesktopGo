@@ -24,9 +24,23 @@ export function withHiddenEntry(icons: DesktopIcon[], name: string): DesktopIcon
   ]
 }
 
-type Prompt = 'setup' | 'change' | 'unlock' | 'undo' | 'setupHide'
-type State = { prompt?: Prompt; access?: string; configured?: boolean; failed?: boolean }
+type ExistingPasswordPrompt = 'change' | 'unlock' | 'undo'
+type Prompt = 'setup' | 'setupHide' | 'migrate' | ExistingPasswordPrompt
+type State = {
+  prompt?: Prompt
+  migrateFrom?: ExistingPasswordPrompt
+  migrated?: boolean
+  access?: string
+  configured?: boolean
+  failed?: boolean
+}
 type Credentials = { password: string; current?: string; confirmation?: string }
+
+export const PIN_LENGTH = 6
+
+export function isHiddenPin(value: unknown): value is string {
+  return typeof value === 'string' && value.length === PIN_LENGTH && !/[^0-9]/.test(value)
+}
 
 export function createHiddenAccess(ipc: typeof invoke) {
   // Each WebView owns exactly one flow. A closed view must never accept a late reply.
@@ -54,8 +68,14 @@ export function createHiddenAccess(ipc: typeof invoke) {
     finish(null, { configured: state.configured })
   }
   function passwordChanged() {
-    if (state.prompt !== 'setupHide' && state.prompt !== 'setup' && state.prompt !== 'change')
-      lock()
+    // The change event can arrive just after the successful migration reply.
+    // Keep the empty follow-up prompt, but invalidate any verification in flight.
+    if (state.migrated) {
+      revision++
+      revoke()
+      return
+    }
+    if (!state.prompt || state.prompt === 'unlock' || state.prompt === 'undo') lock()
     publish({ ...state, configured: true })
   }
   async function check() {
@@ -82,9 +102,19 @@ export function createHiddenAccess(ipc: typeof invoke) {
       })
     return null
   }
+  function toggleMigration() {
+    const { prompt, migrateFrom } = state
+    if (state.migrated) return
+    if (prompt === 'migrate' && migrateFrom) {
+      publish({ configured: true, prompt: migrateFrom })
+    } else if (prompt === 'change' || prompt === 'unlock' || prompt === 'undo') {
+      publish({ configured: true, prompt: 'migrate', migrateFrom: prompt })
+    }
+  }
   async function submit({ password, current, confirmation }: Credentials) {
-    const { prompt } = state
+    const { prompt, migrateFrom } = state
     if (!prompt) return
+    if (!isHiddenPin(password)) throw new Error('hidden_password_format')
     const request = revision
     if (prompt === 'unlock' || prompt === 'undo') {
       const access = await ipc<string>('unlock_hidden_icons', { password })
@@ -92,10 +122,23 @@ export function createHiddenAccess(ipc: typeof invoke) {
       finish(access, { configured: true, access: prompt === 'unlock' ? access : undefined })
       return
     }
-    if (!password.trim()) throw new Error('hidden_password_empty')
+    if (prompt === 'change' && !isHiddenPin(current)) throw new Error('hidden_password_format')
+    if (prompt === 'migrate' && (typeof current !== 'string' || !current.trim())) {
+      throw new Error('hidden_password_empty')
+    }
+    if (!isHiddenPin(confirmation)) throw new Error('hidden_password_format')
     if (password !== confirmation) throw new Error('hidden_password_mismatch')
-    await ipc('set_hidden_password', { password, current })
-    if (request === revision) finish('configured', { configured: true })
+    await ipc('set_hidden_password', {
+      password,
+      current: prompt === 'change' || prompt === 'migrate' ? current : undefined,
+    })
+    if (request !== revision) return
+    // Changing credentials never grants access or resolves a pending undo.
+    if (migrateFrom === 'unlock' || migrateFrom === 'undo') {
+      publish({ configured: true, prompt: migrateFrom, migrated: true })
+    } else {
+      finish('configured', { configured: true })
+    }
   }
   async function hide(targets: IconMutationTarget[]) {
     const request = revision
@@ -155,6 +198,7 @@ export function createHiddenAccess(ipc: typeof invoke) {
     check,
     passwordChanged,
     request,
+    toggleMigration,
     submit,
     hide,
     async list(access?: string, iconSize = 48) {
