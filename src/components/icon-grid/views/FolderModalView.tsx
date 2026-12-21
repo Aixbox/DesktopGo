@@ -6,6 +6,7 @@ import {
   useIsPresent,
   useReducedMotion,
 } from 'framer-motion'
+import { Settings as SettingsIcon } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -38,6 +39,9 @@ import { Input } from '@/components/ui/input'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { translate, useI18n } from '@/lib/i18n'
 
+const headerButtonClass =
+  'absolute top-0 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-background/72 text-foreground/75 transition-colors hover:bg-background/92 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:bg-white/15 dark:text-white/80 dark:hover:bg-white/25 dark:hover:text-white'
+
 interface FolderModalViewProps {
   openFolder: FolderItem | null
   previewInDock?: boolean
@@ -60,8 +64,9 @@ interface FolderModalViewProps {
   onPanelPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   onPanelClick: (event: ReactMouseEvent<HTMLDivElement>) => void
   onClose: () => void
+  onManageHiddenIcons?: () => void
   onRenameFolder?: (folderId: string, name: string) => void
-  renderItemAction?: (item: IconItem) => ReactNode
+  launchOnly?: boolean
   emptyContent?: ReactNode
   onActivateIcon: (icon: IconItem) => void
   onFolderTilePointerDown: (
@@ -102,7 +107,7 @@ function FolderModalPanel({
 }) {
   const isPresent = useIsPresent()
   const reducedMotion = useReducedMotion()
-  const [settled, setSettled] = useState(false)
+  const [settled, setSettled] = useState(!layoutId)
   const shellRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const returnSurfaceRef = useRef<HTMLDivElement>(null)
@@ -253,8 +258,9 @@ export function FolderModalView({
   onPanelPointerDown,
   onPanelClick,
   onClose,
+  onManageHiddenIcons,
   onRenameFolder,
-  renderItemAction,
+  launchOnly = false,
   emptyContent,
   onActivateIcon,
   onFolderTilePointerDown,
@@ -265,6 +271,7 @@ export function FolderModalView({
   useI18n()
 
   const prefersReducedMotion = useReducedMotion()
+  const layoutTransition = prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
   const backdropTransition = prefersReducedMotion
     ? { duration: 0 }
     : { duration: 0.32, ease: FOLDER_MODAL_TRANSITION_EASING }
@@ -278,7 +285,8 @@ export function FolderModalView({
     '--folder-backdrop-saturation': '135%',
     opacity: 1,
   }
-  const sharedLayoutId = openFolder ? getFolderSharedLayoutId(openFolder.id) : undefined
+  const sharedLayoutId =
+    openFolder && !launchOnly ? getFolderSharedLayoutId(openFolder.id) : undefined
 
   const [editing, setEditing] = useState(false)
   const [editName, setEditName] = useState('')
@@ -294,7 +302,7 @@ export function FolderModalView({
     ? getClosedFolderPreviewLayout(openFolder.size, openFolder.children.length).visibleIconCount
     : 0
   // Dock always previews four icons, regardless of the desktop folder's size.
-  const visiblePreviewCount = renderItemAction ? 0 : previewInDock ? 4 : previewCount
+  const visiblePreviewCount = launchOnly ? 0 : previewInDock ? 4 : previewCount
   const visiblePreviewKeys = new Set(
     openFolder?.children.slice(0, visiblePreviewCount).map(child => child.key)
   )
@@ -504,13 +512,12 @@ export function FolderModalView({
                   data-folder-modal-header
                   layoutId={getFolderHeaderSharedLayoutId(openFolder.id)}
                   layoutCrossfade
-                  transition={
-                    prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
-                  }
+                  transition={layoutTransition}
                   className="pointer-events-none z-10 flex h-8 w-[240px] shrink-0 items-center justify-center"
+                  style={onManageHiddenIcons ? { maxWidth: 'calc(100% - 10rem)' } : undefined}
                 >
                   {!onRenameFolder ? (
-                    <span className="launchpad-wallpaper-text text-sm font-medium">
+                    <span className="launchpad-wallpaper-text truncate text-sm font-medium">
                       {openFolder.name}
                     </span>
                   ) : editing ? (
@@ -549,16 +556,30 @@ export function FolderModalView({
                     </button>
                   )}
                 </motion.span>
+                {onManageHiddenIcons && (
+                  <motion.button
+                    type="button"
+                    aria-label={translate('管理隐藏图标')}
+                    title={translate('管理隐藏图标')}
+                    layout="position"
+                    transition={layoutTransition}
+                    className={`${headerButtonClass} right-10`}
+                    onClick={event => {
+                      event.stopPropagation()
+                      onManageHiddenIcons()
+                    }}
+                  >
+                    <SettingsIcon className="size-4" aria-hidden="true" />
+                  </motion.button>
+                )}
                 <motion.button
                   type="button"
                   aria-label={translate('关闭文件夹')}
                   layoutId={getFolderCloseSharedLayoutId(openFolder.id)}
                   layout="position"
                   layoutCrossfade
-                  transition={
-                    prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
-                  }
-                  className="absolute right-0 top-0 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-background/72 text-foreground/75 transition-colors hover:bg-background/92 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45 dark:bg-white/15 dark:text-white/80 dark:hover:bg-white/25 dark:hover:text-white"
+                  transition={layoutTransition}
+                  className={`${headerButtonClass} right-0`}
                   onClick={e => {
                     e.stopPropagation()
                     onClose()
@@ -578,9 +599,7 @@ export function FolderModalView({
 
               <FolderModalPanel
                 layoutId={sharedLayoutId}
-                transition={
-                  prefersReducedMotion ? { duration: 0 } : FOLDER_SHARED_LAYOUT_TRANSITION
-                }
+                transition={layoutTransition}
                 clipContentDuringMotion={folderScrolls}
                 data-icon
                 ref={node => {
@@ -712,10 +731,9 @@ export function FolderModalView({
                                   selectionMode={selectionMode}
                                   selected={selectedSet.has(item.key)}
                                   onToggleSelect={onToggleSelectIcon}
-                                  disableContextMenu={!!renderItemAction}
+                                  disableContextMenu={launchOnly}
                                   onActivate={() => onActivateIcon(item)}
                                 />
-                                {renderItemAction?.(item)}
                               </div>
                             )
                           })}

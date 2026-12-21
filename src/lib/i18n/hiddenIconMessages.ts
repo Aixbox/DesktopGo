@@ -1,5 +1,6 @@
 export const hiddenIconMessages = {
   隐藏图标: 'Hidden icons',
+  管理隐藏图标: 'Manage hidden icons',
   '仅隐藏启动台图标，源文件仍可从系统访问。每次查看隐藏图标都需要密码。':
     'Only launchpad icons are hidden. Files remain accessible in Windows. Enter your password each time you view hidden icons.',
   设置密码: 'Set password',
@@ -23,7 +24,6 @@ export const hiddenIconMessages = {
   解锁: 'Unlock',
   锁定: 'Lock',
   恢复: 'Restore',
-  '恢复 {name}': 'Restore {name}',
   '两次输入的密码不一致。': 'The passwords do not match.',
   '密码错误，请重试。': 'Incorrect password. Try again.',
   '请先设置隐藏图标密码。': 'Set a hidden icons password first.',
@@ -31,7 +31,6 @@ export const hiddenIconMessages = {
   '无法读取隐藏图标密码，请重试。': 'Could not check the hidden icons password. Try again.',
   '无法读取启动台入口设置。': 'Could not load the launchpad entry setting.',
   '加载隐藏图标失败，请重新解锁。': 'Could not load hidden icons. Unlock again.',
-  '恢复图标失败，请重新解锁。': 'Could not restore the icon. Unlock again.',
   '无法启动图标，请检查目标。': 'Could not open the icon. Check its target.',
   还没有隐藏图标: 'No hidden icons yet',
   没有符合当前条件的隐藏图标: 'No matching hidden icons',

@@ -182,17 +182,15 @@ function folderModalProps(id = 'a') {
   }
 }
 
-test('private folder supports launch and restore without exposing a closed preview or edit menu', () => {
+test('private folder shows just the launch icon without a preview, edit menu or restore row', () => {
   const View = loadView('FolderModalView')
   const props = folderModalProps('hidden-icons')
   const actions = []
   const tree = nodes(
     View({
       ...props,
-      renderItemAction: item => ({
-        type: 'restore',
-        props: { onClick: () => actions.push(['restore', item.key]) },
-      }),
+      launchOnly: true,
+      onManageHiddenIcons: () => actions.push('manage'),
       onActivateIcon: item => actions.push(['launch', item.key]),
       onClose: () => actions.push('close'),
     })
@@ -200,13 +198,18 @@ test('private folder supports launch and restore without exposing a closed previ
   const tile = tree.find(node => node.props['data-folder-rank'] === 0)
   assert.equal(tile.props['data-folder-preview-visible'], undefined)
   const icon = tree.find(node => node.type === 'icon')
+  assert.equal(tile.props.children, icon)
   assert.equal(icon.props.disableContextMenu, true)
   icon.props.onActivate()
-  tree.find(node => node.type === 'restore').props.onClick()
-  tree
-    .find(node => node.props['aria-label'] === '关闭文件夹')
-    .props.onClick({ stopPropagation: noop })
-  assert.deepEqual(actions, [['launch', 'app'], ['restore', 'app'], 'close'])
+  const gear = tree.find(node => node.props['aria-label'] === '管理隐藏图标')
+  const close = tree.find(node => node.props['aria-label'] === '关闭文件夹')
+  assert.equal(gear.type, 'motion-button')
+  assert.equal(gear.props.layout, close.props.layout)
+  assert.equal(gear.props.transition, close.props.transition)
+  assert.equal(gear.props.type, 'button')
+  gear.props.onClick({ stopPropagation: noop })
+  close.props.onClick({ stopPropagation: noop })
+  assert.deepEqual(actions, [['launch', 'app'], 'manage', 'close'])
 })
 
 test('modal overflow classification agrees with desktop and Dock preview capacity for all children', () => {
@@ -332,6 +335,19 @@ test('folder blur stays outside presence and animates numeric values from the cl
     assert.equal(backdrop.props.transition.delay, undefined)
     assert.equal(presence.type, 'presence')
   }
+})
+
+test('a launch-only folder shares the folder material and opens without a source tile', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps('hidden-icons')
+  const ordinary = View(props)
+  const hidden = View({ ...props, launchOnly: true })
+  const material = tree =>
+    nodes(tree).find(node => node.props.className?.includes('launchpad-material-surface'))
+  assert.equal(material(hidden).props.className, material(ordinary).props.className)
+  assert.deepEqual(hidden.props.children[0].props.animate, ordinary.props.children[0].props.animate)
+  const panel = nodes(hidden).find(node => node.props.className?.includes('launchpad-folder-panel'))
+  assert.equal(panel.props['data-folder-motion'], 'open')
 })
 
 test('exiting folder immediately releases mouse and keyboard input and can reverse', () => {
@@ -507,6 +523,7 @@ test('closing folders paint the material and clip tall content to the same proje
 test('the title moves by position while the close control flies to its own destination', () => {
   const View = loadView('FolderModalView')
   const tree = nodes(View(folderModalProps()))
+  assert.ok(!tree.some(node => node.props['aria-label'] === '管理隐藏图标'))
   const title = tree.find(node => node.props['data-folder-modal-header'])
   assert.equal(title.props.layoutId, visualPolicy.getFolderHeaderSharedLayoutId('a'))
   assert.equal(title.props.layout, undefined)
@@ -565,7 +582,7 @@ for (const action of ['Enter', 'Escape', 'blur']) {
       assert.equal(modal.key, folder.id)
       const tree = nodes(view)
       const dialog = tree.find(node => node.props.role === 'dialog')
-      const [header, close] = dialog.props.children[0].props.children
+      const [header, close] = dialog.props.children[0].props.children.filter(Boolean)
       assert.equal(header.type, 'motion-span')
       if (headerKey === undefined) headerKey = header.key
       assert.equal(header.key, headerKey)

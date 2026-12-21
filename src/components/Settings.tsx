@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
+import { HIDDEN_ICON_MANAGER_TAB } from '@/lib/hiddenIcons'
 import { translate, useI18n } from '@/lib/i18n'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { WindowTitlebar } from '@/components/ui/WindowTitlebar'
@@ -57,6 +58,9 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
 }
 
 function tabTarget(tab: string | null) {
+  if (tab === HIDDEN_ICON_MANAGER_TAB) {
+    return { navKey: 'iconManager' as const, setting: { id: tab } }
+  }
   if (tab === 'launchpad-shortcut') {
     return { navKey: 'settings' as const, setting: { id: tab } }
   }
@@ -67,13 +71,14 @@ export function Settings() {
   const { language } = useI18n()
   const toast = useToast()
   const initialTab = useMemo(() => new URLSearchParams(window.location.search).get('tab'), [])
-  const [activeNav, setActiveNav] = useState<SettingsNavKey>(
-    () => NAV_ITEMS.find(item => item.key === initialTab)?.key ?? 'settings'
-  )
   const [selectedSetting, setSelectedSetting] = useState<{
     navKey: SettingsNavKey
     setting: { id: string; fallbackId?: string }
   } | null>(() => tabTarget(initialTab))
+  const [activeNav, setActiveNav] = useState<SettingsNavKey>(
+    () =>
+      selectedSetting?.navKey ?? NAV_ITEMS.find(item => item.key === initialTab)?.key ?? 'settings'
+  )
   const settingsMainRef = useRef<HTMLElement>(null)
   const navigate = useCallback((key: SettingsNavKey) => {
     setSelectedSetting(null)
@@ -112,9 +117,13 @@ export function Settings() {
 
   useEffect(() => {
     const main = settingsMainRef.current
-    if (main && selectedSetting?.navKey === activeNav) {
-      return locateSetting(main, selectedSetting.setting.id, selectedSetting.setting.fallbackId)
+    if (!main || selectedSetting?.navKey !== activeNav) return
+    const { id, fallbackId } = selectedSetting.setting
+    if (id === HIDDEN_ICON_MANAGER_TAB) {
+      main.scrollTop = 0
+      return
     }
+    return locateSetting(main, id, fallbackId)
   }, [activeNav, selectedSetting])
 
   const closeSettingsWindow = useCallback(
@@ -224,7 +233,9 @@ export function Settings() {
               {activeNav === 'search' && (
                 <SearchSettingsPanel onOpenIconLibrary={openIconManager} />
               )}
-              {activeNav === 'iconManager' && <IconManagerPanel />}
+              {activeNav === 'iconManager' && (
+                <IconManagerPanel target={selectedSetting?.setting} />
+              )}
               {activeNav === 'layoutLibrary' && <LayoutLibraryPanel />}
               {activeNav === 'operationLog' && <OperationLogPanel />}
               {activeNav === 'ai' && <AiSettingsPanel />}

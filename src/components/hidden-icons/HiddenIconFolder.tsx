@@ -1,7 +1,7 @@
 import { useRef, useState, useCallback, useLayoutEffect } from 'react'
-import { Eye } from 'lucide-react'
-import { hiddenIcons } from '@/lib/hiddenIcons'
 import { createPortal } from 'react-dom'
+import { invoke } from '@tauri-apps/api/core'
+import { HIDDEN_ICON_MANAGER_TAB, hiddenIcons } from '@/lib/hiddenIcons'
 import { translate } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { ICON_SIZE_CONFIG, getIconGridRowHeight } from '@/types'
@@ -12,7 +12,6 @@ import {
   FOLDER_MODAL_MAX_WIDTH,
   FOLDER_MODAL_MAX_HEIGHT,
 } from '../icon-grid/views/folderVisualPolicy'
-import { Button } from '../ui/button'
 import { useToast } from '../ui/toast'
 import { useVisibilityRefresh } from './useHiddenAccess'
 
@@ -40,14 +39,15 @@ function useHiddenItems(access: string, size: number) {
   return items
 }
 
-function useHiddenActions(access: string) {
+function useHiddenActions() {
   const toast = useToast()
-  async function restore(item: IconItem) {
+  async function manage() {
+    hiddenIcons.lock()
     try {
-      await hiddenIcons.mutate('unhide', [{ id: item.key }], access)
+      await invoke('create_settings_window', { returnToMain: true, tab: HIDDEN_ICON_MANAGER_TAB })
+      await invoke('activate_settings_window')
     } catch {
-      toast.error(translate('恢复图标失败，请重新解锁。'))
-      hiddenIcons.lock()
+      toast.error(translate('无法打开设置窗口，请重试。'))
     }
   }
   function activate(item: IconItem) {
@@ -59,7 +59,7 @@ function useHiddenActions(access: string) {
         toast.error(translate('无法启动图标，请检查目标。'))
       })
   }
-  return { restore, activate }
+  return { activate, manage }
 }
 
 export function HiddenIconFolder({ access }: { access: string }) {
@@ -69,7 +69,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
   const titleLines = useIconStore(store => store.titleLineCount)
   const { columnWidth, logicalSize } = ICON_SIZE_CONFIG[iconSize]
   const items = useHiddenItems(access, logicalSize)
-  const { restore, activate } = useHiddenActions(access)
+  const { activate, manage } = useHiddenActions()
   const children = items ?? []
   const grid = useFolderGridMeasurement({
     open: true,
@@ -94,6 +94,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
     >
       <FolderModalView
         {...grid}
+        launchOnly
         openFolder={{
           id: 'hidden-icons',
           kind: 'folder',
@@ -107,6 +108,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
         maxModalWidth={FOLDER_MODAL_MAX_WIDTH}
         maxModalHeight={FOLDER_MODAL_MAX_HEIGHT}
         onClose={hiddenIcons.lock}
+        onManageHiddenIcons={manage}
         onBackdropClose={hiddenIcons.lock}
         onPanelPointerDown={event => event.stopPropagation()}
         onPanelClick={noop}
@@ -125,20 +127,6 @@ export function HiddenIconFolder({ access }: { access: string }) {
             {translate(items ? '还没有隐藏图标' : '图标库加载中...')}
           </p>
         }
-        renderItemAction={item => (
-          <div className="flex justify-center">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title={translate('恢复')}
-              aria-label={translate('恢复 {name}', { name: item.icon.name })}
-              onClick={() => void restore(item)}
-            >
-              <Eye />
-            </Button>
-          </div>
-        )}
       />
     </dialog>,
     document.querySelector('.launchpad-bg') ?? document.body

@@ -4,6 +4,7 @@ import type { DesktopIcon, IconManagerItem, IconMutationTarget } from '../types'
 
 export const HIDDEN_ENTRY = 'desktopgo-hidden-icons'
 export const HIDDEN_PATH = 'desktopgo://hidden-icons'
+export const HIDDEN_ICON_MANAGER_TAB = 'hidden-icon-manager'
 export const VISIBILITY_CHANGED = 'desktopgo://icon-visibility-changed'
 
 const art =

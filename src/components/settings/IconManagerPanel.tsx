@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { hiddenIcons } from '@/lib/hiddenIcons'
+import { HIDDEN_ICON_MANAGER_TAB, hiddenIcons } from '@/lib/hiddenIcons'
 import { useHiddenAccess, useVisibilityRefresh } from '../hidden-icons/useHiddenAccess'
 import { PasswordDialog } from '../hidden-icons/PasswordDialog'
 import { HiddenIconEditor } from '../hidden-icons/HiddenIconEditor'
@@ -59,9 +59,16 @@ const ICON_MANAGER_VIEW_MODE_OPTIONS: {
   { label: '宫格', value: 'grid', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
 ]
 
-export function IconManagerPanel() {
+export function IconManagerPanel({ target }: { target?: { id: string } }) {
   const { access, prompt, configured } = useHiddenAccess()
   const [filter, setFilter] = useState<IconVisibilityFilter>('all')
+  // 同一页面可再次收到跳转。仅在目标对象更新时发起验证，取消或锁定后不重弹。
+  useEffect(() => {
+    if (target?.id !== HIDDEN_ICON_MANAGER_TAB) return
+    const state = hiddenIcons.snapshot()
+    if (!state.access && !state.prompt) void hiddenIcons.request('open')
+  }, [target])
+
   const switchFilter = (next: IconVisibilityFilter) => {
     if (next === 'hidden') {
       if (!access) void hiddenIcons.request('open')
