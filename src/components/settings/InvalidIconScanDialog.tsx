@@ -1,15 +1,7 @@
 import { useMemo, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  RefreshCw,
-  SearchX,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { AlertTriangle, CheckCircle2, EyeOff, RefreshCw, SearchX, Trash2, X } from 'lucide-react'
+import { hiddenIcons } from '@/lib/hiddenIcons'
 import { translate } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -41,16 +33,15 @@ export function InvalidIconScanDialog({
   const [deleting, setDeleting] = useState(false)
   const [changingVisibility, setChangingVisibility] = useState(false)
   const [open, setOpen] = useState(false)
-  const [results, setResults] = useState<InvalidIconEntry[]>([])
+  const [scan, setResults] = useState<InvalidIconEntry[]>([])
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const iconsById = useMemo(() => new Map(icons.map(icon => [icon.id, icon])), [icons])
-
+  const results = scan.filter(item => !item.hidden && iconsById.has(item.id))
   const invalidIconKey = (icon: InvalidIconEntry) => icon.id
   const selectedKeySet = new Set(selectedKeys)
   const selectedCount = results.filter(icon => selectedKeySet.has(invalidIconKey(icon))).length
   const allSelected = results.length > 0 && selectedCount === results.length
   const selectedIcons = results.filter(icon => selectedKeySet.has(invalidIconKey(icon)))
-  const allHidden = selectedIcons.length > 0 && selectedIcons.every(icon => icon.hidden)
 
   const handleScan = async () => {
     if (scanning || deleting || changingVisibility) return
@@ -114,16 +105,14 @@ export function InvalidIconScanDialog({
   }
 
   const handleToggleVisibility = async () => {
-    const targets: IconMutationTarget[] = selectedIcons
-      .filter(icon => icon.hidden === allHidden)
-      .map(icon => ({ id: icon.id }))
+    const targets: IconMutationTarget[] = selectedIcons.map(icon => ({ id: icon.id }))
     if (targets.length === 0 || deleting || changingVisibility) return
     setChangingVisibility(true)
     try {
-      const command = allHidden ? 'unhide_icons' : 'hide_icons'
-      const affected = await invoke<number>(command, { targets })
+      const affected = await hiddenIcons.hide(targets)
+      if (affected === null) return
       toast.success(
-        translate(allHidden ? '已显示 {count} 个失效图标。' : '已隐藏 {count} 个失效图标。', {
+        translate('已隐藏 {count} 个失效图标。', {
           count: affected,
         }),
         { key: 'icon-library-invalid-visibility', title: translate('图标库') }
@@ -268,12 +257,10 @@ export function InvalidIconScanDialog({
                   >
                     {changingVisibility ? (
                       <RefreshCw className="h-4 w-4 animate-spin" />
-                    ) : allHidden ? (
-                      <Eye className="h-4 w-4" />
                     ) : (
                       <EyeOff className="h-4 w-4" />
                     )}
-                    {translate(allHidden ? '显示所选（{count}）' : '隐藏所选（{count}）', {
+                    {translate('隐藏所选（{count}）', {
                       count: selectedCount,
                     })}
                   </Button>

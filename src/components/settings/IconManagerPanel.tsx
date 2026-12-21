@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
-import { invoke } from '@tauri-apps/api/core'
+import { hiddenIcons } from '@/lib/hiddenIcons'
+import { useHiddenAccess, useVisibilityRefresh } from '../hidden-icons/useHiddenAccess'
+import { PasswordDialog } from '../hidden-icons/PasswordDialog'
+import { HiddenIconSettings } from './HiddenIconSettings'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { filterIconManagerItems, getPathLeaf, type IconVisibilityFilter } from '@/lib/iconManager'
 import { cn } from '@/lib/utils'
@@ -56,6 +59,41 @@ const ICON_MANAGER_VIEW_MODE_OPTIONS: {
 ]
 
 export function IconManagerPanel() {
+  const { access, prompt, configured } = useHiddenAccess()
+  const [filter, setFilter] = useState<IconVisibilityFilter>('all')
+  const switchFilter = (next: IconVisibilityFilter) => {
+    if (next === 'hidden') {
+      if (!access) void hiddenIcons.request('open')
+      return
+    }
+    hiddenIcons.lock()
+    setFilter(next)
+  }
+  return (
+    <>
+      <IconManagerList
+        key={access ? 'hidden' : 'public'}
+        access={access}
+        configured={configured}
+        visibilityFilter={access ? 'hidden' : filter}
+        switchFilter={switchFilter}
+      />
+      {prompt && <PasswordDialog prompt={prompt} />}
+    </>
+  )
+}
+
+function IconManagerList({
+  access,
+  configured,
+  visibilityFilter,
+  switchFilter,
+}: {
+  access?: string
+  configured?: boolean
+  visibilityFilter: IconVisibilityFilter
+  switchFilter: (next: IconVisibilityFilter) => void
+}) {
   useI18n()
   const prefersReducedMotion = useReducedMotion()
 
@@ -73,7 +111,7 @@ export function IconManagerPanel() {
   const [viewMode, setViewMode] = useState<IconManagerViewMode>('list')
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
-  const [visibilityFilter, setVisibilityFilter] = useState<IconVisibilityFilter>('all')
+  const requestVersion = useRef(0)
   const handleOpenAiOrganize = useOpenAiWindow()
   const [selectedIconIds, setSelectedIconIds] = useState<string[]>([])
   const [deleteSourceFile, setDeleteSourceFile] = useState(false)
@@ -82,36 +120,32 @@ export function IconManagerPanel() {
   const toast = useToast()
 
   const refreshIconManagerList = useCallback(async () => {
+    const request = ++requestVersion.current
+    if (hiddenIcons.snapshot().access !== access) return
     setListLoading(true)
     setListError(null)
     try {
-      const icons = await invoke<IconManagerItem[]>('get_icon_manager_items', { iconSize: 48 })
-      setAllIcons(icons)
+      const icons = await hiddenIcons.list(access)
+      if (request === requestVersion.current) setAllIcons(icons)
     } catch (e) {
+      if (request !== requestVersion.current || hiddenIcons.snapshot().access !== access) return
+      if (access) hiddenIcons.lock()
+      setAllIcons([])
       setListError(String(e))
       toast.error(translate('加载图标库失败：{error}', { error: String(e) }), {
         key: 'icon-library-list',
         title: translate('图标库'),
       })
     } finally {
-      setListLoading(false)
+      if (request === requestVersion.current) setListLoading(false)
     }
-  }, [toast])
+  }, [access, toast])
+  useVisibilityRefresh(refreshIconManagerList, true)
 
   useEffect(() => {
     void getSetting('iconManagerViewMode')
       .then(setViewMode)
       .catch(e => console.error('Failed to load icon manager view mode:', e))
-    void invoke<IconManagerItem[]>('get_icon_manager_items', { iconSize: 48 })
-      .then(setAllIcons)
-      .catch(e => {
-        setListError(String(e))
-        toast.error(translate('加载图标库失败：{error}', { error: String(e) }), {
-          key: 'icon-library-list',
-          title: translate('图标库'),
-        })
-      })
-      .finally(() => setListLoading(false))
     void getSetting('deleteNewFileSource')
       .then(setDeleteNewFileSource)
       .catch(e => console.error('Failed to load delete new file source setting:', e))
@@ -121,7 +155,7 @@ export function IconManagerPanel() {
     void getSetting('createFileTargetDir')
       .then(setCreateFileTargetDir)
       .catch(e => console.error('Failed to load create file target dir setting:', e))
-  }, [toast])
+  }, [])
 
   const pickCreateFileTargetDir = async () => {
     try {
@@ -230,6 +264,7 @@ export function IconManagerPanel() {
   const controlsDisabled = mutating || listLoading || layoutResetting
 
   const { handleBulkMutation } = useIconManagerBulkActions({
+    access,
     filteredIcons,
     selectedIconIdSet,
     busy: controlsDisabled,
@@ -269,13 +304,12 @@ export function IconManagerPanel() {
     await notifyMainWindow(true)
   }
 
-  const undoVisibilityMutation = async (
-    mutation: NonNullable<typeof pendingMutation> & { type: 'hide' | 'unhide' }
-  ) => {
+  const undoVisibilityMutation = async (mutation: { type: 'hide' | 'unhide'; id: string }) => {
     setMutating(true)
     try {
-      const command = mutation.type === 'hide' ? 'unhide_icons' : 'hide_icons'
-      await invoke<number>(command, { targets: [{ id: mutation.icon.id }] })
+      const type = mutation.type === 'hide' ? 'unhide' : 'hide'
+      const undone = await hiddenIcons.mutate(type, [{ id: mutation.id }])
+      if (undone === null) return
       await refreshIconManagerList()
       await notifyMainWindow()
       toast.success(translate('操作已撤销。'), {
@@ -299,17 +333,12 @@ export function IconManagerPanel() {
     setMutating(true)
     try {
       const targets: IconMutationTarget[] = [{ id: mutation.icon.id }]
-      const command =
-        mutation.type === 'unhide'
-          ? 'unhide_icons'
-          : mutation.type === 'delete'
-            ? 'delete_icons'
-            : 'hide_icons'
       const actionLabel =
         mutation.type === 'unhide' ? '显示' : mutation.type === 'delete' ? '删除' : '隐藏'
-      const affected = await invoke<number>(command, { targets })
+      const affected = await hiddenIcons.mutate(mutation.type, targets, access)
+      if (affected === null) return
       const visibilityMutation =
-        mutation.type === 'delete' ? null : { type: mutation.type, icon: mutation.icon }
+        mutation.type === 'delete' ? null : { type: mutation.type, id: mutation.icon.id }
       await refreshIconManagerList()
       await notifyMainWindow()
       toast.success(
@@ -432,6 +461,7 @@ export function IconManagerPanel() {
           </p>
         </div>
 
+        <HiddenIconSettings configured={configured} />
         <div className="min-w-0 space-y-3 rounded-card border border-border/80 bg-card p-4">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex min-w-0 flex-[1_1_24rem] flex-wrap items-center gap-2">
@@ -447,9 +477,14 @@ export function IconManagerPanel() {
                     key={opt.value}
                     label={translate(opt.label)}
                     selected={visibilityFilter === opt.value}
-                    onClick={() => setVisibilityFilter(opt.value)}
+                    onClick={() => switchFilter(opt.value)}
                   />
                 ))}
+                {access && (
+                  <Button size="sm" variant="outline" onClick={hiddenIcons.lock}>
+                    {translate('锁定')}
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -458,13 +493,13 @@ export function IconManagerPanel() {
                 variant="outline"
                 size="sm"
                 onClick={handleOpenAiOrganize}
-                disabled={controlsDisabled || allIcons.length === 0}
+                disabled={controlsDisabled || !!access || allIcons.length === 0}
               >
                 <Bot className="h-3.5 w-3.5" />
                 {translate('AI 整理')}
               </Button>
               <InvalidIconScanDialog
-                disabled={controlsDisabled}
+                disabled={controlsDisabled || !!access}
                 hasIcons={allIcons.length > 0}
                 icons={allIcons}
                 onRemoved={handleIconCreated}
@@ -549,7 +584,7 @@ export function IconManagerPanel() {
                     variant="outline"
                     size="sm"
                     onClick={() => void handleBulkMutation('hide')}
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !!access}
                   >
                     <EyeOff className="h-3.5 w-3.5" />
                     {translate('隐藏所选（{count}）', { count: filteredSelectedCount })}
@@ -558,7 +593,7 @@ export function IconManagerPanel() {
                     variant="outline"
                     size="sm"
                     onClick={() => void handleBulkMutation('unhide')}
-                    disabled={controlsDisabled}
+                    disabled={controlsDisabled || !access}
                   >
                     <Eye className="h-3.5 w-3.5" />
                     {translate('显示所选（{count}）', { count: filteredSelectedCount })}
@@ -616,17 +651,19 @@ export function IconManagerPanel() {
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-medium">
-                    {allIcons.length === 0
-                      ? translate('图标库还是空的')
-                      : translate('没有符合当前条件的图标')}
+                    {access
+                      ? translate('没有符合当前条件的隐藏图标')
+                      : allIcons.length === 0
+                        ? translate('图标库还是空的')
+                        : translate('没有符合当前条件的图标')}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {allIcons.length === 0
+                    {!access && allIcons.length === 0
                       ? translate('导入应用、快捷方式或文件，开始创建你的启动台。')
                       : translate('尝试调整搜索词或显示状态。')}
                   </p>
                 </div>
-                {allIcons.length === 0 ? (
+                {!access && allIcons.length === 0 ? (
                   <Button
                     size="sm"
                     onClick={() => setAddIconDialogOpen(true)}

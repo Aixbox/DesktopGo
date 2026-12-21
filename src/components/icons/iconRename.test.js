@@ -1,4 +1,5 @@
 import * as iconLibrary from '../../lib/iconLibrary.ts'
+import * as hiddenIcons from '../../lib/hiddenIcons.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -65,6 +66,7 @@ function storeHarness(rename = async () => [renamed], refresh = async () => []) 
     },
     '../types': types,
     '../lib/iconLibrary': iconLibrary,
+    '../lib/hiddenIcons': hiddenIcons,
     '../lib/iconKey': iconKey,
     '../lib/windowGeometry': { waitForWindowGeometrySync: async () => {} },
     '../lib/shellContextMenu': shellMenu,

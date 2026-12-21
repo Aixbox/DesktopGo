@@ -76,6 +76,7 @@ type SettingKey =
   | 'launchpadShortcut'
   | 'launchpadOpenFocusTarget'
   | 'iconManagerViewMode'
+  | 'showHiddenIconsEntry'
   | 'iconContextMenuMode'
   | 'deleteIconSourceFile'
   | 'createFileTargetDir'
@@ -115,6 +116,7 @@ type SettingValueMap = {
   launchpadShortcut: string
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
   iconManagerViewMode: IconManagerViewMode
+  showHiddenIconsEntry: boolean
   iconContextMenuMode: IconContextMenuMode
   deleteIconSourceFile: boolean
   createFileTargetDir: string
@@ -153,6 +155,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'launchpadShortcut',
   'launchpadOpenFocusTarget',
   'iconManagerViewMode',
+  'showHiddenIconsEntry',
   'iconContextMenuMode',
   'deleteIconSourceFile',
   'createFileTargetDir',
@@ -189,6 +192,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   launchpadShortcut: DEFAULT_LAUNCHPAD_SHORTCUT,
   launchpadOpenFocusTarget: DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET,
   iconManagerViewMode: 'list',
+  showHiddenIconsEntry: false,
   iconContextMenuMode: 'custom',
   deleteIconSourceFile: false,
   createFileTargetDir: '',
@@ -282,6 +286,7 @@ const validators: {
   launchpadShortcut: isLaunchpadShortcut,
   launchpadOpenFocusTarget: isLaunchpadOpenFocus,
   iconManagerViewMode: isIconManagerViewMode,
+  showHiddenIconsEntry: (value): value is boolean => typeof value === 'boolean',
   iconContextMenuMode: isIconContextMenuMode,
   deleteIconSourceFile: (value): value is boolean => typeof value === 'boolean',
   createFileTargetDir: (value): value is string => typeof value === 'string',

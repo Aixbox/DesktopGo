@@ -25,10 +25,24 @@ pub(in crate::icons) fn rename_icon_entry_windows(
 ) -> Result<Vec<IconRenameResult>, String> {
     let _library = lock_icon_library_for_edit()?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
+    if !snapshot
+        .icons
+        .iter()
+        .any(|item| !item.hidden && item.id == id)
+    {
+        return Err("图标已不存在，请刷新后重试。".to_string());
+    }
     let entry_dir = icon_entry_dir_windows(app_handle)?;
-    rename_entry(&snapshot, id, name, &entry_dir, |updated| {
+    let mut changes = rename_entry(&snapshot, id, name, &entry_dir, |updated| {
         write_icon_snapshot(app_handle, IconSource::Library, updated)
-    })
+    })?;
+    changes.retain(|change| {
+        snapshot
+            .icons
+            .iter()
+            .any(|item| !item.hidden && item.id == change.id)
+    });
+    Ok(changes)
 }
 
 // Keep the existing library ID: layout, folders, Dock and selection refer to it.

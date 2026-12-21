@@ -1,9 +1,10 @@
-import { invoke } from '@tauri-apps/api/core'
+import { hiddenIcons } from '@/lib/hiddenIcons'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
 import type { IconManagerItem, IconMutationTarget } from '@/types'
 
 interface UseIconManagerBulkActionsOptions {
+  access?: string
   filteredIcons: IconManagerItem[]
   selectedIconIdSet: Set<string>
   busy: boolean
@@ -14,6 +15,7 @@ interface UseIconManagerBulkActionsOptions {
 
 /** 图标库批量隐藏/显示/删除：目标取自当前筛选下勾选的项，隐藏/显示支持整体撤销。 */
 export function useIconManagerBulkActions({
+  access,
   filteredIcons,
   selectedIconIdSet,
   busy,
@@ -23,15 +25,15 @@ export function useIconManagerBulkActions({
 }: UseIconManagerBulkActionsOptions) {
   const toast = useToast()
 
-  const undoBulkVisibilityMutation = async (prior: Array<{ id: string; hidden: boolean }>) => {
+  const undoBulkVisibilityMutation = async (
+    type: 'hide' | 'unhide',
+    prior: IconMutationTarget[]
+  ) => {
     if (prior.length === 0) return
     setMutating(true)
     try {
-      // 撤销按每项勾选前的可见状态还原：混选时分组回滚。
-      const toHide = prior.filter(item => item.hidden).map(item => ({ id: item.id }))
-      const toShow = prior.filter(item => !item.hidden).map(item => ({ id: item.id }))
-      if (toHide.length > 0) await invoke('hide_icons', { targets: toHide })
-      if (toShow.length > 0) await invoke('unhide_icons', { targets: toShow })
+      const undone = await hiddenIcons.mutate(type === 'hide' ? 'unhide' : 'hide', prior)
+      if (undone === null) return
       await refreshIconManagerList()
       await notifyMainWindow()
       toast.success(translate('操作已撤销。'), {
@@ -50,7 +52,7 @@ export function useIconManagerBulkActions({
   }
 
   const handleBulkMutation = async (type: 'hide' | 'unhide' | 'delete') => {
-    if (busy) return
+    if (busy || (type === 'unhide' && !access) || (type === 'hide' && access)) return
     const targets: IconMutationTarget[] = filteredIcons
       .filter(icon => selectedIconIdSet.has(icon.id))
       .map(icon => ({ id: icon.id }))
@@ -67,15 +69,10 @@ export function useIconManagerBulkActions({
 
     setMutating(true)
     try {
-      const command =
-        type === 'unhide' ? 'unhide_icons' : type === 'delete' ? 'delete_icons' : 'hide_icons'
-      const affected = await invoke<number>(command, { targets })
+      const affected = await hiddenIcons.mutate(type, targets, access)
+      if (affected === null) return
       const actionLabel = type === 'unhide' ? '显示' : type === 'delete' ? '删除' : '隐藏'
-      // 记录勾选项操作前的可见状态，供 toast 撤销（仅隐藏/显示）。
-      const priorStates = filteredIcons
-        .filter(icon => selectedIconIdSet.has(icon.id))
-        .map(icon => ({ id: icon.id, hidden: icon.hidden }))
-      const visibilityUndo = type === 'delete' ? null : priorStates
+      const visibilityUndo = type === 'delete' ? null : type
       await refreshIconManagerList()
       await notifyMainWindow()
       toast.success(
@@ -90,7 +87,7 @@ export function useIconManagerBulkActions({
           action: visibilityUndo
             ? {
                 label: translate('撤销'),
-                onClick: () => void undoBulkVisibilityMutation(visibilityUndo),
+                onClick: () => void undoBulkVisibilityMutation(visibilityUndo, targets),
               }
             : undefined,
         }

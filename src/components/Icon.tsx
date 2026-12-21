@@ -42,6 +42,7 @@ interface IconProps {
   selected: boolean
   onToggleSelect: (key: string) => void
   onActivate?: (icon: DesktopIcon) => void
+  disableContextMenu?: boolean
   highlighted?: boolean
   motionProfile?: 'default' | 'scroll'
 }
@@ -56,6 +57,7 @@ export const Icon = memo(function Icon({
   selected,
   onToggleSelect,
   onActivate,
+  disableContextMenu,
   highlighted = false,
   motionProfile = 'default',
 }: IconProps) {
@@ -138,7 +140,7 @@ export const Icon = memo(function Icon({
   return (
     <IconContextMenu
       icon={icon}
-      disabled={isRenaming}
+      disabled={isRenaming || disableContextMenu}
       resize={
         gridTile?.onCommit
           ? { size: folderSizeFromSpan(gridTile.span), onResize: gridTile.onCommit }

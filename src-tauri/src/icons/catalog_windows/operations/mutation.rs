@@ -24,7 +24,7 @@ pub(in crate::icons) fn scan_invalid_icons_windows(
         let _library = lock_icon_library()?;
         load_icon_library_snapshot(app_handle)?
     };
-    for item in snapshot.icons {
+    for item in snapshot.icons.into_iter().filter(|item| !item.hidden) {
         let Some(reason) = invalid_icon_reason(&item) else {
             continue;
         };
@@ -110,6 +110,7 @@ fn delete_icons_in_snapshot_windows(
     source: IconSource,
     id_set: &HashSet<String>,
     preserve_source_files: bool,
+    hidden: bool,
 ) -> Result<usize, String> {
     let _library = lock_icon_library_for_edit()?;
     if id_set.is_empty() {
@@ -123,7 +124,7 @@ fn delete_icons_in_snapshot_windows(
 
     let mut removed_items = Vec::new();
     snapshot.icons.retain(|item| {
-        if id_set.contains(&item.id) {
+        if item.hidden == hidden && id_set.contains(&item.id) {
             removed_items.push(item.clone());
             false
         } else {
@@ -280,6 +281,7 @@ pub(in crate::icons) fn delete_icons_windows(
     app_handle: &tauri::AppHandle,
     targets: &[IconMutationTarget],
     preserve_source_files: bool,
+    hidden: bool,
 ) -> Result<usize, String> {
     if targets.is_empty() {
         return Ok(0);
@@ -294,5 +296,6 @@ pub(in crate::icons) fn delete_icons_windows(
         IconSource::Library,
         &id_set,
         preserve_source_files,
+        hidden,
     )
 }

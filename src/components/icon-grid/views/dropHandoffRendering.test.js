@@ -182,6 +182,33 @@ function folderModalProps(id = 'a') {
   }
 }
 
+test('private folder supports launch and restore without exposing a closed preview or edit menu', () => {
+  const View = loadView('FolderModalView')
+  const props = folderModalProps('hidden-icons')
+  const actions = []
+  const tree = nodes(
+    View({
+      ...props,
+      renderItemAction: item => ({
+        type: 'restore',
+        props: { onClick: () => actions.push(['restore', item.key]) },
+      }),
+      onActivateIcon: item => actions.push(['launch', item.key]),
+      onClose: () => actions.push('close'),
+    })
+  )
+  const tile = tree.find(node => node.props['data-folder-rank'] === 0)
+  assert.equal(tile.props['data-folder-preview-visible'], undefined)
+  const icon = tree.find(node => node.type === 'icon')
+  assert.equal(icon.props.disableContextMenu, true)
+  icon.props.onActivate()
+  tree.find(node => node.type === 'restore').props.onClick()
+  tree
+    .find(node => node.props['aria-label'] === '关闭文件夹')
+    .props.onClick({ stopPropagation: noop })
+  assert.deepEqual(actions, [['launch', 'app'], ['restore', 'app'], 'close'])
+})
+
 test('modal overflow classification agrees with desktop and Dock preview capacity for all children', () => {
   const View = loadView('FolderModalView')
   const icons = Array.from({ length: 40 }, (_, index) => ({

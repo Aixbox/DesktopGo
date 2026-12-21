@@ -60,7 +60,9 @@ interface FolderModalViewProps {
   onPanelPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   onPanelClick: (event: ReactMouseEvent<HTMLDivElement>) => void
   onClose: () => void
-  onRenameFolder: (folderId: string, name: string) => void
+  onRenameFolder?: (folderId: string, name: string) => void
+  renderItemAction?: (item: IconItem) => ReactNode
+  emptyContent?: ReactNode
   onActivateIcon: (icon: IconItem) => void
   onFolderTilePointerDown: (
     event: ReactPointerEvent<HTMLDivElement>,
@@ -252,6 +254,8 @@ export function FolderModalView({
   onPanelClick,
   onClose,
   onRenameFolder,
+  renderItemAction,
+  emptyContent,
   onActivateIcon,
   onFolderTilePointerDown,
   onTileClickCapture,
@@ -290,7 +294,7 @@ export function FolderModalView({
     ? getClosedFolderPreviewLayout(openFolder.size, openFolder.children.length).visibleIconCount
     : 0
   // Dock always previews four icons, regardless of the desktop folder's size.
-  const visiblePreviewCount = previewInDock ? 4 : previewCount
+  const visiblePreviewCount = renderItemAction ? 0 : previewInDock ? 4 : previewCount
   const visiblePreviewKeys = new Set(
     openFolder?.children.slice(0, visiblePreviewCount).map(child => child.key)
   )
@@ -382,7 +386,7 @@ export function FolderModalView({
     isEditingRef.current = false
     const trimmed = editName.trim()
     if (trimmed && trimmed !== openFolder.name) {
-      onRenameFolder(openFolder.id, trimmed)
+      onRenameFolder?.(openFolder.id, trimmed)
     }
     setEditing(false)
   }
@@ -505,7 +509,11 @@ export function FolderModalView({
                   }
                   className="pointer-events-none z-10 flex h-8 w-[240px] shrink-0 items-center justify-center"
                 >
-                  {editing ? (
+                  {!onRenameFolder ? (
+                    <span className="launchpad-wallpaper-text text-sm font-medium">
+                      {openFolder.name}
+                    </span>
+                  ) : editing ? (
                     <Input
                       ref={inputRef}
                       type="text"
@@ -642,6 +650,7 @@ export function FolderModalView({
                             gridTemplateColumns: `repeat(${Math.max(1, folderColumns)}, ${folderItemWidth}px)`,
                           }}
                         >
+                          {folderEntries.length === 0 && emptyContent}
                           {folderEntries.map((entry, index) => {
                             if (entry === null || entry === DRAG_HOLE_ID) {
                               const showDropSlot =
@@ -703,8 +712,10 @@ export function FolderModalView({
                                   selectionMode={selectionMode}
                                   selected={selectedSet.has(item.key)}
                                   onToggleSelect={onToggleSelectIcon}
+                                  disableContextMenu={!!renderItemAction}
                                   onActivate={() => onActivateIcon(item)}
                                 />
+                                {renderItemAction?.(item)}
                               </div>
                             )
                           })}

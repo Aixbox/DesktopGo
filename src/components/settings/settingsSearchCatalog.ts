@@ -318,6 +318,12 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
     englishLabel: 'Icon Library',
     settings: [
       {
+        id: 'hidden-icons',
+        label: '隐藏图标',
+        englishLabel: 'Hidden icons',
+        keywords: ['隐藏密码', '密码', '解锁', '恢复图标', 'password', 'unlock'],
+      },
+      {
         id: 'delete-source-files',
         fallbackId: 'delete-source-files-control',
         label: '删除图标时同时删除源文件',

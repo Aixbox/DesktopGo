@@ -69,9 +69,14 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
     base_dir: &Path,
     snapshot: &IconSnapshot,
     side: u32,
+    hidden: bool,
 ) -> Vec<(u64, IconManagerItem)> {
     let mut urls = preview::register(base_dir, snapshot, side);
-    let mut ordered_items = snapshot.icons.iter().collect::<Vec<_>>();
+    let mut ordered_items = snapshot
+        .icons
+        .iter()
+        .filter(|item| item.hidden == hidden)
+        .collect::<Vec<_>>();
     ordered_items.sort_by_key(|item| item.display_order);
 
     ordered_items
@@ -243,6 +248,27 @@ mod invalid_icon_tests {
             automatic_target_icon_cache_version: 0,
             legacy_icons: None,
         }
+    }
+
+    #[test]
+    fn hidden_manager_scope_is_exclusive_and_preserves_legacy_rows() {
+        let snapshot = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "icons": [
+                {"id":"a","key":"a","name":"visible","path":"a","target_path":"a","item_type":"file"},
+                {"id":"b","key":"b","name":"private","path":"b","target_path":"b","item_type":"file","hidden":true}
+            ]
+        })).unwrap();
+        let base = Path::new("");
+        let visible = snapshot_to_ordered_icon_manager_items(base, &snapshot, 64, false);
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].1.id, "a");
+        let hidden = snapshot_to_ordered_icon_manager_items(base, &snapshot, 64, true);
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].1.id, "b");
+        let desktop = snapshot_to_ordered_desktop_icons(base, &snapshot, 64);
+        assert_eq!(desktop.len(), 1);
+        assert_eq!(desktop[0].1.id, "a");
     }
 
     #[test]

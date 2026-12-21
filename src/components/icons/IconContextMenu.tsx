@@ -30,6 +30,7 @@ export function IconContextMenu({
   const handleContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
     const state = useIconStore.getState()
     if (!disabled) {
+      if (icon.hiddenEntry) return
       if (state.invalidIcons[icon.id]) return
       if (shouldOpenCustomIconContextMenu(state.iconContextMenuMode, event.shiftKey)) return
     }
@@ -45,7 +46,20 @@ export function IconContextMenu({
       label={icon.name}
       onContextMenuCapture={handleContextMenuCapture}
     >
-      <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} />
+      {icon.hiddenEntry ? (
+        <>
+          <MenuItem
+            className="gap-2 px-2.5 py-2"
+            onSelect={() => (onOpen ? onOpen() : void useIconStore.getState().launchApp(icon.path))}
+          >
+            <Play className="h-4 w-4" />
+            {translate('打开')}
+          </MenuItem>
+          {resize && <GridItemSizeMenu label={translate('图标大小')} {...resize} />}
+        </>
+      ) : (
+        <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} />
+      )}
     </FocusedItemMenu>
   )
 }
