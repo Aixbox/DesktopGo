@@ -28,15 +28,13 @@ struct UpdateWriteContext<'a> {
 pub(in crate::icons) fn update_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: UpdateIconEntryInput,
+    scope: &crate::hidden_icons::EditAccess<'_>,
 ) -> Result<(), String> {
     let _library = lock_icon_library_for_edit()?;
-    let entry = NormalizedIconEntry::from_update(&input)?;
+    scope.check()?;
     let mut snapshot = load_icon_library_snapshot(app_handle)?;
-    let item_index = snapshot
-        .icons
-        .iter()
-        .position(|item| item.id == input.id && !item.hidden)
-        .ok_or_else(|| "Icon entry no longer exists".to_string())?;
+    let item_index = super::edit_index(&snapshot, &input.id, scope.hidden())?;
+    let entry = NormalizedIconEntry::from_update(&input)?;
     let original_item = snapshot.icons[item_index].clone();
     if changes_to_duplicate_identity(&snapshot, &original_item, &entry) {
         return Err("An icon with the same target and launch options already exists".to_string());
@@ -56,7 +54,7 @@ pub(in crate::icons) fn update_icon_entry_windows(
         destination_path: destination_path.as_deref(),
         replacement_cache_id: &replacement_cache_id,
     };
-    if let Err(error) = write_updated_entry(app_handle, &mut snapshot, write_context) {
+    if let Err(error) = write_updated_entry(app_handle, &mut snapshot, write_context, scope) {
         remove_file(destination_path.as_deref());
         let _ = remove_cached_icon_file(
             app_handle,
@@ -93,6 +91,7 @@ fn write_updated_entry(
     app_handle: &tauri::AppHandle,
     snapshot: &mut IconSnapshot,
     context: UpdateWriteContext<'_>,
+    scope: &crate::hidden_icons::EditAccess<'_>,
 ) -> Result<(), String> {
     let UpdateWriteContext {
         item_index,
@@ -109,6 +108,7 @@ fn write_updated_entry(
     let updated_item = &mut snapshot.icons[item_index];
     preserve_or_record_drag_out_source(updated_item, entry, destination_path);
     apply_updated_item(updated_item, entry, updated_scan, next_icon);
+    scope.check()?;
     write_icon_snapshot(app_handle, IconSource::Library, snapshot)
 }
 
@@ -208,6 +208,48 @@ mod tests {
     use crate::icons::platform_windows::create_shortcut_windows;
     use crate::imported_files::tests::TestDirectory;
     use std::fs;
+
+    #[test]
+    fn hidden_edits_are_scoped_and_persist_without_making_the_icon_public() {
+        use super::super::edit_index;
+        let mut snapshot: IconSnapshot = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "icons": [
+                {"id":"a","key":"a","name":"public","path":"a","target_path":"a","item_type":"file"},
+                {"id":"b","key":"b","name":"private","path":"b","target_path":"b","item_type":"website","hidden":true,"display_order":8}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(edit_index(&snapshot, "a", false), Ok(0));
+        assert!(edit_index(&snapshot, "a", true).is_err());
+        assert_eq!(
+            edit_index(&snapshot, "b", false),
+            edit_index(&snapshot, "missing", false)
+        );
+        let input = serde_json::from_value(serde_json::json!({
+            "id":"b", "displayName":"New title", "targetPath":"https://example.com/",
+            "iconSource":"text", "iconText":"N", "iconTextColor":"white"
+        }))
+        .unwrap();
+        let entry = NormalizedIconEntry::from_update(&input).unwrap();
+        let index = edit_index(&snapshot, "b", true).unwrap();
+        apply_updated_item(
+            &mut snapshot.icons[index],
+            &entry,
+            entry.scanned_item.clone(),
+            "new.png".into(),
+        );
+        let saved: IconSnapshot =
+            serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        assert!(edit_index(&saved, "b", false).is_err());
+        assert_eq!(saved.icons[0].name, "public");
+        let item = &saved.icons[edit_index(&saved, "b", true).unwrap()];
+        assert_eq!(item.name, "New title");
+        assert_eq!(item.icon, "new.png");
+        assert_eq!(item.icon_source, "text");
+        assert_eq!(item.icon_text, "N");
+        assert_eq!(item.display_order, 8);
+    }
 
     #[test]
     fn metadata_edit_keeps_the_moved_shortcut_and_new_duplicate_identity_is_blocked() {

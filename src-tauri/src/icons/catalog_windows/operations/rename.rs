@@ -22,42 +22,29 @@ pub(in crate::icons) fn rename_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     id: &str,
     name: &str,
+    scope: &crate::hidden_icons::EditAccess<'_>,
 ) -> Result<Vec<IconRenameResult>, String> {
     let _library = lock_icon_library_for_edit()?;
+    scope.check()?;
     let snapshot = load_icon_library_snapshot(app_handle)?;
-    if !snapshot
-        .icons
-        .iter()
-        .any(|item| !item.hidden && item.id == id)
-    {
-        return Err("图标已不存在，请刷新后重试。".to_string());
-    }
+    let index = super::edit_index(&snapshot, id, scope.hidden())?;
     let entry_dir = icon_entry_dir_windows(app_handle)?;
-    let mut changes = rename_entry(&snapshot, id, name, &entry_dir, |updated| {
+    let mut changes = rename_entry(&snapshot, index, name, &entry_dir, |updated| {
+        scope.check()?;
         write_icon_snapshot(app_handle, IconSource::Library, updated)
     })?;
-    changes.retain(|change| {
-        snapshot
-            .icons
-            .iter()
-            .any(|item| !item.hidden && item.id == change.id)
-    });
+    changes.retain(|change| super::edit_index(&snapshot, &change.id, scope.hidden()).is_ok());
     Ok(changes)
 }
 
 // Keep the existing library ID: layout, folders, Dock and selection refer to it.
 fn rename_entry(
     snapshot: &IconSnapshot,
-    id: &str,
+    index: usize,
     name: &str,
     entry_dir: &Path,
     persist: impl FnOnce(&IconSnapshot) -> Result<(), String>,
 ) -> Result<Vec<IconRenameResult>, String> {
-    let index = snapshot
-        .icons
-        .iter()
-        .position(|item| item.id == id)
-        .ok_or_else(|| "图标已不存在，请刷新后重试。".to_string())?;
     let original = &snapshot.icons[index];
     let source = Path::new(shell_entry_path(original, entry_dir));
     if !source.is_absolute() || !source.exists() {

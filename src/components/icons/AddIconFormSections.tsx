@@ -409,9 +409,21 @@ export function AddIconAppearanceFields({
                   <ImagePlus className="h-5 w-5" />
                 </IconPreviewButton>
               )}
-              <span className="whitespace-nowrap text-center text-[11px] leading-4 text-muted-foreground">
-                {customIconPath ? translate('自定义图标') : translate('添加图标')}
-              </span>
+              {customIconPath ? (
+                <button
+                  type="button"
+                  className="whitespace-nowrap text-[11px] leading-4 text-primary hover:underline"
+                  aria-label={translate('更换自定义图标')}
+                  onClick={onPickCustomIcon}
+                  disabled={disabled}
+                >
+                  {translate('更换图片')}
+                </button>
+              ) : (
+                <span className="whitespace-nowrap text-[11px] leading-4 text-muted-foreground">
+                  {translate('添加图标')}
+                </span>
+              )}
             </div>
           </div>
 

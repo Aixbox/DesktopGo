@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import {
   CheckCircle2,
   ChevronDown,
@@ -67,6 +67,8 @@ export type AddIconDialogCreatedEntry = {
 }
 
 interface AddIconDialogProps {
+  portalContainer?: HTMLElement
+  openDialog?: typeof openNativeDialog
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated?: (entry: AddIconDialogCreatedEntry) => void | Promise<void>
@@ -84,6 +86,8 @@ export function AddIconDialog(props: AddIconDialogProps) {
 }
 
 function AddIconDialogSession({
+  portalContainer = document.body,
+  openDialog = openNativeDialog,
   onOpenChange,
   onCreated,
   initialDraft = null,
@@ -223,6 +227,7 @@ function AddIconDialogSession({
       initialDraft?.iconSource === 'custom' ? (initialDraft.generatedIconBase64 ?? '') : ''
     if (
       previewPath &&
+      customPreviewRevision === 0 &&
       previewPath === initialDraft?.customIconPath.trim() &&
       initialGeneratedPreview
     ) {
@@ -972,12 +977,13 @@ function AddIconDialogSession({
         </form>
       </div>
     </div>,
-    document.body
+    portalContainer
   )
   return (
     <>
       {dialogPortal}
       <IconCropDialog
+        portalContainer={portalContainer}
         open={Boolean(cropEditorTarget)}
         source={cropEditorTarget?.source ?? ''}
         initialColor={iconColor}

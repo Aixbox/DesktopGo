@@ -9,6 +9,7 @@ export const EN_ICON_EDITOR_MESSAGES: Record<string, string> = {
   自动提取: 'Automatic',
   使用自定义图标: 'Use custom icon',
   更换自定义图标: 'Replace custom icon',
+  更换图片: 'Replace',
   添加自定义图标: 'Add custom icon',
   使用文字图标: 'Use text icon',
   文字图标: 'Text icon',

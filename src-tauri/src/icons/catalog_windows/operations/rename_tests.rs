@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{rename_entry as rename_transaction, renamed_path, validate_file_name};
+use super::{renamed_path, validate_file_name};
 use crate::icons::models::{IconRenameResult, IconSnapshot, SnapshotIconItem};
 use crate::icons::platform_windows::{create_shortcut_windows, resolve_lnk};
 
@@ -14,6 +14,17 @@ fn assert_shortcut_target(shortcut: &str, expected: &str) {
         fs::canonicalize(expected).expect("expected shortcut target must exist"),
         "shortcut target must resolve to the expected file: {actual:?} != {expected:?}"
     );
+}
+
+fn rename_transaction(
+    snapshot: &IconSnapshot,
+    id: &str,
+    name: &str,
+    entry_dir: &Path,
+    persist: impl FnOnce(&IconSnapshot) -> Result<(), String>,
+) -> Result<Vec<IconRenameResult>, String> {
+    let index = super::super::edit_index(snapshot, id, true)?;
+    super::rename_entry(snapshot, index, name, entry_dir, persist)
 }
 
 fn rename_entry(

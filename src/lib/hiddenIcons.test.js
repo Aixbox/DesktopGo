@@ -121,6 +121,44 @@ test('undo hide requires a fresh password and never opens the hidden list', asyn
   assert.equal(flow.snapshot().prompt, undefined)
 })
 
+test('picker blur is temporary through selection and cancellation, then a real blur locks', async () => {
+  const { flow, commands } = harness()
+  await flow.request('open')
+  await flow.submit({ password: 'old' })
+  for (const selection of ['custom.png', null]) {
+    const pick = async () => {
+      flow.onBlur()
+      assert.equal(flow.snapshot().access, 'grant')
+      return selection
+    }
+    assert.equal(await flow.pickFile('grant', pick, async () => true), selection)
+    assert.equal(flow.snapshot().access, 'grant')
+  }
+  flow.onBlur()
+  assert.equal(commands.at(-1), 'lock_hidden_icons')
+  assert.equal(flow.snapshot().access, undefined)
+  await assert.rejects(flow.pickFile('grant', assert.fail, assert.fail), /locked/)
+})
+
+test('picker completion cannot revive access after loss of focus, lock or password change', async () => {
+  for (const end of ['blur', 'lock', 'passwordChanged']) {
+    const { flow } = harness()
+    await flow.request('open')
+    await flow.submit({ password: 'old' })
+    const picker = Promise.withResolvers()
+    const picked = flow.pickFile(
+      'grant',
+      () => picker.promise,
+      async () => end !== 'blur'
+    )
+    flow.onBlur()
+    if (end !== 'blur') flow[end]()
+    picker.resolve('custom.png')
+    await assert.rejects(picked, /locked/)
+    assert.equal(flow.snapshot().access, undefined)
+  }
+})
+
 test('one preview-free entry survives paged placement, group drag and layout hydration', () => {
   const visible = [icons[0]]
   const entries = withHiddenEntry(visible, 'Hidden icons')

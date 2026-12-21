@@ -32,6 +32,7 @@ export function createHiddenAccess(ipc: typeof invoke) {
   // Each WebView owns exactly one flow. A closed view must never accept a late reply.
   let state: State = {}
   let revision = 0
+  let pickerAccess: string | undefined
   let pending: ((result: string | null) => void) | undefined
   const listeners = new Set<() => void>()
   function publish(next: State) {
@@ -48,6 +49,7 @@ export function createHiddenAccess(ipc: typeof invoke) {
     void ipc('lock_hidden_icons', { access }).catch(() => {})
   }
   function lock() {
+    pickerAccess = undefined
     if (state.access || state.prompt === 'unlock' || state.prompt === 'undo') revoke(state.access)
     finish(null, { configured: state.configured })
   }
@@ -129,6 +131,26 @@ export function createHiddenAccess(ipc: typeof invoke) {
       }
     },
     snapshot: () => state,
+    onBlur() {
+      if (!pickerAccess) lock()
+    },
+    async pickFile<T>(access: string, open: () => Promise<T>, focused: () => Promise<boolean>) {
+      if (access !== state.access || pickerAccess) throw new Error('hidden_icons_locked')
+      pickerAccess = access
+      let result: T
+      try {
+        result = await open()
+      } finally {
+        // Native modal pickers temporarily take focus from their owner. Every other
+        // lock signal (window hidden, password change, etc.) still takes effect.
+        if (pickerAccess === access) {
+          pickerAccess = undefined
+          if (!(await focused().catch(() => false)) && state.access === access) lock()
+        }
+      }
+      if (state.access !== access) throw new Error('hidden_icons_locked')
+      return result
+    },
     lock,
     check,
     passwordChanged,

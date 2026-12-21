@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'framer-motion'
 import { hiddenIcons } from '@/lib/hiddenIcons'
 import { useHiddenAccess, useVisibilityRefresh } from '../hidden-icons/useHiddenAccess'
 import { PasswordDialog } from '../hidden-icons/PasswordDialog'
+import { HiddenIconEditor } from '../hidden-icons/HiddenIconEditor'
 import { HiddenIconSettings } from './HiddenIconSettings'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { filterIconManagerItems, getPathLeaf, type IconVisibilityFilter } from '@/lib/iconManager'
@@ -102,6 +103,7 @@ function IconManagerList({
     icon: IconManagerItem
   } | null>(null)
   const [addIconDialogOpen, setAddIconDialogOpen] = useState(false)
+  const [editing, setEditing] = useState<IconManagerItem | null>(null)
   const [quickImportOpen, setQuickImportOpen] = useState(false)
   const [mutating, setMutating] = useState(false)
   const [listLoading, setListLoading] = useState(true)
@@ -763,6 +765,18 @@ function IconManagerList({
                         viewMode === 'grid' ? 'mt-3' : 'ml-auto max-w-full flex-none justify-end'
                       )}
                     >
+                      {access && icon.hidden && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditing(icon)}
+                          disabled={controlsDisabled}
+                          aria-label={translate('编辑 {name}', { name: icon.name })}
+                          title={translate('编辑图标信息')}
+                        >
+                          {translate('编辑')}
+                        </Button>
+                      )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -850,6 +864,14 @@ function IconManagerList({
         </SettingCard>
       </div>
 
+      {access && editing && allIcons.some(icon => icon.id === editing.id) && (
+        <HiddenIconEditor
+          access={access}
+          icon={editing}
+          onClose={() => setEditing(null)}
+          onSaved={refreshIconManagerList}
+        />
+      )}
       <AddIconDialog
         open={addIconDialogOpen}
         onOpenChange={setAddIconDialogOpen}
