@@ -108,7 +108,7 @@ export function BackgroundCropDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px] dark:bg-black/45"
+      className="window-portal-overlay z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px] dark:bg-black/45"
       onClick={applying ? undefined : onClose}
     >
       <div

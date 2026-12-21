@@ -89,7 +89,7 @@ export function HiddenIconFolder({ access }: { access: string }) {
       aria-label={translate('隐藏图标')}
       onCancel={hiddenIcons.lock}
       onKeyDown={event => event.stopPropagation()}
-      className="m-0 h-full max-h-none w-full max-w-none bg-transparent p-0 text-foreground backdrop:bg-transparent"
+      className="window-portal-overlay overflow-hidden bg-transparent text-foreground"
     >
       <FolderModalView
         {...grid}

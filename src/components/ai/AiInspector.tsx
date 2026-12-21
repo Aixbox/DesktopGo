@@ -266,7 +266,7 @@ export function AiInspector(props: InspectorProps & { config: AiConfig | null; b
           ref={dialog}
           aria-label={translate(inspector === 'memory' ? '整理记忆' : '上下文与用量')}
           onCancel={close}
-          className="window-portal-overlay fixed m-0 h-auto max-h-none w-auto max-w-none overflow-hidden border-0 bg-black/30 p-0 text-popover-foreground open:flex backdrop:bg-transparent"
+          className="window-portal-overlay overflow-hidden bg-black/30 text-popover-foreground open:flex"
         >
           <div className="m-auto max-h-[85vh] w-[min(420px,92vw)] max-w-full overflow-y-auto rounded-xl border border-border bg-popover p-4 shadow-xl">
             <div className="mb-4 flex items-center justify-between gap-2">

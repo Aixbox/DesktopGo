@@ -96,7 +96,7 @@ test('the conversation bar shows only measured context and totals count every tu
       })
     )
   const legacy = render()
-  assert.match(legacy, /<dialog[^>]*window-portal-overlay[^>]*backdrop:bg-transparent/)
+  assert.match(legacy, /<dialog[^>]*window-portal-overlay[^>]*bg-black\/30/)
   assert.doesNotMatch(legacy, /<dialog[^>]*shadow-xl/)
   assert.match(legacy, /<dialog[^>]*><div[^>]*overflow-y-auto[^>]*shadow-xl/)
   assert.match(legacy, /上下文 1.5%/)

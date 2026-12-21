@@ -70,7 +70,7 @@ const ContextMenuContent = React.forwardRef<
   React.ElementRef<typeof ContextMenuPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
 >(({ className, children, onCloseAutoFocus, ...props }, ref) => (
-  <ContextMenuPrimitive.Portal>
+  <ContextMenuPrimitive.Portal container={globalThis.document?.getElementById('root')}>
     <ContextMenuPrimitive.Content
       ref={ref}
       className={cn(

@@ -709,7 +709,7 @@ export function ScrollableGroupNavigation({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="scroll-group-editor-title"
-                className="w-full max-w-[520px] rounded-xl border border-border/90 bg-background p-5 text-foreground shadow-[0_24px_70px_rgba(15,23,42,0.28)] dark:shadow-[0_28px_80px_rgba(0,0,0,0.58)]"
+                className="max-h-full w-full max-w-[520px] overflow-auto rounded-xl border border-border/90 bg-background p-5 text-foreground shadow-[0_24px_70px_rgba(15,23,42,0.28)] dark:shadow-[0_28px_80px_rgba(0,0,0,0.58)]"
                 onSubmit={event => {
                   event.preventDefault()
                   submitGroup()

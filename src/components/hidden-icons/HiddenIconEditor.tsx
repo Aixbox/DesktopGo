@@ -75,7 +75,7 @@ export function HiddenIconEditor({ access, icon, onClose, onSaved }: HiddenIconE
       ref={dialog}
       data-hidden-editor
       aria-label={translate('编辑图标信息')}
-      className="m-0 h-full max-h-none w-full max-w-none bg-transparent p-0 text-foreground backdrop:bg-transparent"
+      className="window-portal-overlay overflow-hidden bg-transparent text-foreground"
       onKeyDown={event => event.stopPropagation()}
       onCancel={event => {
         event.preventDefault()
