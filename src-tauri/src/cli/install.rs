@@ -10,9 +10,9 @@ use winreg::{RegKey, RegValue};
 
 const BINARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/desktopgo-cli.exe"));
 
-pub(super) fn executable() -> io::Result<PathBuf> {
+pub(super) fn executable(product: &str) -> io::Result<PathBuf> {
     dirs::data_local_dir()
-        .map(|base| base.join("DesktopGo").join("bin").join("desktopgo-cli.exe"))
+        .map(|base| base.join(product).join("bin").join("desktopgo-cli.exe"))
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
@@ -77,8 +77,8 @@ pub struct CliStatus {
     current: bool,
 }
 
-pub(super) fn status(install: bool) -> io::Result<CliStatus> {
-    let path = executable()?;
+pub(super) fn status(product: &str, install: bool) -> io::Result<CliStatus> {
+    let path = executable(product)?;
     let directory = path.parent().unwrap();
     let name = directory.to_str().ok_or(io::ErrorKind::InvalidData)?;
     if install {

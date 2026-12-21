@@ -55,7 +55,8 @@ pub(super) async fn serve(app: &tauri::AppHandle) -> io::Result<()> {
     let mut options = ServerOptions::new();
     options.reject_remote_clients(true);
     let mut server = options.first_pipe_instance(true).create(&address)?;
-    std::fs::write(super::install::executable()?.with_file_name("cli.pipe"), id)?;
+    let executable = super::install::executable(&app.package_info().name)?;
+    std::fs::write(executable.with_file_name("cli.pipe"), id)?;
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(8));
     loop {
         let slot = slots.clone().acquire_owned().await.unwrap();

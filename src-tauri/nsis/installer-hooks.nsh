@@ -54,7 +54,7 @@ Var OriginalAutoStartCheckboxState
 !macroend
 
 !macro NSIS_HOOK_CAPTURE_AUTOSTART
-  ; 在交互升级可能调用旧卸载器之前读取，兼容曾经只删除 Run 值的设置开关。
+  ; 在维护或 WiX 迁移之前读取，兼容曾经只删除 Run 值的设置开关。
   StrCpy $AutoStartCheckboxState ${BST_CHECKED}
   ReadRegDWORD $0 HKCU "${MANUPRODUCTKEY}" "${AUTOSTART_DISABLED_VALUE}"
   ${If} $0 = 1
@@ -234,6 +234,44 @@ FunctionEnd
   FunctionEnd
 !macroend
 
+; 路径末尾补分隔符后再比较前缀，区分 DesktopGo 和 DesktopGo Test 这两个同级目录。
+!macro CheckDesktopGoDirectory protectedPath
+  GetFullPathName $1 "${protectedPath}"
+  ${IfThen} $1 == "" ${|} StrCpy $1 "${protectedPath}" ${|}
+  StrCpy $1 "$1\"
+  StrLen $2 $1
+  StrCpy $3 $0 $2
+  StrLen $2 $0
+  StrCpy $4 $1 $2
+  ${If} $3 == $1
+  ${OrIf} $4 == $0
+    Abort "$(testDirectoryConflict)"
+  ${EndIf}
+!macroend
+
+; 安装目录可以通过目录页或 /D= 指定。写入和卸载前都要保护正式版及其自定义路径。
+!macro ProtectDesktopGoDirectory
+  !if "${BUNDLEID}" == "com.aixbox.desktopgo.test"
+    ; 也检查实际文件，覆盖指向正式版的目录联接。
+    ${If} ${FileExists} "$INSTDIR\desktopgo.exe"
+      Abort "$(testDirectoryConflict)"
+    ${EndIf}
+    GetFullPathName $0 "$INSTDIR"
+    ${IfThen} $0 == "" ${|} StrCpy $0 "$INSTDIR" ${|}
+    StrCpy $0 "$0\"
+    !insertmacro CheckDesktopGoDirectory "$LOCALAPPDATA\DesktopGo"
+    ReadRegStr $5 HKCU "Software\${MANUFACTURER}\DesktopGo" ""
+    ${If} $5 != ""
+      !insertmacro CheckDesktopGoDirectory "$5"
+    ${EndIf}
+    ClearErrors
+  !endif
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro ProtectDesktopGoDirectory
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   Call MaybeInstallEverything
   WriteRegStr HKCU "${MANUPRODUCTKEY}" "Installer Language" $LANGUAGE
@@ -246,6 +284,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro ProtectDesktopGoDirectory
   ; 清掉旧版遗留的标记，使空目录可被模板移除。
   Delete "$INSTDIR\.show_on_launch"
   ; 模板在普通卸载时删除 Run，删除应用数据时才移除偏好。

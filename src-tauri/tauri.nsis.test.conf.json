@@ -1,0 +1,13 @@
+{
+  "productName": "DesktopGo Test",
+  "identifier": "com.aixbox.desktopgo.test",
+  "mainBinaryName": "desktopgo-test",
+  "plugins": {
+    "updater": {
+      "endpoints": []
+    }
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false
+  }
+}
