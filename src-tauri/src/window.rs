@@ -29,6 +29,8 @@ use crate::window_style::{
 };
 
 mod activation;
+#[cfg(windows)]
+mod file_dialog_geometry;
 mod panel;
 #[cfg(windows)]
 pub(crate) mod resources;
@@ -37,44 +39,9 @@ pub(crate) use activation::{
     flush_main_window_show, request_main_window_show, request_main_window_show_for_search,
     warm_main_window,
 };
+#[cfg(windows)]
+pub(crate) use file_dialog_geometry::{resolve_companion_bounds, COMPANION_HEIGHT};
 pub(crate) use panel::create_ai_window;
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "geometry helper receives explicit native bounds"
-)]
-pub(crate) fn resolve_companion_bounds(
-    dialog_x: i32,
-    dialog_y: i32,
-    dialog_width: i32,
-    dialog_height: i32,
-    work_x: i32,
-    work_y: i32,
-    work_width: i32,
-    work_height: i32,
-    companion_width: i32,
-    companion_height: i32,
-    margin: i32,
-) -> (i32, i32, i32, i32) {
-    let width = companion_width.min(work_width).max(1);
-    let height = companion_height.min(work_height).max(1);
-    let max_x = work_x + work_width - width;
-    let max_y = work_y + work_height - height;
-    let centered_x = dialog_x + (dialog_width - width) / 2;
-    let below_y = dialog_y + dialog_height + margin;
-    let above_y = dialog_y - height - margin;
-    let preferred_y = if below_y + height <= work_y + work_height {
-        below_y
-    } else {
-        above_y
-    };
-    (
-        centered_x.clamp(work_x, max_x),
-        preferred_y.clamp(work_y, max_y),
-        width,
-        height,
-    )
-}
 
 const MAIN_WINDOW_FOCUS_RETRY_DELAY_MS: u64 = 40;
 const MAIN_WINDOW_BLUR_GUARD_MS: u64 = 1200;
@@ -954,18 +921,6 @@ mod tests {
             &current,
             false
         ));
-    }
-
-    #[test]
-    fn adjacent_window_bounds_stay_inside_the_work_area_near_edges() {
-        assert_eq!(
-            resolve_companion_bounds(150, 720, 500, 250, 0, 0, 800, 900, 640, 420, 8),
-            (80, 292, 640, 420)
-        );
-        assert_eq!(
-            resolve_companion_bounds(-1900, 850, 500, 250, -1920, 0, 1920, 900, 640, 420, 8),
-            (-1920, 422, 640, 420)
-        );
     }
 
     #[test]

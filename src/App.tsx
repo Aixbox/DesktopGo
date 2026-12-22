@@ -45,10 +45,9 @@ function App() {
     <I18nProvider>
       <ToastProvider>
         <AppErrorBoundary>
-          {(page === 'settings' ||
-            page === 'ai' ||
-            page === 'wallpaper-viewer' ||
-            page === 'file-dialog-search') && <WindowResizeHandles />}
+          {(page === 'settings' || page === 'ai' || page === 'wallpaper-viewer') && (
+            <WindowResizeHandles />
+          )}
           {page === 'file-dialog-search' ? (
             <Suspense fallback={<div className="h-full bg-background" />}>
               <FileDialogSearch />

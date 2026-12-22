@@ -304,6 +304,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         file_dialog_search::navigate_file_dialog_directory,
         #[cfg(windows)]
         file_dialog_search::get_file_dialog_search_session,
+        #[cfg(windows)]
+        file_dialog_search::set_file_dialog_search_expanded,
         notify_main_window_ready,
         apply_window_style,
         get_main_window_always_on_top_enabled,
