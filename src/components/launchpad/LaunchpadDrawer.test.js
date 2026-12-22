@@ -3,12 +3,16 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import * as jsx from 'react/jsx-runtime'
+import postcss from 'postcss'
 import ts from 'typescript'
 import { buildDrawerIndex } from './drawerIndex.ts'
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('./LaunchpadDrawer.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
+)
+const drawerStyles = postcss.parse(
+  readFileSync(new URL('../../styles/globals.css', import.meta.url), 'utf8')
 )
 
 function renderDrawer(icons = []) {
@@ -58,11 +62,11 @@ function renderDrawer(icons = []) {
   }
   visit(exports.LaunchpadDrawer({ onClose: () => events.push('close') }))
   const byType = type => nodes.filter(node => node.type === type).map(node => node.props)
-  return { events, effects, byType }
+  return { events, effects, byType, nodes }
 }
 
 test('empty drawer exposes a modal, an empty state and disabled index; cancel and close dismiss it', () => {
-  const { events, byType } = renderDrawer()
+  const { events, byType, nodes } = renderDrawer()
   const [dialog] = byType('dialog')
   const [close, ...letters] = byType('button')
   assert.equal(dialog['aria-modal'], 'true')
@@ -70,6 +74,10 @@ test('empty drawer exposes a modal, an empty state and disabled index; cancel an
   assert.equal(byType('p')[0].children, '暂无可见图标')
   assert.equal(letters.map(button => button.children).join(''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#')
   assert.ok(letters.every(button => button.disabled))
+  const indexPosition = nodes.findIndex(node => node.type === 'nav')
+  const listPosition = nodes.findIndex(node => node.props.onScroll)
+  assert.ok(indexPosition >= 0 && indexPosition < listPosition)
+  assert.match(nodes[listPosition].props.className, /native-scroll-area/)
   assert.equal(close['aria-label'], '关闭抽屉')
   close.onClick()
   dialog.onCancel()
@@ -116,4 +124,17 @@ test('letter jumps focus the matching group, track scrolling and launch only the
     'dispose',
     'disconnect',
   ])
+})
+
+test('drawer scrollbar uses the panel palette with a quiet thumb and track', () => {
+  const track = drawerStyles.nodes.find(
+    node => node.selector === '.launchpad-drawer-scroll::-webkit-scrollbar-track'
+  )
+  const scroll = drawerStyles.nodes.find(node => node.selector === '.launchpad-drawer-scroll')
+  const declaration = (rule, property) => rule.nodes.find(node => node.prop === property)?.value
+
+  assert.equal(declaration(scroll, '--native-scrollbar-thumb-inset'), '0.35rem')
+  assert.match(declaration(scroll, '--native-scrollbar-track'), /var\(--background\)/)
+  assert.match(declaration(scroll, 'scrollbar-color'), /var\(--native-scrollbar-thumb-rest\)/)
+  assert.equal(declaration(track, 'background'), 'var(--native-scrollbar-track)')
 })

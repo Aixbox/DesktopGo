@@ -77,7 +77,7 @@ function DrawerContents({
     <div className="flex min-h-0 flex-1 py-3">
       <nav
         aria-label={translate('字母索引')}
-        className="order-last grid shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(1.25rem,1fr))] overflow-y-auto overscroll-contain border-l border-border/60 px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(1.25rem,1fr))]"
+        className="grid shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(1.25rem,1fr))] overflow-y-auto overscroll-contain border-r border-border/60 px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(1.25rem,1fr))]"
       >
         {groups.map(({ letter, items }) => {
           const label = translate('跳转到 {letter}', { letter: groupLabel(letter) })
@@ -100,7 +100,7 @@ function DrawerContents({
       <div
         ref={list}
         onScroll={syncCurrent}
-        className="relative min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 [scrollbar-gutter:stable]"
+        className="launchpad-drawer-scroll native-scroll-area relative min-w-0 flex-1 overflow-y-auto overscroll-contain px-4"
       >
         {populated.length === 0 && (
           <p role="status" className="grid h-full place-items-center text-sm text-muted-foreground">

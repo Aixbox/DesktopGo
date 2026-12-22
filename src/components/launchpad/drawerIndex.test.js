@@ -48,18 +48,25 @@ test('drawer groups visible names, sorting numbers naturally and ties in library
   )
 })
 
-test('drawer collects numbers, Chinese, symbols and blank names under #', () => {
-  const names = ['中文', '2026', '+', ' ', '9', '阿里', 'ß', '💡']
+test('drawer groups Chinese names by pinyin initial and keeps other scripts under #', () => {
+  const names = ['文件夹', '阿里', '微信', '中文', '2026', '+', ' ', '9', 'ß', '💡']
   const groups = buildDrawerIndex(
     names.map((name, i) => icon(String(i), name)),
     {},
     'zh'
   )
+  const byLetter = new Map(groups.map(group => [group.letter, group.items]))
+  assert.equal(byLetter.get('W').find(item => item.name === '文件夹')?.name, '文件夹')
+  assert.equal(byLetter.get('A').find(item => item.name === '阿里')?.name, '阿里')
+  assert.equal(byLetter.get('W').find(item => item.name === '微信')?.name, '微信')
+  assert.equal(byLetter.get('Z').find(item => item.name === '中文')?.name, '中文')
+
   const other = groups.at(-1)
   assert.equal(other.letter, '#')
   assert.deepEqual(
     other.items.map(item => item.name),
     names
+      .slice(4)
       .map(name => name.trim())
       .sort((a, b) => a.localeCompare(b, 'zh', { numeric: true, sensitivity: 'base' }))
   )
