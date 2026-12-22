@@ -1,4 +1,15 @@
 export const EN_SEARCH_MESSAGES: Record<string, string> = {
+  另存为: 'Save as',
+  搜索结果: 'Search results',
+  '按 Enter 搜索': 'Press Enter to search',
+  没有匹配结果: 'No matches found',
+  无法确定目标文件夹: 'Could not determine the target folder',
+  '正在切换文件夹...': 'Changing folders...',
+  已切换文件夹: 'Folder changed',
+  '已切换文件夹，请在原窗口确认保存': 'Folder changed. Confirm saving in the original dialog.',
+  '无法验证目录切换，已复制文件夹路径': 'Could not verify the change. Folder path copied.',
+  '无法验证目录切换，复制路径失败': 'Could not verify the change or copy the folder path.',
+  当前对话框不可用: 'The dialog is unavailable',
   '未找到已安装的 Everything。请通过 DesktopGo 安装程序完成安装。':
     'Installed Everything was not found. Please install it through the DesktopGo installer.',
   'DesktopGo 的 Everything 组件不可用。请重新安装 DesktopGo。':

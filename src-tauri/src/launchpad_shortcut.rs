@@ -1,4 +1,4 @@
-use crate::{request_main_window_show, storage_profile};
+use crate::{request_main_window_show_for_search, storage_profile};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -58,7 +58,7 @@ fn register_handler(app: &tauri::AppHandle, normalized: &str) -> Result<(), Stri
     app.global_shortcut()
         .on_shortcut(normalized, |app, _shortcut, event| {
             if event.state == ShortcutState::Released {
-                request_main_window_show(app);
+                request_main_window_show_for_search(app);
             }
         })
         .map_err(|error| format!("无法注册启动台快捷键 {normalized}：{error}"))

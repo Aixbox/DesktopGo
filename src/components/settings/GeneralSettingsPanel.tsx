@@ -108,6 +108,8 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
   const [shortcutStatus, setShortcutStatus] = useState<LaunchpadShortcutStatus | null>(null)
   const [launchpadOpenFocusTarget, setLaunchpadOpenFocusTarget] =
     useState<LaunchpadOpenFocusTarget>(DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET)
+  const [fileDialogSearchEnabled, setFileDialogSearchEnabled] = useState(false)
+  const [fileDialogSearchSupported, setFileDialogSearchSupported] = useState(false)
   const [launchpadShortcutDraft, setLaunchpadShortcutDraft] = useState(
     formatShortcutForInput(DEFAULT_LAUNCHPAD_SHORTCUT)
   )
@@ -117,6 +119,9 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
   const toast = useToast()
 
   useEffect(() => {
+    void invoke<boolean>('is_file_dialog_search_supported')
+      .then(supported => setFileDialogSearchSupported(supported))
+      .catch(error => console.error('Failed to detect file dialog search support:', error))
     void (async () => {
       try {
         const [
@@ -131,6 +136,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
           savedLaunchpadShortcut,
           registration,
           savedLaunchpadOpenFocusTarget,
+          savedFileDialogSearchEnabled,
         ] = await Promise.all([
           getSetting('iconSize'),
           getSetting('iconCornerRadius'),
@@ -146,6 +152,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
             return null
           }),
           getSetting('launchpadOpenFocusTarget'),
+          getSetting('fileDialogSearchEnabled'),
         ])
 
         let resolvedLaunchOnStartup = savedLaunchOnStartup
@@ -172,6 +179,7 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
         setLaunchpadShortcut(savedLaunchpadShortcut)
         setShortcutStatus(registration)
         setLaunchpadOpenFocusTarget(savedLaunchpadOpenFocusTarget)
+        setFileDialogSearchEnabled(savedFileDialogSearchEnabled)
         setLaunchpadShortcutDraft(formatShortcutForInput(savedLaunchpadShortcut))
       } catch (e) {
         console.error('Failed to load settings:', e)
@@ -276,6 +284,22 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
         title: translate('打开启动台时默认焦点'),
       })
     })
+  }
+
+  const handleFileDialogSearchEnabled = (enabled: boolean) => {
+    const previousValue = fileDialogSearchEnabled
+    void (async () => {
+      try {
+        await invoke('set_file_dialog_search_enabled', { enabled })
+        await setSetting('fileDialogSearchEnabled', enabled)
+        setFileDialogSearchEnabled(enabled)
+      } catch (error) {
+        console.error('Failed to save file dialog search setting:', error)
+        setFileDialogSearchEnabled(previousValue)
+        await invoke('set_file_dialog_search_enabled', { enabled: previousValue }).catch(() => {})
+        toast.error(translate('保存文件对话框伴随搜索设置失败：{error}', { error: String(error) }))
+      }
+    })()
   }
 
   const syncWindowAppearance = useCallback(
@@ -675,6 +699,25 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
           />
         </SettingGroup>
       </section>
+
+      {fileDialogSearchSupported && <section aria-labelledby="settings-file-dialog-heading">
+        <div className="mb-4 border-b border-border/70 pb-3">
+          <h2 id="settings-file-dialog-heading" className="text-base font-semibold">
+            {translate('文件对话框')}
+          </h2>
+        </div>
+        <SettingGroup>
+          <ToggleRow
+            settingId="file-dialog-search"
+            title={translate('标准文件对话框伴随搜索')}
+            description={translate(
+              '在可识别的 Windows 标准打开、另存为和选择文件夹窗口下显示搜索框。无法验证导航时可复制目标目录路径。'
+            )}
+            checked={fileDialogSearchEnabled}
+            onChange={handleFileDialogSearchEnabled}
+          />
+        </SettingGroup>
+      </section>}
 
       <section aria-labelledby="settings-import-heading">
         <div className="mb-4 border-b border-border/70 pb-3">

@@ -37,6 +37,7 @@ import { loadIconGrid, loadScrollableIconGrid } from './launchpadGridChunks'
 import { waitForWindowGeometrySync } from '@/lib/windowGeometry'
 import { clearIconColors } from '@/lib/iconColorSampling'
 import { clearRoundedIcons } from '../icon-grid/services/roundedIcon'
+import { focusLaunchpadSearchInput } from '@/lib/launchpadFocus'
 
 const launchUrl = new URL(window.location.href)
 const replacementMode = launchUrl.searchParams.get('replacementMode')
@@ -247,7 +248,7 @@ export function useLaunchpadWindowController({
         if (!launchpadSurfaceRef.current) return
         if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
         if (target === 'search') {
-          searchInputRef.current?.focus({ preventScroll: true })
+          focusLaunchpadSearchInput(searchInputRef.current, launchpadSurfaceRef.current, false)
           return
         }
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -255,6 +256,28 @@ export function useLaunchpadWindowController({
       })
     } catch (error) {
       console.error('Failed to apply launchpad open focus target:', error)
+    }
+  }, [searchInputRef])
+
+  const applyShortcutSearchFocus = useCallback(async () => {
+    try {
+      if (!(await invoke<boolean>('take_launchpad_shortcut_search_focus'))) return false
+      window.requestAnimationFrame(() => {
+        const focused = focusLaunchpadSearchInput(
+          searchInputRef.current,
+          launchpadSurfaceRef.current,
+          Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
+        )
+        if (!focused) {
+          void invoke('restore_launchpad_shortcut_search_focus').catch(error =>
+            console.error('Failed to retain shortcut search focus:', error)
+          )
+        }
+      })
+      return true
+    } catch (error) {
+      console.error('Failed to apply shortcut search focus:', error)
+      return false
     }
   }, [searchInputRef])
 
@@ -307,7 +330,10 @@ export function useLaunchpadWindowController({
     let unlisten: (() => void) | null = null
     void getCurrentWindow()
       .listen<'onboarding' | null>(LAUNCHPAD_SHOWN_EVENT, async ({ payload }) => {
-        if (payload !== 'onboarding') return applyLaunchpadOpenFocus()
+        if (payload !== 'onboarding') {
+          if (!(await applyShortcutSearchFocus())) await applyLaunchpadOpenFocus()
+          return
+        }
         try {
           const setup = await readOnboardingState()
           if (!disposed) await openOnboarding(setup)
@@ -324,7 +350,7 @@ export function useLaunchpadWindowController({
       disposed = true
       unlisten?.()
     }
-  }, [applyLaunchpadOpenFocus, openOnboarding, toast])
+  }, [applyLaunchpadOpenFocus, applyShortcutSearchFocus, openOnboarding, toast])
 
   useEffect(() => {
     let disposed = false

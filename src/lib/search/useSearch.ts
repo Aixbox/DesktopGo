@@ -84,6 +84,7 @@ const getBusyRetryDelay = (attempt: number) =>
 
 interface SearchContext {
   seq: number
+  keyword: string
   queryKey: string
   queryKeyword: string
   queryOptions: SearchQueryOptions
@@ -103,6 +104,7 @@ interface VisibleRange {
 
 interface UseSearchResult {
   keyword: string
+  resultKeyword: string
   setKeyword: (value: string) => void
   submitSearch: () => void
   isKeywordCommitted: boolean
@@ -152,6 +154,7 @@ type UseSearchOptions = { enabled?: boolean }
 export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchResult {
   const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SEARCH_SETTINGS)
   const [keyword, setKeywordState] = useState('')
+  const [resultKeyword, setResultKeyword] = useState('')
   const [submittedKeyword, setSubmittedKeyword] = useState('')
   const [filter, setFilterState] = useState<SearchDefaultFilter>(
     DEFAULT_SEARCH_SETTINGS.defaultFilter
@@ -240,6 +243,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
   }, [])
 
   const resetSearchState = useCallback(() => {
+    setResultKeyword('')
     clearFlushTimer()
     invalidateRangeRequest()
     activeQueryRef.current = null
@@ -302,7 +306,11 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
 
   const isContextActive = useCallback((context: SearchContext) => {
     const current = activeQueryRef.current
-    return current?.seq === context.seq && current.queryKey === context.queryKey
+    return (
+      requestSeqRef.current === context.seq &&
+      current?.seq === context.seq &&
+      current.queryKey === context.queryKey
+    )
   }, [])
 
   const executeSearchWithRetry = useCallback(
@@ -323,6 +331,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
           await new Promise<void>(resolve => {
             window.setTimeout(resolve, getBusyRetryDelay(retryAttempt))
           })
+          if (!isContextActive(context)) throw error
           retryAttempt += 1
         }
       }
@@ -358,6 +367,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
           }
 
           if (!isContextActive(context)) return
+          setResultKeyword(context.keyword)
           if (exactItems) {
             const ranked = rankSearchPageItems(exactItems, context, priorityRulesRef.current)
             setCompleteItemsAndRef(ranked.items)
@@ -380,6 +390,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
         .catch(searchError => {
           if (!isContextActive(context)) return
 
+          setResultKeyword(context.keyword)
           setPagesAndRef({})
           totalResultsRef.current = 0
           setProvider(null)
@@ -663,6 +674,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
       prepareSearchRefresh()
       const context: SearchContext = {
         seq,
+        keyword: trimmedKeyword,
         queryKey,
         queryKeyword,
         queryOptions,
@@ -674,6 +686,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
 
     return () => {
       cancelled = true
+      if (requestSeqRef.current === seq) requestSeqRef.current += 1
       window.clearTimeout(timer)
     }
   }, [
@@ -737,11 +750,11 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
         resetSearchState()
         return
       }
-      if (enabled && settings.liveOnType) {
+      if (enabled && settings.liveOnType && value.trim() !== committedKeyword) {
         setSearchPending(true)
       }
     },
-    [enabled, resetSearchState, settings.liveOnType]
+    [committedKeyword, enabled, resetSearchState, settings.liveOnType]
   )
 
   const clear = useCallback(() => {
@@ -863,6 +876,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
   return useMemo(
     () => ({
       keyword,
+      resultKeyword,
       setKeyword,
       submitSearch,
       isKeywordCommitted,
@@ -916,6 +930,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
       history,
       isKeywordCommitted,
       keyword,
+      resultKeyword,
       bestMatchCandidates,
       loadedCount,
       loading,

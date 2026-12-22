@@ -19,3 +19,15 @@ pub(crate) use search::*;
 pub(crate) use updater::*;
 pub(crate) use wallpaper_fetch::*;
 pub(crate) use window::*;
+
+#[tauri::command]
+pub(crate) fn set_file_dialog_search_enabled(enabled: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    crate::file_dialog_search::set_enabled(enabled);
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub(crate) fn is_file_dialog_search_supported() -> bool {
+    cfg!(windows)
+}

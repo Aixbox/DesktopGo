@@ -78,6 +78,7 @@ type SettingKey =
   | 'launchOnStartup'
   | 'launchpadShortcut'
   | 'launchpadOpenFocusTarget'
+  | 'fileDialogSearchEnabled'
   | 'iconManagerViewMode'
   | 'showHiddenIconsEntry'
   | 'hiddenIconsEntryAppearance'
@@ -120,6 +121,7 @@ export type SettingValueMap = {
   launchOnStartup: boolean
   launchpadShortcut: string
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
+  fileDialogSearchEnabled: boolean
   iconManagerViewMode: IconManagerViewMode
   showHiddenIconsEntry: boolean
   hiddenIconsEntryAppearance: HiddenEntryAppearance
@@ -161,6 +163,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'launchOnStartup',
   'launchpadShortcut',
   'launchpadOpenFocusTarget',
+  'fileDialogSearchEnabled',
   'iconManagerViewMode',
   'showHiddenIconsEntry',
   'hiddenIconsEntryAppearance',
@@ -200,6 +203,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   launchOnStartup: true,
   launchpadShortcut: DEFAULT_LAUNCHPAD_SHORTCUT,
   launchpadOpenFocusTarget: DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET,
+  fileDialogSearchEnabled: false,
   iconManagerViewMode: 'list',
   showHiddenIconsEntry: false,
   hiddenIconsEntryAppearance: {},
@@ -295,6 +299,7 @@ const validators: {
   launchOnStartup: isLaunchOnStartup,
   launchpadShortcut: isLaunchpadShortcut,
   launchpadOpenFocusTarget: isLaunchpadOpenFocus,
+  fileDialogSearchEnabled: (value): value is boolean => typeof value === 'boolean',
   iconManagerViewMode: isIconManagerViewMode,
   showHiddenIconsEntry: (value): value is boolean => typeof value === 'boolean',
   hiddenIconsEntryAppearance: isHiddenEntryAppearance,

@@ -17,6 +17,10 @@ const WallpaperViewer = lazy(() =>
   }))
 )
 
+const FileDialogSearch = lazy(() =>
+  import('./components/FileDialogSearch').then(module => ({ default: module.FileDialogSearch }))
+)
+
 function App() {
   const params = new URLSearchParams(window.location.search)
   const page = params.get('page')
@@ -44,7 +48,11 @@ function App() {
           {(page === 'settings' || page === 'ai' || page === 'wallpaper-viewer') && (
             <WindowResizeHandles />
           )}
-          {page === 'wallpaper-viewer' ? (
+          {page === 'file-dialog-search' ? (
+            <Suspense fallback={<div className="h-full bg-background" />}>
+              <FileDialogSearch />
+            </Suspense>
+          ) : page === 'wallpaper-viewer' ? (
             <Suspense fallback={<div className="h-full w-full bg-black" />}>
               <WallpaperViewer />
             </Suspense>

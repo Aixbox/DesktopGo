@@ -10,6 +10,8 @@ mod desktop_tile;
 mod edition;
 mod everything;
 #[cfg(windows)]
+mod file_dialog_search;
+#[cfg(windows)]
 mod foreground_app;
 mod hidden_icons;
 mod icons;
@@ -63,16 +65,18 @@ use commands::{
     get_launchpad_shortcut_status, get_layout_payload, get_layout_payloads, get_layout_version,
     get_main_window_always_on_top_enabled, get_running_app_states, get_search_preview,
     get_search_result_icons, get_search_runtime_status, get_updater_configuration_status,
-    hide_icons, import_app_entries, import_dropped_paths, install_app_update, launch_app,
-    list_layout_versions, load_background_original, notify_main_window_ready,
-    open_wallpaper_viewer, optimize_icon_image, record_search_result_run, rename_icon_entry,
-    rename_layout_version, review_dropped_file_move, save_background_original, save_layout_version,
-    scan_installed_apps, scan_invalid_icons, search_files, set_desktop_tile_enabled,
+    hide_icons, import_app_entries, import_dropped_paths, install_app_update,
+    is_file_dialog_search_supported, launch_app, list_layout_versions, load_background_original,
+    notify_main_window_ready, open_wallpaper_viewer, optimize_icon_image, record_search_result_run,
+    rename_icon_entry, rename_layout_version, restore_launchpad_shortcut_search_focus,
+    review_dropped_file_move, save_background_original, save_layout_version, scan_installed_apps,
+    scan_invalid_icons, search_files, set_desktop_tile_enabled, set_file_dialog_search_enabled,
     set_imported_files_directory, set_layout_payload, set_layout_payloads,
     set_main_window_always_on_top_enabled, set_main_window_position, set_window_mode,
     show_shell_context_menu, start_main_window_drag, start_search_runtime,
-    sync_window_persistent_state, take_launchpad_shortcut_notice, toggle_window, unhide_icons,
-    update_icon_entry, update_launch_on_startup_enabled, update_launchpad_shortcut,
+    sync_window_persistent_state, take_launchpad_shortcut_notice,
+    take_launchpad_shortcut_search_focus, toggle_window, unhide_icons, update_icon_entry,
+    update_launch_on_startup_enabled, update_launchpad_shortcut,
 };
 use layout_telemetry::{
     clear_layout_performance, get_layout_performance_summary, record_layout_performance_samples,
@@ -87,7 +91,8 @@ pub(crate) use app_state::{
 pub(crate) use startup::{read_launch_on_startup_enabled, set_launch_on_startup_enabled};
 pub(crate) use tray::TrayState;
 pub(crate) use window::{
-    hide_main_window, request_main_window_show, show_main_window, show_settings_window,
+    hide_main_window, request_main_window_show, request_main_window_show_for_search,
+    show_main_window, show_settings_window,
 };
 pub(crate) use window_style::{
     apply_main_window_runtime_mode, apply_main_window_style,
@@ -110,6 +115,16 @@ fn setup_app(app: &mut tauri::App, storage_id: &str) -> Result<(), Box<dyn std::
     storage_profile::initialize(app.handle(), storage_id)?;
     launchpad_shortcut::initialize(app.handle());
     tray::initialize_language(app.handle());
+    #[cfg(windows)]
+    {
+        let enabled = storage_profile::settings_store(app.handle())
+            .ok()
+            .and_then(|store| store.get("fileDialogSearchEnabled"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        file_dialog_search::set_enabled(enabled);
+        file_dialog_search::install(app.handle());
+    }
     #[cfg(windows)]
     running_app_status::install(app.handle());
 
@@ -285,6 +300,12 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_search_result_icons,
         get_search_preview,
         record_search_result_run,
+        #[cfg(windows)]
+        file_dialog_search::navigate_file_dialog_directory,
+        #[cfg(windows)]
+        file_dialog_search::get_file_dialog_search_session,
+        #[cfg(windows)]
+        file_dialog_search::set_file_dialog_search_expanded,
         notify_main_window_ready,
         apply_window_style,
         get_main_window_always_on_top_enabled,
@@ -303,7 +324,11 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         optimize_icon_image,
         get_launchpad_shortcut_status,
         take_launchpad_shortcut_notice,
+        take_launchpad_shortcut_search_focus,
+        restore_launchpad_shortcut_search_focus,
         update_launchpad_shortcut,
+        set_file_dialog_search_enabled,
+        is_file_dialog_search_supported,
         close_settings_window,
         sync_window_persistent_state,
         get_launch_on_startup_enabled,

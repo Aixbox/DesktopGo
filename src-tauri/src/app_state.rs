@@ -8,6 +8,7 @@ pub(crate) const SETTINGS_RETURNED_TO_MAIN_EVENT: &str = "desktopgo://settings-r
 pub(crate) struct MainWindowState {
     pub(crate) ready: AtomicBool,
     pub(crate) pending_show: AtomicBool,
+    pub(crate) pending_shortcut_search_focus: AtomicBool,
     pub(crate) reopen_onboarding: AtomicBool,
     pub(crate) warming: AtomicBool,
     pub(crate) suppress_blur: AtomicBool,
@@ -48,6 +49,7 @@ impl Default for MainWindowState {
         Self {
             ready: AtomicBool::new(false),
             pending_show: AtomicBool::new(false),
+            pending_shortcut_search_focus: AtomicBool::new(false),
             reopen_onboarding: AtomicBool::new(false),
             warming: AtomicBool::new(false),
             suppress_blur: AtomicBool::new(false),

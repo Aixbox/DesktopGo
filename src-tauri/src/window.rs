@@ -29,11 +29,18 @@ use crate::window_style::{
 };
 
 mod activation;
+#[cfg(windows)]
+mod file_dialog_geometry;
 mod panel;
 #[cfg(windows)]
 pub(crate) mod resources;
 use crate::{DisplayLayout, MainWindowState};
-pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
+pub(crate) use activation::{
+    flush_main_window_show, request_main_window_show, request_main_window_show_for_search,
+    warm_main_window,
+};
+#[cfg(windows)]
+pub(crate) use file_dialog_geometry::{resolve_companion_bounds, COMPANION_HEIGHT};
 pub(crate) use panel::create_ai_window;
 
 const MAIN_WINDOW_FOCUS_RETRY_DELAY_MS: u64 = 40;
