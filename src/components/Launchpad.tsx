@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -273,7 +274,17 @@ export function Launchpad() {
     !isImportingDrop &&
     !iconImport.isExternalDragActive &&
     !iconImport.pendingDropDrafts.length
-  if (drawerOpen && !drawerAvailable) setDrawerOpen(false)
+  useLayoutEffect(() => {
+    if (!drawerOpen || drawerAvailable) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setDrawerOpen(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [drawerOpen, drawerAvailable])
+
   const openDrawer = () => {
     if (document.querySelector('[data-icon-dragging="true"], [data-folder-modal="true"]')) return
     setIsSearchPanelOpen(false)
@@ -855,7 +866,7 @@ export function Launchpad() {
 
               <LaunchpadIconArea
                 key={aiPreview?.key}
-                onCloseDrawer={drawerOpen ? closeDrawer : undefined}
+                onCloseDrawer={drawerOpen && drawerAvailable ? closeDrawer : undefined}
                 onInitialGridReady={windowController.onInitialGridReady}
                 loading={(loading || entryPending) && !previewLayout}
                 error={iconLoadError}
