@@ -1,81 +1,79 @@
-# Listary Quick Switch 底部搜索条实现分析
+# Listary 文件对话框底部搜索框逆向分析
 
-Listary 的 Quick Switch 是贴在 Windows 文件对话框附近的独立伴随界面。它把搜索、收藏和历史提供的目标目录，转换成原打开、另存为或文件夹选择对话框中的导航动作。公开资料确认了用户行为，本机进程与模块形态支持“进程内适配加独立搜索核心”的架构推断，但无法确认具体 Hook、COM 接口或 UI Automation 调用。
+本文分析 Listary 6.3.2.88 在标准打开、另存为和文件夹选择窗口附近显示搜索框的实现边界。静态二进制结论来自本机只读 REA Evidence，进程与模块结论来自本机只读枚举，用户可见功能来自 Listary 公开帮助。本文没有操作 Listary 窗口，也没有采集完整运行时调用链。
 
-## 用户可见组件与职责
+## 观察事实
 
-| 组件 | 面向场景 | 职责 |
-| --- | --- | --- |
-| 双击 Ctrl 搜索栏 | 桌面全局 | 呼出 Listary 搜索栏，查找文件或应用并启动结果。它不依赖文件对话框会话。 |
-| Quick Switch companion window | Windows 文件对话框 | 显示在打开或保存对话框下方，搜索文件夹并跳转；可点击近期建议，或打开收藏与历史文件夹。它将目标目录应用到当前对话框。 |
-| Explorer 直接输入搜索 | Explorer 目录浏览 | 在当前 Explorer 位置直接键入搜索，不打开全局搜索栏，也不等价于对话框底栏。 |
-| 收藏与历史建议 | Quick Switch | 为常用或近期目标目录提供快捷入口，避免重复输入查询。 |
+### 安装程序集与插件协议
 
-Listary 文档称 Quick Switch 可用于 Windows File Dialog，并说明 Explorer、File dialog、Folder dialog 和若干第三方文件管理器各有集成选项。第三方软件会被逐项适配，也可以因冲突禁用增强，因此不能从“底部搜索条可见”推导出所有软件都使用同一机制。[Quick Switch](https://help.listary.com/quick-switch) · [Integration](https://help.listary.com/options-integration) · [Search Files](https://help.listary.com/search-file) · [Hotkey](https://help.listary.com/hotkeys)
+REA 将 Listary.exe 分类为 .NET Framework 4.8、CIL、AnyCPU、IL-only 程序集。它引用 WPF 的 PresentationFramework、PresentationCore、WindowsBase，同时引用 System.Windows.Forms、Microsoft.WindowsAPICodePack.Shell、Listary.Interop、Listary.FileAppPlugin 和 Listary.FileAppPlugin.Host。该 PE 文件头为 x86 PE32，托管架构由 CLI 标志推导为 AnyCPU。P/Invoke 表包含 Shell、User32 等声明，声明本身不证明这些入口在这条功能链路中实际调用。[REA Evidence ev_5191ddce31fb2ad673e70f2c65fd32492a7c657c03615bc9f1b45abf0c28b0f9](../../analysis/listary/managed.json) · [REA Evidence ev_1f6060bf13b3b526bb7d4f539fd900604088da5b29876d50adadf519222ccb48](../../analysis/listary/listary-boundaries.json)
 
-## 对话框模型与进程边界
+Listary.FileAppPlugin.dll 定义 IFileAppPlugin、IFileWindow、IFileTab、IGetFolder、IGetFileTabs、IOpenFolder、IOpenFolderAndSelectFile 和 IOpenFile 等协议。可见成员包括 BindFileWindow(IntPtr)、IFileWindow.Handle、IFileWindow.GetCurrentTab()、IGetFolder.GetCurrentFolder()、IGetFileTabs.GetTabs() 以及打开目录、打开目录并选中文件和打开文件的方法。接口还定义插件能力与 IFileAppPluginHost 消息方法。这是安装程序集公开的托管协议表面，不表示每个文件管理器实现了全部接口。[REA Evidence ev_9559d10150f2478bd29dd849b75abfdef8621b9895f661ab81b0fe6ec9206a96](../../analysis/listary/file-plugin-members.json)
 
-Windows Vista 及之后的现代打开与保存窗口通常由宿主进程通过 `IFileDialog` 接口显示；旧式程序仍可能调用 `GetOpenFileName` / `GetSaveFileName` 一类 Common Dialog，也有程序完全自绘。文件夹选择窗口可能来自 Shell 对话框、旧式目录选择 API 或第三方实现。现代 Common Item Dialog 与旧式对话框的实现和控件树不同，旧式窗口常见顶层类 `#32770`，但该类只能作为候选线索，不能单独证明窗口语义。[Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog) · [Dialog Boxes](https://learn.microsoft.com/en-us/windows/win32/dlgbox/dialog-boxes)
+Listary.FileAppPlugin.Host.dll 中存在 manifest、插件加载和宿主类型。Host 代码包含 ListaryPluginManifest.json、读取失败和插件接口发现等字符串，类型及成员包括 LoadPluginFrom、GetPluginInterfaces、Initialize、SendMessage、SendCopyData 和 PostMessage。因此可以确认安装的 Host 程序集实现了 manifest 驱动的插件加载/发现路径，并公开窗口消息能力。静态成员和字符串没有证明某个具体插件如何被注入或调用，也没有给出实际 IPC 负载格式。[REA Evidence ev_dc9995bad153f171576aa2f37479d0690cd5cbdf906d06aa828e97d4f24df476](../../analysis/listary/file-host-members.json)
 
-`IFileDialog::SetFolder` 是持有对话框接口的调用方可用的导航 API。若 DesktopGo 仅在自己进程外取得目标 HWND，并没有宿主创建的 `IFileDialog` 对象引用，不能因此直接对该对话框调用 `SetFolder`。跨进程访问要通过另一个公开自动化/消息入口，或让代码在宿主进程可调用其对象；单有 HWND 不等于得到 COM 接口指针。[IFileDialog::SetFolder](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialog-setfolder)
+### 搜索窗与 Shell/Win32 边界
 
-常见窗口关系是宿主应用拥有文件对话框顶层窗口，Listary 另建一个顶层 companion window，再按对话框位置计算相邻位置。两者可能在激活、Z 序和焦点之间协作，不必是父子 HWND。是否使用 owner、子窗口、附加窗口、窗口消息或宿主内钩子，属于 Listary 私有实现，公开帮助页没有说明。
+Listary.exe 包含 FileManagerSearchWindow 和 DialogSearchWindow 两种窗口类型。两者都有 ShowWindow 成员和搜索框、搜索结果列表相关控件字段。SearchBarViewModel 含 Show、Hide、Activate、Close、PlacementBounds、ActiveMode、Query、SearchItemClicked、ExecuteSelectedItem 等成员。结合 WPF 程序集引用，可确认 Listary 自身实现了 WPF 搜索窗口和搜索栏视图模型。类型名称和成员不能单独证明窗口在屏幕上的位置、owner/parent 关系或其查询结果如何返回目标窗口。[REA Evidence ev_7a63ac82d07e70d49da819008afc9cfcae56e94bb09ab96c8cf4f5efccc8b758](../../analysis/listary/file-manager-search-window.json) · [REA Evidence ev_cf3071ccf2aca9748be77e995ad0e6f412f2460ac8ab9193b2b77afaba8f9811](../../analysis/listary/dialog-search-window.json) · [REA Evidence ev_ff04a797006a52fbf2af4e7a73b8fd21d84db68421196cfedcef633fd68b8f77](../../analysis/listary/search-bar-vm.json)
 
-### 本机线索与架构推断
+Listary.Interop.dll 声明 Shell namespace、Win32 窗口与消息结构，包括 COPYDATASTRUCT、SendMessage、PostMessage、SendMessageTimeout、SHCreateItemFromParsingName 以及 OpenFolderAndSelect / SHOpenFolderAndSelectItems。Listary.exe 的 P/Invoke 元数据也声明 SHCreateItemFromParsingName、User32 窗口消息、窗口定位和 Shell 相关入口。它们证明程序集具有这些原生边界声明，不能证明哪个搜索结果处理器调用了哪个 API。REA 对 P/Invoke 的范围是静态声明检查，没有验证目标系统导出解析或运行时调用。[REA Evidence ev_50cb424eb1cce1db88e25788a9122fa4f6298d0363ddef83d5106e9ce78206cb](../../analysis/listary/interop-members.json) · [REA Evidence ev_1f6060bf13b3b526bb7d4f539fd900604088da5b29876d50adadf519222ccb48](../../analysis/listary/listary-boundaries.json)
 
-只读枚举记录到 `C:\Program Files\Listary\Listary.exe` 版本 `6.3.2.88`、`listary-core.exe` 版本 `0.2.4`、`Listary.Service.exe`，以及 `ListaryHookHost32.exe` 和 `ListaryHookHost64.exe`。3 个运行中的 Explorer 进程加载 `C:\Program Files\Listary\Hooks\ListaryHook64-6.1.10.1.dll`。这些是本机进程与模块枚举结果，不表示已静态或动态分析 DLL 的行为。
+### 本机只读进程和模块枚举
 
-**强推断**是 Listary 将搜索/索引核心与 Explorer 或文件管理器集成分开，并以 32/64 位 Hook 宿主覆盖不同位数的目标进程。对话框出现时，进程内组件可能采集宿主窗口和输入活动，再与独立核心交换会话、候选目录和动作结果；核心可能不需要直接持有宿主的 `IFileDialog` 指针。
+本机观察记录显示 Listary.exe、listary-core.exe、Listary.Service.exe、ListaryHookHost32.exe 和 ListaryHookHost64.exe 存在并运行，Explorer 进程加载 Listary Hooks DLL。该记录是进程与模块枚举观察，不包含事件时序、调用栈或窗口交互证据。进程同时存在不能证明它们之间的调用顺序、HookHost 的注入方式或本轮搜索框的创建进程。
 
-**待验证**包括 Hook 宿主是否负责 DLL 注入、Explorer DLL 如何安装、服务和核心之间的 IPC 协议、底栏窗口由哪个进程创建，以及导航最终用 COM、UI Automation、Win32、消息转发还是特定程序适配。进程名和 DLL 名称不能证明调用了 `WH_*`、`SetWinEventHook`、某个 COM 接口或 UIA pattern。
+REA 文件来自 C:\\Program Files\\Listary 中的 Listary 6.3.2.88 安装产物。关键托管接口和窗口类型来自完整覆盖所选类型范围的静态元数据分析，但方法体不是 C# 反编译，且没有执行目标代码。Evidence ID 与本地 JSON 的对应关系见上述链接，JSON 是本机分析材料，不纳入 Git。
 
-## 可能的实现链路
+### 指定 Evidence 索引
 
-下列链路用于拆解 DesktopGo 原型，按每步区分 Windows 能力、Listary 未公开部分和第三方窗口限制。
+| Evidence ID | 本文使用的观察 |
+| --- | --- |
+| ev_6c1fa2d2f927492ce68d208c72991dd44c5ca65571a02ccccf622c7b6becb42c | Listary.exe PE 安装产物身份和静态 artifact inventory |
+| ev_5191ddce31fb2ad673e70f2c65fd32492a7c657c03615bc9f1b45abf0c28b0f9 | .NET Framework 4.8、WPF/WinForms/Shell/插件引用、AnyCPU、IL-only |
+| ev_1f6060bf13b3b526bb7d4f539fd900604088da5b29876d50adadf519222ccb48 | Listary.exe 的 Shell/Win32 P/Invoke 声明边界 |
+| ev_9559d10150f2478bd29dd849b75abfdef8621b9895f661ab81b0fe6ec9206a96 | FileAppPlugin 接口和 BindFileWindow、目录/文件导航协议 |
+| ev_dc9995bad153f171576aa2f37479d0690cd5cbdf906d06aa828e97d4f24df476 | Host 的 manifest、插件加载/发现和 SendMessage 等成员 |
+| ev_50cb424eb1cce1db88e25788a9122fa4f6298d0363ddef83d5106e9ce78206cb | Listary.Interop 的 Shell、COPYDATASTRUCT、消息和 OpenFolderAndSelect 声明 |
+| ev_7a63ac82d07e70d49da819008afc9cfcae56e94bb09ab96c8cf4f5efccc8b758 | FileManagerSearchWindow、ShowWindow 和搜索控件字段 |
+| ev_cf3071ccf2aca9748be77e995ad0e6f412f2460ac8ab9193b2b77afaba8f9811 | DialogSearchWindow、ShowWindow 和搜索控件字段 |
+| ev_ff04a797006a52fbf2af4e7a73b8fd21d84db68421196cfedcef633fd68b8f77 | SearchBarViewModel 的搜索窗口、状态和结果执行成员 |
+| ev_258dd35a0bea81366e7d4b73234e9b3c1b5e5815e9a390729ebd3b4cb696daeb | Listary.exe 内部 FileAppPlugin 导航实现成员的静态元数据 |
 
-1. **发现窗口事件。** **标准 API 可行**：`SetWinEventHook` 可监听窗口事件，配合前台窗口和 HWND 查询发现前台切换、创建、显示、移动和销毁。**闭源实现未知**：Listary 也可能用进程内钩子、轮询或混合方式。**第三方窗口边界**：窗口可能延迟创建、重建句柄或自绘，事件不一定说明它是文件对话框。[SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook)
-2. **识别对话框并建立会话。** **标准 API 可行**：结合 HWND、所属 PID/TID、窗口类、owner/parent 关系、进程映像和 UIA 控件树判断候选类型并绑定短期会话。**闭源实现未知**：Listary 的判定规则没有公开。**第三方窗口边界**：自绘窗口可能没有标准类名或可访问控件，单靠 `#32770` 会漏检或误判。
-3. **显示伴随窗口。** **标准 API 可行**：创建无边框窗口，根据对话框矩形、工作区、DPI 和显示器位置贴靠。**闭源实现未知**：Listary 的窗口 owner、激活抑制和多屏策略未知。**第三方窗口边界**：移动、最大化、跨屏和 DPI 上下文变化要求持续校准，空间不足时要选择受测位置。
-4. **查询目标目录。** **标准 API 可行**：DesktopGo 可把 companion window 输入交给现有 Everything 搜索能力，并提供文件、目录、收藏及历史建议。**闭源实现未知**：Listary 官方帮助确认这些用户入口，但没有公开索引协议或内部消息格式。**第三方窗口边界**：不同文件管理器可能使用不同历史来源和适配行为。
-5. **把结果归一成导航目录。** **标准 API 可行**：DesktopGo 可把文件结果转换为父目录、把文件夹结果作为目标目录。**闭源实现未知**：Listary 对不同对话框的详细转换规则尚未公开。**第三方窗口边界**：另存为文件名状态必须留给原对话框，点击文件不等同于确认打开或保存。
-6. **在原对话框导航并核实。** **标准 API 可行**：持有 `IFileDialog` 的宿主可调用 `SetFolder`；跨进程可探索 UIA `ValuePattern.SetValue` 和 `InvokePattern.Invoke`。**闭源实现未知**：Listary 最终采用 COM、UIA、消息转发、宿主内适配或注入中的哪种方式尚未确认。**第三方窗口边界**：pattern 是否存在、写值是否触发导航、刷新后能否读回，都依控件实现而异。[ValuePattern.SetValue](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationvaluepattern-setvalue) · [InvokePattern.Invoke](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationinvokepattern-invoke)
-7. **退出或降级。** **标准 API 可行**：观察窗口销毁与焦点状态，在成功时恢复原对话框焦点，在失败时提供复制路径。**闭源实现未知**：Listary 的具体恢复时序未公开。**第三方窗口边界**：权限、焦点策略或控件行为可能使导航不可用，需令会话失效并回到手动操作。
+## 基于静态证据的推断
 
-## 外部导航方案与边界
+与证据相容的一条实现链路是：常驻 Listary 进程及 32/64 位 HookHost 观察或接入文件管理器窗口；适配插件通过 BindFileWindow(HWND) 绑定目标窗口；IFileWindow、IGetFolder、IFileTab 相关协议读取窗口、标签页和当前目录；Listary 自己的 WPF FileManagerSearchWindow 或 DialogSearchWindow 承载底部搜索界面；SearchBarViewModel 处理输入及搜索项选择；选择结果后，经插件接口、Host/窗口消息能力或 Shell API 执行 OpenFolder、OpenFolderAndSelectFile、OpenFile 或导航动作。该顺序是多个静态接口和类型表面组合出的架构推断，不是已观察到的运行时调用链。
 
-| 方案 | 适用前提 | 主要边界 |
-| --- | --- | --- |
-| 进程内 Hook/注入 | 在目标进程中运行适配代码，可接触宿主对象或其消息循环。 | 需处理 x86/x64、目标进程版本、崩溃隔离、签名/安全软件拦截、提权差异和宿主兼容性。Hook DLL 只存在并不代表获得 `IFileDialog` 实例。 |
-| 跨进程 UI Automation | 对话框暴露稳定的编辑框、按钮和文件视图 pattern。 | 控件树/模式因 Windows 版本和宿主而异；UIA 调用可能阻塞或失败，目标窗口提权时受完整性级别/UIPI 限制。 |
-| 窗口消息或地址栏控件写入 | 已准确识别控件并确认其消息语义。 | `WM_SETTEXT` 可能只改显示值而未触发导航；焦点落在文件名框时会污染另存为名称。UIPI 会限制低完整性进程向高完整性进程发送部分消息。 |
-| Shell namespace / 宿主 COM | 调用端有正确进程上下文、接口对象或公开的宿主集成点。 | 外部 HWND 不提供宿主 COM 对象引用；Shell item 生成成功也不代表可令现有对话框跳转。 |
-| 复制路径降级 | 能可靠解析目标目录，自动化导航无法完成。 | 要求用户在原窗口手动粘贴；可避免把不确定的自动动作误当成功。 |
+接口按 IFileWindow/IFileTab 提供抽象并且 Host 有插件发现逻辑，说明 Listary 的文件管理器支持边界具有适配层的形状。公开帮助将 Windows File Dialog、Folder Dialog、Explorer 和部分第三方文件管理器分开描述，并提供各自的集成选项，进一步支持按宿主选择适配的推断。公开说明只描述用户功能，没有给出具体二进制协议或每个适配器的实现。[Quick Switch](https://help.listary.com/quick-switch) · [Integration](https://help.listary.com/options-integration)
 
-Windows 的完整性机制区分 medium、high 等级，标准用户进程通常为 medium，管理员提升进程通常为 high。低等级进程不能随意写入高等级对象；UIPI 也会限制跨完整性边界的消息和输入。32/64 位进程不能随意加载不匹配位数的 DLL。底栏自身激活会改变前台窗口和焦点；高 DPI、多显示器、负坐标和窗口跨屏移动会影响贴靠位置。第三方程序可能用自绘控件、代理 HWND、不同导航规则或不公开 UIA pattern，因此适配范围必须按实测软件集合定义。[Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) · [Window Messages and UIPI](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#window-messages-and-uipi)
+搜索窗类型名和 PlacementBounds 状态与“独立搜索窗根据目标窗口位置放置”的设计相容。结合公开帮助所述 Quick Switch 位于文件对话框下方，可以推断其视觉上是配合对话框的伴随搜索界面。当前证据没有确定该 WPF 窗口是否为目标对话框的子窗口、owner 窗口、独立顶层窗口，或由另一个进程创建。公开帮助确认 Quick Switch 的用户位置和功能，不揭示 HWND 关系。[Quick Switch](https://help.listary.com/quick-switch)
 
-`LowLevelKeyboardProc` 可配合 `SetWindowsHookEx` 观察键盘输入，适合解释双击 Ctrl 一类全局激活思路。该回调在消息投递前触发且有时限要求，不应承担搜索或窗口自动化等阻塞工作。公开帮助只确认 Listary 默认双击 Ctrl 的用户行为，具体捕获方式未知。[LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc)
+## 尚未验证的细节
 
-## DesktopGo 实施建议
+- DLL 的具体注入方式、Hook API、HookHost 与目标进程之间的控制路径和调用时序。
+- Explorer、标准打开/另存为、文件夹选择及每一种第三方文件管理器的适配规则与兼容范围。
+- 底部搜索窗的创建进程、HWND owner/parent/child 关系、焦点策略、定位时序和 DPI 行为。
+- 查询执行的实际调用链、运行时 UI Automation 或 COM 调用、窗口消息编号及负载格式、Host 与服务/核心之间 IPC 的传输和序列化方式。
+- 哪些路径由插件接口执行，哪些通过窗口消息或 Shell API 执行，以及失败、超时和提权窗口下的回退行为。
 
-双击 Ctrl 搜索与 Everything 查询可复用 DesktopGo 现有搜索和热键能力。Quick Switch companion window 是另一条工作流，需要独立窗口生命周期、前台/窗口事件监控、对话框识别、会话绑定、目录导航适配层、当前位置验证及失败降级。第一版只启用 Windows 标准 `IFileDialog` 或明确经过实测的窗口集合，并在导航失败时提供复制目标目录路径；不要承诺兼容所有软件。
+本文没有进行 Listary 运行时 UI 操作或完整窗口观察。静态声明、进程存在和模块加载均不能单独填补这些未知项。
 
-## 本机非侵入验证
+## DesktopGo 可实现边界
 
-可用 Windows Inspect 或自建 UIA 读取程序检查标准打开/另存为窗口的 HWND、所属 PID、控件树、可用 pattern、当前目录和文件名框值；用窗口枚举查询类名、owner/parent 和进程模块。所有检查只读，不改 Listary、系统设置或用户文件，不依赖截图。
+DesktopGo 可以先实现自有 companion window 和搜索/窗口跟随原型。以 WinEvent 和 HWND 枚举发现并跟踪经限定的标准文件窗口，记录 HWND、PID、矩形、owner 关系及生命周期。DesktopGo 自己创建搜索窗口，复用现有搜索结果，把目录结果转为目标目录、把文件结果转为父目录，并保留原对话框的最终确认责任。窗口移动、隐藏、销毁、切换前台或目标身份变化时，应更新位置或结束会话。
 
-以记事本或专用测试程序的标准打开、另存为窗口为对象，先记录 HWND/PID、控件树、当前位置和文件名。观察 Listary companion window 是否随窗口移动贴靠；搜索文件后检查是否跳到其父目录，搜索目录后检查是否直接进入该目录；另存为时验证文件名保留、导航结果正确且窗口仍等待用户确认。可以将观察到的公开行为记为验证结果，但不得据此宣称已识别 Listary 内部 API。
+标准 IFileDialog 的确定性导航需要持有该对话框的 COM 接口对象。使用自己创建并持有 IFileDialog 的测试宿主时，可以调用 SetFolder 并通过 GetFolder 验证结果。这适合验证“搜索伴随窗 + 标准对话框导航”的受控原型。生产中仅从另一个进程获得 HWND 并不能取得宿主创建的 IFileDialog 对象，因此不能据 HWND 直接调用 SetFolder。对外部标准窗口可以单独评估 UI Automation，例如在已验证控件树上读写地址栏或调用导航控件，再从对话框独立读回当前位置；pattern 不存在、操作语义不符或权限受限时，该路径不可用。UIA 不是通用的 IFileDialog 代理。[IFileDialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog) · [IFileDialog::SetFolder](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialog-setfolder) · [IFileDialog::GetFolder](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ifiledialog-getfolder)
 
-## 结论层次
+UI Automation 能否读取或操作标准窗口取决于宿主暴露的控件与 pattern、线程响应和完整性级别。窗口消息仅在已识别控件且已验证消息语义时才有用，写入地址文字不一定会执行导航。UIPI 会限制低完整性进程向高完整性进程发送部分消息或输入。把代码注入宿主以调用宿主内部对象属于另一套高维护集成，需要宿主 ABI/版本适配、进程位数匹配和权限协调，不能由跨进程 HWND 自动获得这些能力。[UI Automation](https://learn.microsoft.com/en-us/dotnet/framework/ui-automation/ui-automation-overview) · [Window Messages and UIPI](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#window-messages-and-uipi) · [Mandatory Integrity Control](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control)
 
-- **已确认**：Listary 6.3.2.88 本机进程和 Explorer Hook DLL 线索；公开文档描述双击 Ctrl 搜索、Quick Switch 出现在 Windows File Dialog 下方、文件夹搜索/近期建议/收藏/历史，以及 Explorer 直接输入搜索和按应用选择集成。
-- **强推断**：Listary 使用进程内组件集成 Explorer/对话框，32/64 位宿主配合独立核心完成搜索与窗口协作；具体窗口所有权和 IPC 形态没有被证实。
-- **待验证**：Listary 的钩子类型、注入方式、对话框识别算法、导航 API、IPC、文件结果转父目录规则，以及第三方和提权窗口的支持范围。
+Shell API 可打开文件夹或在 Explorer 中定位、选择文件，也可构造 Shell item，但这些能力作用于 Shell 导航/项目对象，不等于控制另一个宿主持有的现有 IFileDialog。同位数要求主要约束进程内 Hook DLL 与 HookHost；32 位和 64 位组件应分别构建与适配。跨进程窗口消息在 WOW64 下仍须正确处理 HWND、结构布局和指针参数，不能把进程内 Hook 的位数经验直接套用于消息通信。提权窗口还需单独评估 UIA、窗口消息和进程边界，首个原型限定在同一用户、同一完整性级别的已验证窗口。[SHOpenFolderAndSelectItems](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenfolderandselectitems) · [SendMessage](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendmessage)
 
-## DesktopGo 最小原型验收
+因此，DesktopGo 的最小实现边界是自有 companion window、限定窗口集合、明确的窗口会话和可独立验证的导航适配器。先用自有测试宿主持有 IFileDialog 验证 SetFolder/GetFolder，再在同权限的外部标准窗口上单独验证 UIA 导航能力。未验证窗口、模糊控件、读回不匹配、UIPI 阻挡或会话身份改变时，不应报告导航成功，可提供复制目标目录路径作为人工降级。该边界不依赖对 Listary 私有注入或 IPC 实现的猜测。
 
-- [ ] 只在同权限的记事本或测试程序标准 `IFileDialog` 打开/另存为窗口启用 companion window，并记录 HWND 与 PID。
-- [ ] 窗口移动、隐藏、切走和销毁时，底栏正确跟随、退出或作废旧会话。
-- [ ] 选择文件导航到其父目录，选择文件夹导航到该目录。
-- [ ] 另存为文件名保持原值，原对话框继续等待用户确认，没有自动提交打开/保存动作。
-- [ ] 目标路径刷新后可从对话框独立读回并匹配，失败、超时或控件不受支持时提供复制目录路径。
-- [ ] 在不同 DPI/显示器位置验证贴靠与焦点恢复，并确认超出首版支持窗口集合时不执行导航。
+## 后续验收边界
+
+- 自有测试宿主创建标准打开、另存为和文件夹选择窗口，记录其接口、HWND、PID、目录和文件名状态。
+- companion window 随目标窗口移动并在目标隐藏、销毁或切换时关闭会话，且不会误操作另一个窗口。
+- 自有 IFileDialog 宿主通过 SetFolder 导航，并从 GetFolder 独立核实当前位置。
+- 对外部标准窗口仅对已验证 UIA 控件启用导航，并验证另存为文件名不变、对话框未被提交。
+- 文件结果进入其父目录，目录结果进入该目录；目录刷新后读回路径与预期一致。
+- 同权限、不同 DPI 和多显示器位置下检查窗口定位。提权及 32/64 位 Hook 适配另列试验，不计入首个原型支持范围。
