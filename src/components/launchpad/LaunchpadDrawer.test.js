@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import * as jsx from 'react/jsx-runtime'
 import postcss from 'postcss'
 import ts from 'typescript'
-import { buildDrawerIndex } from './drawerIndex.ts'
+import { buildDrawerIndex, getAdjacentPopulatedDrawerGroup } from './drawerIndex.ts'
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('./LaunchpadDrawer.tsx', import.meta.url), 'utf8'),
@@ -13,6 +13,9 @@ const { outputText } = ts.transpileModule(
 )
 const drawerStyles = postcss.parse(
   readFileSync(new URL('../../styles/globals.css', import.meta.url), 'utf8')
+)
+const folderMaterialStyles = postcss.parse(
+  readFileSync(new URL('../../styles/folder-material.css', import.meta.url), 'utf8')
 )
 
 function renderDrawer(icons = []) {
@@ -42,7 +45,7 @@ function renderDrawer(icons = []) {
     '@/lib/i18n': { translate: text => text, useI18n: () => ({ language: 'zh' }) },
     '@/stores/iconStore': { useIconStore: selector => selector(store) },
     '@/types': { ICON_SIZE_CONFIG: { medium: { columnWidth: 76 } } },
-    './drawerIndex': { buildDrawerIndex },
+    './drawerIndex': { buildDrawerIndex, getAdjacentPopulatedDrawerGroup },
   }
   const exports = {}
   class ResizeObserver {
@@ -133,8 +136,70 @@ test('drawer scrollbar uses the panel palette with a quiet thumb and track', () 
   const scroll = drawerStyles.nodes.find(node => node.selector === '.launchpad-drawer-scroll')
   const declaration = (rule, property) => rule.nodes.find(node => node.prop === property)?.value
 
-  assert.equal(declaration(scroll, '--native-scrollbar-thumb-inset'), '0.35rem')
-  assert.match(declaration(scroll, '--native-scrollbar-track'), /var\(--background\)/)
-  assert.match(declaration(scroll, 'scrollbar-color'), /var\(--native-scrollbar-thumb-rest\)/)
-  assert.equal(declaration(track, 'background'), 'var(--native-scrollbar-track)')
+  assert.equal(declaration(scroll, '--native-scrollbar-thumb-inset'), undefined)
+  assert.equal(declaration(scroll, '--native-scrollbar-track'), undefined)
+  assert.equal(
+    declaration(scroll, 'scrollbar-color'),
+    'var(--native-scrollbar-thumb-rest) transparent'
+  )
+  assert.equal(declaration(track, 'background'), 'transparent')
+})
+
+test('drawer uses shared folder blur rules with reduced-transparency fallbacks', () => {
+  const { byType } = renderDrawer()
+  const dialog = byType('dialog')[0]
+  const panel = byType('div').find(node => node.className?.includes('launchpad-folder-panel'))
+  const backdrop = drawerStyles.nodes.find(
+    node => node.selector === 'dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop'
+  )
+  const material = folderMaterialStyles.nodes.find(
+    node =>
+      node.selector ===
+      "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface"
+  )
+  const reduced = drawerStyles.nodes.find(
+    node => node.params === '(prefers-reduced-transparency: reduce)'
+  )
+  const forced = drawerStyles.nodes.find(node => node.params === '(forced-colors: active)')
+  const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)?.value
+
+  assert.match(dialog.className, /launchpad-overlay-backdrop/)
+  assert.match(panel.className, /launchpad-material-surface/)
+  assert.match(declaration(backdrop, 'backdrop-filter'), /blur\(var\(--folder-backdrop-blur\)\)/)
+  assert.match(declaration(material, 'backdrop-filter'), /blur\(18px\)/)
+  assert.ok(reduced.nodes.some(node => node.selector.includes('dialog.launchpad-drawer-overlay')))
+  assert.ok(forced.nodes.some(node => node.selector.includes('dialog.launchpad-drawer-overlay')))
+})
+
+test('index wheel moves to populated groups without scrolling the index itself', () => {
+  const { events, byType } = renderDrawer([
+    { id: 'a', path: 'a', name: 'Alpha' },
+    { id: 'c', path: 'c', name: 'Charlie' },
+  ])
+  const nav = byType('nav')[0]
+  const list = byType('div').find(node => node.onScroll)
+  const sections = byType('section').map((section, index) => ({
+    dataset: { drawerGroup: section['data-drawer-group'] },
+    offsetTop: index * 120,
+    focus: () => {},
+  }))
+  list.ref.current = {
+    scrollTop: 0,
+    querySelector: selector =>
+      sections.find(node => selector === '[data-drawer-group="' + node.dataset.drawerGroup + '"]'),
+  }
+  const wheel = deltaY => {
+    let prevented = false
+    nav.onWheel({ deltaY, preventDefault: () => (prevented = true) })
+    return prevented
+  }
+
+  assert.equal(nav.className.includes('overflow-y-auto'), false)
+  assert.equal(wheel(1), true)
+  assert.equal(list.ref.current.scrollTop, 120)
+  assert.equal(wheel(1), false)
+  assert.deepEqual(events.at(-1), ['current', 'C'])
+  assert.equal(wheel(-1), true)
+  assert.deepEqual(events.at(-1), ['current', 'A'])
+  assert.equal(wheel(-1), false)
 })

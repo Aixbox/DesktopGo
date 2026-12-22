@@ -5,6 +5,21 @@ export interface DrawerGroup {
   items: { icon: DesktopIcon; name: string }[]
 }
 
+export function getAdjacentPopulatedDrawerGroup(
+  groups: readonly DrawerGroup[],
+  currentLetter: string | undefined,
+  direction: -1 | 1
+): string | undefined {
+  const currentIndex = groups.findIndex(group => group.letter === currentLetter)
+  let index = currentIndex < 0 ? (direction > 0 ? 0 : groups.length - 1) : currentIndex + direction
+
+  while (index >= 0 && index < groups.length) {
+    if (groups[index].items.length > 0) return groups[index].letter
+    index += direction
+  }
+  return undefined
+}
+
 const PINYIN_INITIALS = [
   ['A', '阿'],
   ['B', '八'],

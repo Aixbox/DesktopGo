@@ -33,7 +33,6 @@ import {
   getFolderCloseSharedLayoutId,
   getFolderSharedLayoutId,
   getFolderHeaderSharedLayoutId,
-  scaledRadius,
 } from './folderVisualPolicy'
 import { Input } from '@/components/ui/input'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
@@ -613,7 +612,13 @@ export function FolderModalView({
                   width: `${panelWidth}px`,
                   maxHeight: `min(80vh, ${maxModalHeight}px)`,
                   ...(folderScrolls ? { height: `${scrollPanelHeight}px` } : {}),
-                  borderRadius: scaledRadius(32),
+                  borderRadius:
+                    32 *
+                    parseFloat(
+                      getComputedStyle(document.documentElement).getPropertyValue(
+                        '--ui-corner-radius-scale'
+                      ) || '1'
+                    ),
                 }}
                 onPointerDown={onPanelPointerDown}
                 onClick={onPanelClick}

@@ -76,6 +76,8 @@ function loadView(name) {
   runInNewContext(code, {
     exports,
     window: { innerWidth: 1000, innerHeight: 800 },
+    document: { documentElement: {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '1.5' }),
     require: key => modules[key] ?? require(key),
   })
   return exports[name]
@@ -403,6 +405,19 @@ test('panel scroll phase follows layout completion, interruption and reduced mot
     reducedMotion = false
     react.useState = originalUseState
   }
+})
+
+test('folder opening gives the projected shell a numeric corner radius at its first frame', () => {
+  const View = loadView('FolderModalView')
+  const tree = nodes(View(folderModalProps()))
+  const panel = tree.find(node => node.props.className?.includes('launchpad-folder-panel'))
+  const shell = tree.find(node => node.props.className?.includes('launchpad-folder-shell'))
+
+  assert.equal(panel.props['data-folder-motion'], 'opening')
+  assert.equal(panel.props.style.borderRadius, 48)
+  assert.equal(shell.props.style.borderRadius, 48)
+  assert.equal(shell.props.className.includes('rounded-[inherit]'), true)
+  assert.equal(shell.props.className.includes('overflow-hidden'), true)
 })
 
 test('closing folders paint the material and clip tall content to the same projected return bounds', t => {

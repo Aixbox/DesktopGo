@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildDrawerIndex } from './drawerIndex.ts'
+import { buildDrawerIndex, getAdjacentPopulatedDrawerGroup } from './drawerIndex.ts'
 
 const icon = (id, name) => ({ id, path: id, name })
+
+test('drawer index wheel navigation skips empty groups in both directions and stops at bounds', () => {
+  const groups = buildDrawerIndex(
+    [icon('a', 'Alpha'), icon('c', 'Charlie'), icon('hash', '9 Lives')],
+    {},
+    'en'
+  )
+
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, 'A', 1), 'C')
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, 'C', 1), '#')
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, '#', 1), undefined)
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, '#', -1), 'C')
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, 'C', -1), 'A')
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, 'A', -1), undefined)
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, undefined, 1), 'A')
+  assert.equal(getAdjacentPopulatedDrawerGroup(groups, undefined, -1), '#')
+})
 
 test('drawer keeps all index targets, even with no visible entries', () => {
   const groups = buildDrawerIndex(

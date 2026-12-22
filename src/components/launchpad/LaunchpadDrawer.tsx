@@ -14,7 +14,7 @@ import { useToast } from '@/components/ui/toast'
 import { translate, useI18n } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { ICON_SIZE_CONFIG, type DesktopIcon } from '@/types'
-import { buildDrawerIndex, type DrawerGroup } from './drawerIndex'
+import { buildDrawerIndex, getAdjacentPopulatedDrawerGroup, type DrawerGroup } from './drawerIndex'
 
 const Icon = lazy(() => import('@/components/Icon').then(module => ({ default: module.Icon })))
 const noop = () => {}
@@ -25,6 +25,7 @@ function groupLabel(letter: string) {
 
 function useDrawerNavigation(groups: DrawerGroup[]) {
   const list = useRef<HTMLDivElement>(null)
+  const currentRef = useRef(groups.find(group => group.items.length > 0)?.letter)
   const [current, setCurrent] = useState<string>()
 
   function syncCurrent() {
@@ -35,6 +36,7 @@ function useDrawerNavigation(groups: DrawerGroup[]) {
       if (section.offsetTop > viewport.scrollTop + 1) break
       letter = section.dataset.drawerGroup
     }
+    if (letter) currentRef.current = letter
     setCurrent(letter)
   }
 
@@ -53,10 +55,11 @@ function useDrawerNavigation(groups: DrawerGroup[]) {
     if (!viewport || !section) return
     viewport.scrollTop = section.offsetTop
     section.focus({ preventScroll: true })
+    currentRef.current = letter
     setCurrent(letter)
   }
 
-  return { list, current, jump, syncCurrent }
+  return { list, current, currentRef, jump, syncCurrent }
 }
 
 function DrawerContents({
@@ -66,7 +69,7 @@ function DrawerContents({
   groups: DrawerGroup[]
   onActivate: (icon: DesktopIcon) => void
 }) {
-  const { list, current, jump, syncCurrent } = useDrawerNavigation(groups)
+  const { list, current, currentRef, jump, syncCurrent } = useDrawerNavigation(groups)
   const iconSize = useIconStore(state => state.iconSize)
   const loading = useIconStore(state => state.loading)
   const error = useIconStore(state => state.error)
@@ -77,7 +80,18 @@ function DrawerContents({
     <div className="flex min-h-0 flex-1 py-3">
       <nav
         aria-label={translate('字母索引')}
-        className="grid shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(1.25rem,1fr))] overflow-y-auto overscroll-contain border-r border-border/60 px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(1.25rem,1fr))]"
+        onWheel={event => {
+          if (event.deltaY === 0) return
+          const next = getAdjacentPopulatedDrawerGroup(
+            groups,
+            currentRef.current ?? current,
+            event.deltaY > 0 ? 1 : -1
+          )
+          if (!next) return
+          event.preventDefault()
+          jump(next)
+        }}
+        className="grid min-h-0 shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(0,1fr))] border-r border-border/60 px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(0,1fr))]"
       >
         {groups.map(({ letter, items }) => {
           const label = translate('跳转到 {letter}', { letter: groupLabel(letter) })
@@ -183,9 +197,9 @@ export function LaunchpadDrawer({ onClose }: { onClose: () => void }) {
         if (event.target === event.currentTarget) onClose()
       }}
       onContextMenu={event => event.preventDefault()}
-      className="window-portal-overlay items-center justify-center bg-black/30 text-foreground open:flex"
+      className="window-portal-overlay launchpad-drawer-overlay launchpad-overlay-backdrop items-center justify-center text-foreground open:flex"
     >
-      <div className="launchpad-folder-panel launchpad-glass-panel-strong flex h-[94%] max-h-[48rem] w-[94%] max-w-4xl flex-col overflow-hidden rounded-2xl">
+      <div className="launchpad-folder-panel launchpad-glass-panel-strong launchpad-material-surface flex h-[94%] max-h-[48rem] w-[94%] max-w-4xl flex-col overflow-hidden rounded-2xl">
         <header className="flex shrink-0 items-center justify-between border-b border-border/60 py-2 pl-6 pr-3">
           <h2 id={titleId} className="text-base font-semibold">
             {translate('全部图标')}

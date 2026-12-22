@@ -67,6 +67,7 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   assert.deepEqual(optIns, [
     surfaceSelector,
     glassFolderSelector,
+    "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface",
     glassSearchSelector,
     glassSidebarSelector,
   ])
@@ -357,8 +358,35 @@ test('folder entry keeps moving artwork visible without changing the reserved gr
   const viewport = globals.nodes.find(node => node.selector === '.folder-modal-scroll')
   assert.equal(declaration(viewport, 'scrollbar-gutter')?.value, 'stable')
   assert.equal(
+    declaration(viewport, 'scrollbar-color')?.value,
+    'var(--native-scrollbar-thumb-rest) transparent'
+  )
+  const track = globals.nodes.find(
+    node => node.selector === '.folder-modal-scroll::-webkit-scrollbar-track'
+  )
+  assert.equal(declaration(track, 'background')?.value, 'transparent')
+  assert.equal(
     declaration(viewport, 'padding-right')?.value,
     'max(0px, calc(20px - var(--native-scrollbar-rail-size)))'
+  )
+})
+
+test('folder opening keeps its target corner radius resolvable by Motion projection', () => {
+  const source = readFileSync(
+    new URL('../components/icon-grid/views/FolderModalView.tsx', import.meta.url),
+    'utf8'
+  )
+  const radius = source.match(/borderRadius:\s*([\s\S]*?),\s*\n\s*}\}\s*\n\s*onPointerDown/)
+  assert.ok(radius)
+  assert.match(radius[1], /parseFloat\(\s*getComputedStyle\(document\.documentElement\)/)
+  assert.doesNotMatch(radius[1], /^scaledRadius\(/)
+  assert.match(
+    source,
+    /data-folder-motion=\{!isPresent \? 'closing' : settled \|\| reducedMotion \? 'open' : 'opening'\}/
+  )
+  assert.match(
+    source,
+    /className="launchpad-folder-shell[^\"]*overflow-hidden rounded-\[inherit\]"/
   )
 })
 
