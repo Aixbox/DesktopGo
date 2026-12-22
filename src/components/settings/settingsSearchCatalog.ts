@@ -101,6 +101,12 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         keywords: ['底栏', '任务栏', '停靠栏', 'dock'],
       },
       {
+        id: 'drawer-mode',
+        label: '抽屉模式',
+        englishLabel: 'Drawer mode',
+        keywords: ['字母索引', '全部图标', 'alphabetical', 'A-Z'],
+      },
+      {
         id: 'window-persistent',
         label: '窗口常驻',
         englishLabel: 'Keep window open',

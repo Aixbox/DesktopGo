@@ -7,6 +7,7 @@ import type { LaunchpadImportPlacementRequest } from '@/components/launchpad/use
 import { loadIconGrid, loadScrollableIconGrid } from '@/components/launchpad/launchpadGridChunks'
 import { Button } from '@/components/ui/button'
 import { RunningAppStatesContext, useRunningAppStates } from './useRunningAppStates'
+import { LaunchpadDrawer } from './LaunchpadDrawer'
 
 const ScrollableIconGrid = lazy(() =>
   loadScrollableIconGrid().then(module => ({ default: module.ScrollableIconGrid }))
@@ -14,6 +15,7 @@ const ScrollableIconGrid = lazy(() =>
 const IconGrid = lazy(() => loadIconGrid().then(module => ({ default: module.IconGrid })))
 
 interface LaunchpadIconAreaProps {
+  onCloseDrawer?: () => void
   onInitialGridReady?: () => void
   loading: boolean
   /** 图标库加载错误（icons 为空且出错时展示重试界面）。 */
@@ -40,6 +42,7 @@ interface LaunchpadIconAreaProps {
  * 启动台主区的内容状态机：加载中 / 加载失败重试 / 空态引导 / 滚动布局 / 分页布局。
  */
 export function LaunchpadIconArea({
+  onCloseDrawer,
   onInitialGridReady,
   loading,
   error,
@@ -201,6 +204,7 @@ export function LaunchpadIconArea({
   return (
     <RunningAppStatesContext.Provider value={runningAppStates}>
       {iconArea}
+      {onCloseDrawer && <LaunchpadDrawer onClose={onCloseDrawer} />}
     </RunningAppStatesContext.Provider>
   )
 }

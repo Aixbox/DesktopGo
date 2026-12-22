@@ -10,7 +10,7 @@ let aiOpen = false
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'lucide-react': Object.fromEntries(
-    ['AlignCenter', 'Bot', 'Minus', 'Pin', 'Wallpaper', 'X'].map(name => [name, name])
+    ['AlignCenter', 'Archive', 'Bot', 'Minus', 'Pin', 'Wallpaper', 'X'].map(name => [name, name])
   ),
   '@/lib/i18n': { translate: text => text },
   './LaunchpadUpdateButton': { LaunchpadUpdateButton: () => null },
@@ -33,13 +33,14 @@ runInNewContext(
   }
 )
 
-function buttons(tile, busy = false) {
+function buttons(tile, busy = false, onOpenDrawer) {
   const noop = () => {}
   const tree = exports.LaunchpadWindowControls({
     windowPersistentEnabled: true,
     alwaysOnTopEnabled: false,
     desktopTileEnabled: tile,
     desktopTileBusy: busy,
+    onOpenDrawer,
     onToggleAi: noop,
     onToggleAlwaysOnTop: noop,
     onToggleDesktopTile: noop,
@@ -58,6 +59,20 @@ function buttons(tile, busy = false) {
   visit(tree)
   return result
 }
+
+test('the optional drawer control opens once and suppresses background clicks', () => {
+  let opens = 0
+  let stopped = false
+  const isDrawer = button => button.props['aria-label'] === '打开抽屉'
+  assert.equal(buttons(false).find(isDrawer), undefined)
+  const control = buttons(false, false, () => opens++).find(isDrawer)
+  assert.equal(control.props.title, '打开抽屉')
+  assert.equal(control.props.type, 'button')
+  assert.equal(control.props.disabled, false)
+  control.props.onClick({ stopPropagation: () => (stopped = true) })
+  assert.equal(opens, 1)
+  assert.equal(stopped, true)
+})
 
 test('tile mode exposes exit and center controls and removes ordinary window actions', () => {
   const controls = buttons(true)

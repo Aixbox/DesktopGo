@@ -13,6 +13,7 @@ import { BookOpen } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { useIconStore } from '@/stores/iconStore'
+import { useDrawerMode } from '@/components/hidden-icons/useLaunchpadEntries'
 import { translate, useI18n } from '@/lib/i18n'
 import { DEFAULT_LAUNCHPAD_SHORTCUT, getSetting, setSetting } from '@/lib/settingsStore'
 import { getLaunchpadShortcutStatus, type LaunchpadShortcutStatus } from '@/lib/launchpadShortcut'
@@ -97,6 +98,8 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
     setIconOpacity,
     setDockEnabled,
   } = useIconStore()
+  const { value: drawerModeEnabled, setValue: setDrawerModeEnabled } = useDrawerMode()
+  const [savingDrawerMode, setSavingDrawerMode] = useState(false)
   const [windowPersistentEnabled, setWindowPersistentEnabled] = useState(false)
   const { desktopTileEnabled, desktopTileBusy, setDesktopTileMode } = useDesktopTileMode()
   const [launchOnStartupEnabled, setLaunchOnStartupEnabled] = useState(true)
@@ -209,6 +212,18 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
 
   const handleDockEnabled = (value: boolean) => {
     setDockEnabled(value)
+  }
+
+  const handleDrawerMode = async (value: boolean) => {
+    setSavingDrawerMode(true)
+    try {
+      await setSetting('drawerModeEnabled', value)
+      setDrawerModeEnabled(value)
+    } catch {
+      toast.error(translate('设置保存失败，请稍后重试。'))
+    } finally {
+      setSavingDrawerMode(false)
+    }
   }
 
   const handleWindowPersistent = (value: boolean) => {
@@ -609,6 +624,14 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
             }
             checked={dockEnabled}
             onChange={handleDockEnabled}
+          />
+          <ToggleRow
+            settingId="drawer-mode"
+            title={translate('抽屉模式')}
+            description={translate('在启动台显示抽屉入口，按字母顺序浏览所有可见图标。')}
+            checked={drawerModeEnabled ?? false}
+            disabled={drawerModeEnabled === undefined || savingDrawerMode}
+            onChange={handleDrawerMode}
           />
         </SettingGroup>
       </section>

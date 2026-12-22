@@ -72,6 +72,7 @@ type SettingKey =
   | 'windowStyle'
   | 'language'
   | 'dockEnabled'
+  | 'drawerModeEnabled'
   | 'windowPersistent'
   | 'desktopTileEnabled'
   | 'launchOnStartup'
@@ -113,6 +114,7 @@ export type SettingValueMap = {
   windowStyle: WindowStyle
   language: AppLanguage
   dockEnabled: boolean
+  drawerModeEnabled: boolean
   windowPersistent: boolean
   desktopTileEnabled: boolean
   launchOnStartup: boolean
@@ -130,7 +132,7 @@ export type SettingValueMap = {
   importedFilesDirectory: string
 }
 
-const SETTINGS_STORE_VERSION = 19
+const SETTINGS_STORE_VERSION = 20
 const SETTINGS_VERSION_KEY = 'settingsVersion'
 const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'onboardingPending',
@@ -153,6 +155,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'windowStyle',
   'language',
   'dockEnabled',
+  'drawerModeEnabled',
   'windowPersistent',
   'desktopTileEnabled',
   'launchOnStartup',
@@ -191,6 +194,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   windowStyle: 'default',
   language: 'zh',
   dockEnabled: true,
+  drawerModeEnabled: false,
   windowPersistent: true,
   desktopTileEnabled: false,
   launchOnStartup: true,
@@ -285,6 +289,7 @@ const validators: {
   windowStyle: isWindowStyle,
   language: isAppLanguage,
   dockEnabled: isDockEnabled,
+  drawerModeEnabled: (value): value is boolean => typeof value === 'boolean',
   windowPersistent: isWindowPersistent,
   desktopTileEnabled: isDesktopTileEnabled,
   launchOnStartup: isLaunchOnStartup,

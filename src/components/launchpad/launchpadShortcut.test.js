@@ -244,6 +244,9 @@ function renderSettings(modules) {
   Object.assign(modules, {
     react: hooks.react,
     '@/components/ui/toast': { useToast: () => toast },
+    '@/components/hidden-icons/useLaunchpadEntries': {
+      useDrawerMode: () => ({ value: false, setValue() {} }),
+    },
     './shortcut': modules['@/components/settings/shortcut'],
     '@/lib/launchpadOpenFocus': { DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET: 'launchpad' },
     '@/lib/utils': { cn: () => '' },

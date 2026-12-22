@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AlignCenter, Bot, Minus, Pin, Wallpaper, X } from 'lucide-react'
+import { AlignCenter, Archive, Bot, Minus, Pin, Wallpaper, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { LaunchpadUpdateButton } from './LaunchpadUpdateButton'
 import { useAiWindowOpen } from './useAiWindowOpen'
@@ -67,6 +67,7 @@ interface LaunchpadWindowControlsProps {
   alwaysOnTopEnabled: boolean
   desktopTileEnabled: boolean
   desktopTileBusy: boolean
+  onOpenDrawer?: () => void
   onToggleAi: () => void
   onToggleAlwaysOnTop: () => void
   onToggleDesktopTile: () => void
@@ -80,6 +81,7 @@ export function LaunchpadWindowControls({
   alwaysOnTopEnabled,
   desktopTileEnabled,
   desktopTileBusy,
+  onOpenDrawer,
   onToggleAi,
   onToggleAlwaysOnTop,
   onToggleDesktopTile,
@@ -96,6 +98,11 @@ export function LaunchpadWindowControls({
     >
       <LaunchpadUpdateButton />
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
+        {onOpenDrawer && (
+          <WindowControlButton label={translate('打开抽屉')} onClick={onOpenDrawer}>
+            <Archive className="size-4" aria-hidden="true" />
+          </WindowControlButton>
+        )}
         <WindowControlButton
           label={desktopTileEnabled ? translate('退出桌面磁贴模式') : translate('开启桌面磁贴模式')}
           active={desktopTileEnabled}

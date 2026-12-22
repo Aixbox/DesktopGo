@@ -33,6 +33,7 @@ import { RunningAppIndicator } from './launchpad/RunningAppIndicator'
 import { useRunningAppState } from './launchpad/useRunningAppStates'
 
 interface IconProps {
+  displayName?: string
   artworkLayoutId?: string
   artworkCrossfade?: boolean
   gridTile?: IconGridTileConfig
@@ -48,6 +49,7 @@ interface IconProps {
 }
 
 export const Icon = memo(function Icon({
+  displayName: suppliedName,
   artworkLayoutId,
   artworkCrossfade,
   gridTile,
@@ -70,7 +72,7 @@ export const Icon = memo(function Icon({
   const config = ICON_SIZE_CONFIG[iconSize]
   const tileHeight = getIconGridRowHeight(iconSize, titleLineCount)
   const isSingleLineTitle = titleLineCount === 'one'
-  const displayName = customName ?? icon.name
+  const displayName = suppliedName ?? customName ?? icon.name
   const reducedMotion = useReducedMotion() ?? false
   const folderTransition = artworkLayoutId
     ? reducedMotion

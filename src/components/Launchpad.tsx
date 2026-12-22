@@ -96,7 +96,12 @@ export function Launchpad() {
     editRequestedIcon,
     clearIconEditRequest,
   } = useIconStore()
-  const { entries, appearance, pending: entryPending } = useLaunchpadEntries(icons, language)
+  const {
+    entries,
+    appearance,
+    drawerModeEnabled,
+    pending: entryPending,
+  } = useLaunchpadEntries(icons, language)
   const editingHiddenEntry = Boolean(editRequestedIcon?.hiddenEntry)
 
   const invalidIconIds = useMemo(() => new Set(Object.keys(invalidIcons)), [invalidIcons])
@@ -171,8 +176,9 @@ export function Launchpad() {
     setIsSearchPanelOpen(true)
   }, [])
   const [isQuickImportOpen, setIsQuickImportOpen] = useState(openImportOnReplacement)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const iconImport = useLaunchpadIconImportController({
-    dropEnabled: !onboarding && !isQuickImportOpen && !editingHiddenEntry,
+    dropEnabled: !onboarding && !isQuickImportOpen && !editingHiddenEntry && !drawerOpen,
     icons,
     fetchIcons,
     customNames,
@@ -203,6 +209,7 @@ export function Launchpad() {
   }, [setLayoutResetToken])
   const closeSearchAndSelection = useCallback(() => {
     clearSelection()
+    setDrawerOpen(false)
     setIsSearchPanelOpen(false)
     setIsFilterMenuOpen(false)
   }, [clearSelection])
@@ -245,6 +252,7 @@ export function Launchpad() {
   } = useLayoutRequests(
     Boolean(onboarding) ||
       isLayoutLibraryOpen ||
+      drawerOpen ||
       selectionMode ||
       loading ||
       isImportingDrop ||
@@ -254,6 +262,25 @@ export function Launchpad() {
     closeSearchAndSelection
   )
   const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
+  const drawerAvailable =
+    drawerModeEnabled &&
+    !onboarding &&
+    !selectionMode &&
+    !layoutLocked &&
+    !layoutNameDialog &&
+    !isQuickImportOpen &&
+    !addIconDialogOpen &&
+    !isImportingDrop &&
+    !iconImport.isExternalDragActive &&
+    !iconImport.pendingDropDrafts.length
+  if (drawerOpen && !drawerAvailable) setDrawerOpen(false)
+  const openDrawer = () => {
+    if (document.querySelector('[data-icon-dragging="true"], [data-folder-modal="true"]')) return
+    setIsSearchPanelOpen(false)
+    setIsFilterMenuOpen(false)
+    setDrawerOpen(true)
+  }
+  const closeDrawer = useCallback(() => setDrawerOpen(false), [])
   const previewLayout = aiPreview?.layout ?? layoutLibrary.previewLayout
   const [layoutDrawerCollapsed, setLayoutDrawerCollapsed] = useState(false)
   const windowController = useLaunchpadWindowController({
@@ -323,7 +350,7 @@ export function Launchpad() {
     setSelectedIconKeys,
     clearSelection,
     enterSelectionMode: handleEnterSelectionMode,
-    isInteractionLocked: layoutLocked,
+    isInteractionLocked: layoutLocked || drawerOpen,
     hasSearchKeyword,
     isSearchPanelOpen: isSearchPanelVisible,
     closeSearchPanel: () => setIsSearchPanelOpen(false),
@@ -541,6 +568,7 @@ export function Launchpad() {
   useEffect(() => {
     const handlePageEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (drawerOpen) return
       if (onboarding) {
         requestCloseLaunchpad()
         return
@@ -581,6 +609,7 @@ export function Launchpad() {
     aiPreview,
     cancelLayoutPreview,
     dismissAiPreview,
+    drawerOpen,
     hasSearchKeyword,
     isLayoutLibraryOpen,
     isSearchPanelVisible,
@@ -651,6 +680,7 @@ export function Launchpad() {
           onClick={handleBackgroundClick}
         >
           <LaunchpadWindowControls
+            onOpenDrawer={drawerAvailable ? openDrawer : undefined}
             windowPersistentEnabled={windowPersistentEnabled}
             alwaysOnTopEnabled={mainWindowAlwaysOnTopEnabled}
             desktopTileEnabled={desktopTileEnabled}
@@ -825,6 +855,7 @@ export function Launchpad() {
 
               <LaunchpadIconArea
                 key={aiPreview?.key}
+                onCloseDrawer={drawerOpen ? closeDrawer : undefined}
                 onInitialGridReady={windowController.onInitialGridReady}
                 loading={(loading || entryPending) && !previewLayout}
                 error={iconLoadError}

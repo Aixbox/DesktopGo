@@ -122,6 +122,33 @@ test('removing and re-adding the hidden entry preserves its independent appearan
   assert.equal(await repaired.getSetting('showHiddenIconsEntry'), true)
 })
 
+test('drawer mode defaults off on upgrade, persists and repairs invalid values', async () => {
+  const saved = new Map([
+    ['settingsVersion', 19],
+    ['dockEnabled', false],
+    ['launchpadGridViewMode', 'scroll'],
+  ])
+  globalThis[storeKey] = {
+    get: key => saved.get(key),
+    set: (key, value) => saved.set(key, value),
+    keys: () => [...saved.keys()],
+  }
+  const settings = await import('./settingsStore.ts?drawer-upgrade')
+  assert.equal(await settings.getSetting('drawerModeEnabled'), false)
+  assert.equal(saved.get('drawerModeEnabled'), false)
+  assert.equal(saved.get('dockEnabled'), false)
+  assert.equal(saved.get('launchpadGridViewMode'), 'scroll')
+
+  await settings.setSetting('drawerModeEnabled', true)
+  const reopened = await import('./settingsStore.ts?drawer-reopen')
+  assert.equal(await reopened.getSetting('drawerModeEnabled'), true)
+  saved.set('drawerModeEnabled', 'true')
+  assert.equal(await reopened.getSetting('drawerModeEnabled'), false)
+  const repaired = await import('./settingsStore.ts?drawer-repair')
+  assert.equal(await repaired.getSetting('drawerModeEnabled'), false)
+  assert.equal(saved.get('drawerModeEnabled'), false)
+})
+
 test('folder material migrates, persists and restores through saved appearance', async () => {
   const saved = new Map([
     ['settingsVersion', 15],
@@ -143,7 +170,7 @@ test('folder material migrates, persists and restores through saved appearance',
   const { getSavedAppearance } = await import('./appearance.ts')
   assert.equal(await settings.getSetting('folderMaterial'), 'glass')
   assert.equal(saved.get('folderMaterial'), 'glass')
-  assert.equal(saved.get('settingsVersion'), 19)
+  assert.equal(saved.get('settingsVersion'), 20)
   assert.equal(await settings.getSetting('moveDroppedFiles'), false)
   assert.equal(await settings.getSetting('hideOnIconDragOut'), false)
   assert.equal(await settings.getSetting('windowMode'), 'large')

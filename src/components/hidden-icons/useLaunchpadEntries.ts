@@ -5,7 +5,9 @@ import { withHiddenEntry } from '@/lib/hiddenIcons'
 import { useToast } from '../ui/toast'
 import type { DesktopIcon, AppLanguage } from '@/types'
 
-function useEntrySetting<K extends 'showHiddenIconsEntry' | 'hiddenIconsEntryAppearance'>(key: K) {
+type EntrySetting = 'showHiddenIconsEntry' | 'hiddenIconsEntryAppearance' | 'drawerModeEnabled'
+
+function useEntrySetting<K extends EntrySetting>(key: K) {
   const [value, setValue] = useState<SettingValueMap[K]>()
   const [failed, setFailed] = useState(false)
   const toast = useToast()
@@ -38,8 +40,13 @@ export function useHiddenEntryVisibility() {
   return useEntrySetting('showHiddenIconsEntry')
 }
 
+export function useDrawerMode() {
+  return useEntrySetting('drawerModeEnabled')
+}
+
 export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage) {
   const { value: enabled, pending } = useHiddenEntryVisibility()
+  const { value: drawerModeEnabled = false } = useDrawerMode()
   const { value: appearance, pending: loadingAppearance } = useEntrySetting(
     'hiddenIconsEntryAppearance'
   )
@@ -52,6 +59,7 @@ export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage)
   )
   return {
     entries,
+    drawerModeEnabled,
     appearance: appearance ?? {},
     pending: pending || (!!enabled && loadingAppearance),
   }

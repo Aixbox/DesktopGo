@@ -1,4 +1,14 @@
 export const EN_LAYOUT_LIBRARY_MESSAGES: Record<string, string> = {
+  抽屉模式: 'Drawer mode',
+  '在启动台显示抽屉入口，按字母顺序浏览所有可见图标。':
+    'Show the drawer button on the launchpad to browse all visible icons alphabetically.',
+  打开抽屉: 'Open drawer',
+  关闭抽屉: 'Close drawer',
+  全部图标: 'All icons',
+  字母索引: 'Alphabetical index',
+  '跳转到 {letter}': 'Jump to {letter}',
+  '其他文字、数字和符号': 'Other scripts, numbers and symbols',
+  暂无可见图标: 'No visible icons',
   布局: 'Layout',
   布局库: 'Layout library',
   布局名称: 'Layout name',
