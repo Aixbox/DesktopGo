@@ -23,7 +23,7 @@ export const FOLDER_MODAL_TRANSITION_EASING = [0.22, 1, 0.36, 1] as const
 // close to the ColorOS folder-open baseline rather than a fast modal tween.
 export const FOLDER_SHARED_LAYOUT_TRANSITION = {
   type: 'spring',
-  duration: 0.6,
+  duration: 0.5,
   bounce: 0.08,
 } as const
 export const FOLDER_SURFACE_CLASS =

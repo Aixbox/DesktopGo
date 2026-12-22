@@ -530,7 +530,7 @@ test('the title moves by position while the close control flies to its own desti
   assert.equal(title.props.layoutCrossfade, true)
   assert.equal(title.props.transition, visualPolicy.FOLDER_SHARED_LAYOUT_TRANSITION)
   assert.equal(title.props.transition.type, 'spring')
-  assert.equal(title.props.transition.duration, 0.6)
+  assert.equal(title.props.transition.duration, 0.5)
   assert.equal(title.props.transition.bounce, 0.08)
   assert.equal(title.props.transition.stiffness, undefined)
   assert.match(title.props.className, /w-\[240px\]/)
