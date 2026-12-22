@@ -199,25 +199,31 @@ export function LaunchpadDrawer({ onClose }: { onClose: () => void }) {
       onContextMenu={event => event.preventDefault()}
       className="window-portal-overlay launchpad-drawer-overlay launchpad-overlay-backdrop items-center justify-center text-foreground open:flex"
     >
-      <div className="launchpad-folder-panel launchpad-glass-panel-strong launchpad-material-surface flex h-[94%] max-h-[48rem] w-[94%] max-w-4xl flex-col overflow-hidden rounded-2xl">
-        <header className="flex shrink-0 items-center justify-between border-b border-border/60 py-2 pl-6 pr-3">
-          <h2 id={titleId} className="text-base font-semibold">
-            {translate('全部图标')}
-          </h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={translate('关闭抽屉')}
-            title={translate('关闭抽屉')}
-            onClick={onClose}
-          >
-            <X aria-hidden="true" />
-          </Button>
-        </header>
-        <Suspense fallback={<p className="p-6 text-sm">{translate('图标库加载中...')}</p>}>
-          <DrawerContents groups={groups} onActivate={activate} />
-        </Suspense>
+      <div className="launchpad-folder-panel relative h-[94%] max-h-[48rem] w-[94%] max-w-4xl overflow-hidden rounded-2xl">
+        <div
+          aria-hidden="true"
+          className="launchpad-glass-panel-strong launchpad-material-surface pointer-events-none absolute inset-0 rounded-[inherit]"
+        />
+        <div className="relative z-10 flex h-full min-h-0 flex-col">
+          <header className="flex shrink-0 items-center justify-between border-b border-border/60 py-2 pl-6 pr-3">
+            <h2 id={titleId} className="text-base font-semibold">
+              {translate('全部图标')}
+            </h2>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={translate('关闭抽屉')}
+              title={translate('关闭抽屉')}
+              onClick={onClose}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </header>
+          <Suspense fallback={<p className="p-6 text-sm">{translate('图标库加载中...')}</p>}>
+            <DrawerContents groups={groups} onActivate={activate} />
+          </Suspense>
+        </div>
       </div>
     </dialog>
   )

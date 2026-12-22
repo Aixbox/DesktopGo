@@ -53,11 +53,6 @@
   backdrop-filter: var(--tw-backdrop-blur, blur(16px)) !important;
 }
 
-[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface {
-  -webkit-backdrop-filter: blur(18px) saturate(142%) !important;
-  backdrop-filter: blur(18px) saturate(142%) !important;
-}
-
 [data-folder-material='glass'] .launchpad-search-bar {
   background-color: color-mix(in srgb, var(--background) 64%, transparent);
 }
@@ -100,7 +95,7 @@
     background: var(--background);
   }
 
-  [data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface {
+  [data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface {
     background: var(--background);
   }
 }
@@ -109,7 +104,7 @@
   [data-folder-material='glass'] [data-folder-tile-material],
   [data-folder-material='glass'] .launchpad-search-bar,
   [data-folder-material='glass'] .scroll-grid-sidebar,
-  [data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface,
+  [data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface,
   [data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface) {
     background: color-mix(in srgb, var(--background) 88%, var(--foreground) 12%) !important;
     filter: none;
@@ -127,7 +122,7 @@
   [data-folder-material='glass'] [data-folder-tile-material],
   [data-folder-material='glass'] .launchpad-search-bar,
   [data-folder-material='glass'] .scroll-grid-sidebar,
-  [data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface,
+  [data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface,
   [data-folder-material='coloros'] :is(.folder-icon-surface, .launchpad-material-surface) {
     background: Canvas !important;
     border-color: CanvasText !important;

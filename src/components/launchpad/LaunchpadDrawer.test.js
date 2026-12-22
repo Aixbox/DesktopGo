@@ -149,13 +149,17 @@ test('drawer uses shared folder blur rules with reduced-transparency fallbacks',
   const { byType } = renderDrawer()
   const dialog = byType('dialog')[0]
   const panel = byType('div').find(node => node.className?.includes('launchpad-folder-panel'))
-  const backdrop = drawerStyles.nodes.find(
-    node => node.selector === 'dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop'
+  const materialNode = byType('div').find(node =>
+    node.className?.includes('launchpad-material-surface')
   )
-  const material = folderMaterialStyles.nodes.find(
+  const content = byType('div').find(node => node.className?.includes('relative z-10'))
+  const backdrop = drawerStyles.nodes.find(
     node =>
-      node.selector ===
-      "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface"
+      node.selectors?.includes('dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop') &&
+      node.nodes?.some(child => child.prop === 'backdrop-filter')
+  )
+  const strongPanel = drawerStyles.nodes.find(
+    node => node.selector === '.launchpad-glass-panel-strong'
   )
   const reduced = drawerStyles.nodes.find(
     node => node.params === '(prefers-reduced-transparency: reduce)'
@@ -164,11 +168,50 @@ test('drawer uses shared folder blur rules with reduced-transparency fallbacks',
   const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)?.value
 
   assert.match(dialog.className, /launchpad-overlay-backdrop/)
-  assert.match(panel.className, /launchpad-material-surface/)
-  assert.match(declaration(backdrop, 'backdrop-filter'), /blur\(var\(--folder-backdrop-blur\)\)/)
-  assert.match(declaration(material, 'backdrop-filter'), /blur\(18px\)/)
-  assert.ok(reduced.nodes.some(node => node.selector.includes('dialog.launchpad-drawer-overlay')))
-  assert.ok(forced.nodes.some(node => node.selector.includes('dialog.launchpad-drawer-overlay')))
+  assert.match(panel.className, /launchpad-folder-panel/)
+  assert.equal(materialNode['aria-hidden'], 'true')
+  assert.match(materialNode.className, /launchpad-glass-panel-strong/)
+  assert.match(materialNode.className, /absolute inset-0/)
+  assert.match(materialNode.className, /rounded-\[inherit\]/)
+  assert.match(content.className, /relative z-10/)
+  assert.ok(byType('div').indexOf(materialNode) < byType('div').indexOf(content))
+  assert.match(
+    declaration(backdrop, 'backdrop-filter'),
+    /blur\(var\(--folder-backdrop-blur(?:, 0px)?\)\)/
+  )
+  assert.match(
+    declaration(backdrop, 'backdrop-filter'),
+    /saturate\(var\(--folder-backdrop-saturation, 100%\)\)/
+  )
+  assert.equal(
+    declaration(backdrop, 'backdrop-filter'),
+    declaration(backdrop, '-webkit-backdrop-filter')
+  )
+  assert.doesNotMatch(panel.className, /launchpad-glass-panel|launchpad-material-surface/)
+  for (const property of [
+    'background',
+    'border',
+    'box-shadow',
+    'backdrop-filter',
+    '-webkit-backdrop-filter',
+  ]) {
+    assert.ok(declaration(strongPanel, property), `${property} belongs to the shared material tool`)
+  }
+  assert.equal(
+    folderMaterialStyles.nodes.some(
+      node =>
+        node.selector ===
+        "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface"
+    ),
+    false
+  )
+  const defaults = drawerStyles.nodes.find(
+    node => node.selector === 'dialog.launchpad-drawer-overlay'
+  )
+  assert.equal(declaration(defaults, '--folder-backdrop-blur'), '18px')
+  assert.equal(declaration(defaults, '--folder-backdrop-saturation'), '135%')
+  assert.ok(reduced.nodes.some(node => node.selector.includes('launchpad-overlay-backdrop')))
+  assert.ok(forced.nodes.some(node => node.selector.includes('launchpad-overlay-backdrop')))
 })
 
 test('index wheel moves to populated groups without scrolling the index itself', () => {

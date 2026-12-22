@@ -14,6 +14,8 @@ const surfaceSelector =
 const glassSearchSelector = "[data-folder-material='glass'] .launchpad-search-bar"
 const glassSidebarSelector = "[data-folder-material='glass'] .scroll-grid-sidebar"
 const glassFolderSelector = "[data-folder-material='glass'] [data-folder-tile-material]"
+const drawerMaterialSelector =
+  "[data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface"
 const surface = material.nodes.find(node => node.selector === surfaceSelector)
 const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)
 
@@ -67,10 +69,39 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   assert.deepEqual(optIns, [
     surfaceSelector,
     glassFolderSelector,
-    "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface",
     glassSearchSelector,
     glassSidebarSelector,
   ])
+})
+
+test('folder modal and drawer use the same material shell classes and keep geometry outside the material layer', () => {
+  const folder = readFileSync(
+    new URL('../components/icon-grid/views/FolderModalView.tsx', import.meta.url),
+    'utf8'
+  )
+  const drawer = readFileSync(
+    new URL('../components/launchpad/LaunchpadDrawer.tsx', import.meta.url),
+    'utf8'
+  )
+  const materialClasses = 'launchpad-glass-panel-strong launchpad-material-surface'
+  assert.match(folder, new RegExp(`${materialClasses} absolute inset-0 rounded-\\[inherit\\]`))
+  assert.match(
+    drawer,
+    new RegExp(`${materialClasses} pointer-events-none absolute inset-0 rounded-\\[inherit\\]`)
+  )
+  assert.match(drawer, /className="relative z-10 flex h-full min-h-0 flex-col"/)
+  assert.doesNotMatch(drawer, /launchpad-folder-panel launchpad-glass-panel-strong/)
+  const panel = globals.nodes.find(node => node.selector === '.launchpad-glass-panel-strong')
+  for (const property of ['background', 'border', 'box-shadow', 'backdrop-filter']) {
+    assert.ok(declaration(panel, property), `${property} must stay on the shared material class`)
+  }
+  for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colors: active)']) {
+    const media = material.nodes.find(node => node.type === 'atrule' && node.params === condition)
+    const accessible = media.nodes.find(node => node.selectors?.includes(drawerMaterialSelector))
+    assert.ok(accessible, `${condition} must cover the drawer material layer`)
+    assert.equal(declaration(accessible, 'backdrop-filter')?.value, 'none')
+    assert.equal(declaration(accessible, '-webkit-backdrop-filter')?.value, 'none')
+  }
 })
 
 test('default folder glass uses the same blur utility on the tile and its return surface', () => {
