@@ -1357,6 +1357,17 @@ body:focus-visible {
   -webkit-backdrop-filter: blur(18px) saturate(142%);
 }
 
+.launchpad-drawer-scroll {
+  --native-scrollbar-thumb-inset: 0.35rem;
+  --native-scrollbar-track: color-mix(in oklch, var(--background) 24%, transparent);
+  scrollbar-color: var(--native-scrollbar-thumb-rest) var(--native-scrollbar-track);
+}
+
+.launchpad-drawer-scroll::-webkit-scrollbar-track {
+  background: var(--native-scrollbar-track);
+  border-radius: 999px;
+}
+
 /*
  * 搜索结果区的可用高度：#root 可视高度（100vh 扣除四周窗口阴影留白）减去
  * 面板顶距（4.6rem）、来源标签头部行（57px = py-2 + h-10 + 边框）与底部留白
@@ -1580,6 +1591,10 @@ body:focus-visible {
 
   .native-scroll-area {
     scrollbar-color: ButtonText Canvas;
+  }
+
+  .launchpad-drawer-scroll {
+    --native-scrollbar-track: Canvas;
   }
 
   .native-scroll-area::-webkit-scrollbar-thumb {
