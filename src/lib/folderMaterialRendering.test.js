@@ -69,6 +69,7 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   assert.deepEqual(optIns, [
     surfaceSelector,
     glassFolderSelector,
+    drawerMaterialSelector,
     glassSearchSelector,
     glassSidebarSelector,
   ])
@@ -101,6 +102,19 @@ test('folder modal and drawer use the same material shell classes and keep geome
     assert.ok(accessible, `${condition} must cover the drawer material layer`)
     assert.equal(declaration(accessible, 'backdrop-filter')?.value, 'none')
     assert.equal(declaration(accessible, '-webkit-backdrop-filter')?.value, 'none')
+  }
+})
+
+test('glass folder material restores blur below the launchpad compatibility reset', () => {
+  const glassPanel = material.nodes.find(
+    node =>
+      node.selector ===
+      "[data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface"
+  )
+  assert.ok(glassPanel)
+  for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
+    assert.equal(declaration(glassPanel, property)?.value, 'blur(18px) saturate(142%)')
+    assert.equal(declaration(glassPanel, property)?.important, true)
   }
 })
 

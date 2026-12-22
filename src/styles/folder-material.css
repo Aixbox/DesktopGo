@@ -53,6 +53,13 @@
   backdrop-filter: var(--tw-backdrop-blur, blur(16px)) !important;
 }
 
+/* The launchpad compatibility reset disables backdrop filters below .launchpad-bg.
+ * Restore the shared folder surface here so its live blur matches the drawer surface. */
+[data-folder-material='glass'] .launchpad-folder-panel .launchpad-material-surface {
+  -webkit-backdrop-filter: blur(18px) saturate(142%) !important;
+  backdrop-filter: blur(18px) saturate(142%) !important;
+}
+
 [data-folder-material='glass'] .launchpad-search-bar {
   background-color: color-mix(in srgb, var(--background) 64%, transparent);
 }
