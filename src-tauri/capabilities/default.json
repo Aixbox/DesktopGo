@@ -4,6 +4,7 @@
   "description": "Capability for the main window",
   "windows": [
     "main",
+    "file-dialog-search",
     "ai",
     "settings",
     "wallpaper-viewer"

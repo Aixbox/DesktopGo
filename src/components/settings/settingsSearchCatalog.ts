@@ -143,6 +143,12 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         keywords: ['登录', '自动启动', 'Windows', 'startup'],
       },
       {
+        id: 'file-dialog-search',
+        label: '标准文件对话框伴随搜索',
+        englishLabel: 'File dialog companion search',
+        keywords: ['另存为', '选择文件夹', '打开文件', 'file dialog', 'companion'],
+      },
+      {
         id: 'launchpad-shortcut',
         label: '打开启动台快捷键',
         englishLabel: 'Launchpad shortcut',
