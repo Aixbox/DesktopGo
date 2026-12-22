@@ -1,8 +1,8 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
+import { storePath } from './storePath'
 
-const STORE_PATH = import.meta.env.DEV ? 'dev/customNames.json' : 'customNames.json'
 const KEY = 'customNames'
-const store = new LazyStore(STORE_PATH)
+const store = new LazyStore(storePath('customNames.json'))
 
 export async function loadCustomNames(): Promise<Record<string, string>> {
   try {

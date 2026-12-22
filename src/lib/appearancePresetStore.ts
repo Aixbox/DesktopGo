@@ -3,9 +3,12 @@ import { getSavedAppearance, loadBackgroundOriginal } from './appearance'
 import { isLaunchpadBackgroundDataUri } from './appearancePolicy'
 import { isAppearanceProfile, matchesAppearance, type AppearanceProfile } from './appearancePresets'
 import { getSetting, saveSettings, setSetting } from './settingsStore'
+import { storePath } from './storePath'
 
-const path = import.meta.env.DEV ? 'dev/originalAppearance.json' : 'originalAppearance.json'
-const originalStore = new LazyStore(path, { defaults: {}, autoSave: false })
+const originalStore = new LazyStore(storePath('originalAppearance.json'), {
+  defaults: {},
+  autoSave: false,
+})
 let originalRequest: Promise<AppearanceProfile> | undefined
 
 export async function loadAppearanceProfile(): Promise<AppearanceProfile> {

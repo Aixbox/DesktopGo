@@ -1,4 +1,15 @@
-// The installer, Run entry and CLI directory all use Tauri's productName.
+const DEV_PRODUCT: &str = "DesktopGo Dev";
+
+// The single-instance plugin reads the identifier before setup. The CLI uses the
+// package name for both its install directory and its pipe discovery file.
+pub(crate) fn configure_context(context: &mut tauri::Context<tauri::Wry>) {
+    if cfg!(debug_assertions) {
+        context.config_mut().identifier.push_str(".dev");
+        context.config_mut().product_name = Some(DEV_PRODUCT.into());
+        context.package_info_mut().name = DEV_PRODUCT.into();
+    }
+}
+
 pub(crate) struct Edition {
     pub shortcut: &'static str,
     pub cli: &'static str,
@@ -6,6 +17,10 @@ pub(crate) struct Edition {
 
 pub(crate) fn for_product(product: &str) -> Edition {
     match product {
+        DEV_PRODUCT => Edition {
+            shortcut: "Ctrl+Shift+Space",
+            cli: "desktopgo-dev-cli",
+        },
         "DesktopGo Test" => Edition {
             shortcut: "Ctrl+Alt+Space",
             cli: "desktopgo-test-cli",
@@ -14,5 +29,27 @@ pub(crate) fn for_product(product: &str) -> Edition {
             shortcut: "Ctrl+Space",
             cli: "desktopgo-cli",
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_scopes_single_instance_and_cli_before_plugin_setup() {
+        let mut context = tauri::generate_context!();
+        configure_context(&mut context);
+        let config = context.config();
+        let product = &context.package_info().name;
+        assert_eq!(config.product_name.as_ref(), Some(product));
+        if cfg!(debug_assertions) {
+            assert_eq!(config.identifier, "com.aixbox.desktopgo.dev");
+            assert_eq!(product, "DesktopGo Dev");
+            assert_eq!(for_product(product).cli, "desktopgo-dev-cli");
+        } else {
+            assert_eq!(config.identifier, "com.aixbox.desktopgo");
+            assert_eq!(product, "DesktopGo");
+        }
     }
 }

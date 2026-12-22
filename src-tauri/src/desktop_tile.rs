@@ -3,7 +3,6 @@
 use std::sync::atomic::Ordering;
 
 use tauri::{Emitter, Manager, WebviewWindow};
-use tauri_plugin_store::StoreExt;
 
 #[cfg(windows)]
 mod host;
@@ -20,7 +19,7 @@ const CHANGED_EVENT: &str = "desktopgo://desktop-tile-changed";
 
 #[cfg(windows)]
 fn read_saved_enabled(app: &tauri::AppHandle) -> bool {
-    app.store(crate::storage_profile::settings_store_path())
+    crate::storage_profile::settings_store(app)
         .ok()
         .and_then(|store| store.get(SETTING_KEY))
         .and_then(|value| value.as_bool())
@@ -28,8 +27,7 @@ fn read_saved_enabled(app: &tauri::AppHandle) -> bool {
 }
 
 fn persist_enabled(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let store = app
-        .store(crate::storage_profile::settings_store_path())
+    let store = crate::storage_profile::settings_store(app)
         .map_err(|error| format!("Failed to open desktop tile setting: {error}"))?;
     let previous = store.get(SETTING_KEY);
     store.set(SETTING_KEY, enabled);

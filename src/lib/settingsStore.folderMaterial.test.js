@@ -12,7 +12,11 @@ const hooks = registerHooks({
     if (specifier === '@tauri-apps/plugin-store') {
       return {
         url: moduleUrl(`export class LazyStore {
-          constructor() { return globalThis[Symbol.for('desktopgo.folder-material-test-store')] }
+          constructor(path) {
+            const storage = globalThis[Symbol.for('desktopgo.folder-material-test-store')]
+            storage.path = path
+            return storage
+          }
         }`),
         shortCircuit: true,
       }
@@ -27,7 +31,7 @@ const hooks = registerHooks({
   },
   load(url, context, nextLoad) {
     if (url.startsWith(new URL('./settingsStore.ts', import.meta.url).href)) {
-      const source = readFileSync(new URL(url), 'utf8').replace('import.meta.env.DEV', 'false')
+      const source = readFileSync(new URL(url), 'utf8')
       return {
         format: 'module',
         source: ts.transpileModule(source, {
@@ -45,7 +49,7 @@ after(() => {
   delete globalThis[storeKey]
 })
 
-test('first launch and reset use the shortcut from the current installer', async t => {
+test('first launch and reset use the current edition shortcut and store', async t => {
   const saved = new Map()
   globalThis[storeKey] = {
     get: key => saved.get(key),
@@ -53,10 +57,15 @@ test('first launch and reset use the shortcut from the current installer', async
     keys: () => [...saved.keys()],
   }
   t.after(() => delete globalThis.window)
-  for (const shortcut of ['Ctrl+Space', 'Ctrl+Alt+Space']) {
+  for (const [shortcut, storeDir] of [
+    ['Ctrl+Space', ''],
+    ['Ctrl+Alt+Space', ''],
+    ['Ctrl+Shift+Space', 'C:/AppData/com.aixbox.desktopgo/dev'],
+  ]) {
     saved.clear()
-    globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut } }
+    globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut, storeDir } }
     const settings = await import(`./settingsStore.ts?shortcut=${shortcut}`)
+    assert.equal(globalThis[storeKey].path, storeDir ? `${storeDir}/settings.json` : 'settings.json')
     assert.equal(await settings.getSetting('onboardingPending'), true)
     assert.equal(await settings.getSetting('launchpadShortcut'), shortcut)
     assert.equal(settings.DEFAULT_LAUNCHPAD_SHORTCUT, shortcut)

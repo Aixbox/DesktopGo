@@ -5,6 +5,7 @@ import { renderModule } from '../ai/renderAiTestModule.js'
 for (const [product, cli] of [
   ['DesktopGo', 'desktopgo-cli'],
   ['DesktopGo Test', 'desktopgo-test-cli'],
+  ['DesktopGo Dev', 'desktopgo-dev-cli'],
 ]) {
   test(`${product} uses the matching command in onboarding, settings and the copied prompt`, async () => {
     const calls = []
@@ -40,7 +41,7 @@ for (const [product, cli] of [
         '../ui/button': { Button: 'button' },
         '../ui/setting-components': { SettingCard: 'card' },
       },
-      { window: { __DESKTOPGO_DEFAULTS__: { cli } } }
+      { window: { __DESKTOPGO_DEFAULTS__: { cli, product } } }
     )
     const card = (compact = false) => {
       cursor = 0
@@ -52,8 +53,7 @@ for (const [product, cli] of [
     const [header, prompt] = card()[1].props.children
     header.props.children[1].props.onClick()
     assert.equal(copied, prompt.props.children)
-    const label =
-      cli === 'desktopgo-cli' ? 'DesktopGo CLI' : 'DesktopGo Test CLI (desktopgo-test-cli)'
+    const label = cli === 'desktopgo-cli' ? 'DesktopGo CLI' : `${product} CLI (${cli})`
     assert.equal(
       copied,
       `使用 ${label} 整理启动台的图标，把启动台的图标按照分类整理成文件夹，把图标排版整理美化，不要移动dock栏的图标。`

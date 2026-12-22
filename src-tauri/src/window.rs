@@ -493,6 +493,7 @@ pub(crate) fn create_wallpaper_viewer_window(
         tauri::WebviewUrl::App(url.into()),
     )
     .title("壁纸预览")
+    .initialization_script(build_window_bootstrap_script(app, false))
     .icon(window_icon)
     .map_err(|error| format!("Failed to configure wallpaper viewer window icon: {error}"))?
     .on_page_load(|window, payload| {

@@ -269,10 +269,7 @@ fn recycle_sources(
 
 /// 读取「删除图标时同时删除源文件」设置开关（对全部图标生效）；默认关闭。
 fn read_delete_source_setting(app_handle: &tauri::AppHandle) -> bool {
-    use tauri_plugin_store::StoreExt;
-
-    app_handle
-        .store(crate::storage_profile::settings_store_path())
+    crate::storage_profile::settings_store(app_handle)
         .ok()
         .and_then(|store| {
             store
@@ -284,10 +281,7 @@ fn read_delete_source_setting(app_handle: &tauri::AppHandle) -> bool {
 
 /// 读取「新建创建的图标删除时同时删除源文件」设置开关；默认关闭。
 fn read_delete_new_file_source_setting(app_handle: &tauri::AppHandle) -> bool {
-    use tauri_plugin_store::StoreExt;
-
-    app_handle
-        .store(crate::storage_profile::settings_store_path())
+    crate::storage_profile::settings_store(app_handle)
         .ok()
         .and_then(|store| {
             store

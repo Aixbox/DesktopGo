@@ -1,4 +1,5 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
+import { storePath } from './storePath'
 import type {
   AppLanguage,
   IconManagerViewMode,
@@ -207,8 +208,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   importedFilesDirectory: '',
 }
 
-const SETTINGS_STORE_PATH = import.meta.env.DEV ? 'dev/settings.json' : 'settings.json'
-const store = new LazyStore(SETTINGS_STORE_PATH)
+const store = new LazyStore(storePath('settings.json'))
 const managedStoreKeys = new Set<string>([...MANAGED_SETTING_KEYS, SETTINGS_VERSION_KEY])
 let storeReadyPromise: Promise<void> | null = null
 

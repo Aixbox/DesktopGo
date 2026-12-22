@@ -3,7 +3,6 @@ use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 use tauri::{Listener, Manager};
-use tauri_plugin_store::StoreExt;
 
 use crate::{storage_profile, window};
 
@@ -43,7 +42,6 @@ struct TrayMenuText {
     hide_launchpad: &'static str,
     open_settings: &'static str,
     quit: &'static str,
-    tooltip: &'static str,
     settings_window_title: &'static str,
 }
 
@@ -78,7 +76,6 @@ impl AppLanguage {
                 hide_launchpad: "Hide Launchpad",
                 open_settings: "Open Settings",
                 quit: "Quit DesktopGo",
-                tooltip: "DesktopGo",
                 settings_window_title: "Settings",
             },
             Self::Zh => TrayMenuText {
@@ -88,7 +85,6 @@ impl AppLanguage {
                 hide_launchpad: "隐藏启动台",
                 open_settings: "打开设置",
                 quit: "退出 DesktopGo",
-                tooltip: "DesktopGo",
                 settings_window_title: "设置",
             },
         }
@@ -144,7 +140,7 @@ pub(crate) fn install(app: &mut tauri::App) -> tauri::Result<()> {
 
     let _tray = TrayIconBuilder::with_id(TRAY_ICON_ID)
         .icon(crate::tray_icon::build(scale_factor))
-        .tooltip(tray_state.language().tray_menu_text().tooltip)
+        .tooltip(&app.package_info().name)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             TRAY_TOGGLE_MENU_ITEM_ID => window::toggle_main_window_visibility(app),
@@ -267,18 +263,15 @@ fn normalize_app_language(value: &str) -> Option<&'static str> {
 }
 
 fn read_saved_language(app: &tauri::AppHandle) -> Option<&'static str> {
-    app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(LANGUAGE_SETTING_KEY)
-                .and_then(|value| value.as_str().and_then(normalize_app_language))
-        })
+    storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get(LANGUAGE_SETTING_KEY)
+            .and_then(|value| value.as_str().and_then(normalize_app_language))
+    })
 }
 
 fn save_language_setting(app: &tauri::AppHandle, language: &str) -> Result<(), String> {
-    let store = app
-        .store(storage_profile::settings_store_path())
+    let store = storage_profile::settings_store(app)
         .map_err(|error| format!("无法打开本地语言设置存储：{}", error))?;
     store.set(LANGUAGE_SETTING_KEY, language.to_string());
     store
@@ -346,9 +339,6 @@ fn try_refresh_tray_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     })?;
     menu_items.settings_item.set_text(menu_text.open_settings)?;
     menu_items.quit_item.set_text(menu_text.quit)?;
-    if let Some(tray) = app.tray_by_id(TRAY_ICON_ID) {
-        tray.set_tooltip(Some(menu_text.tooltip))?;
-    }
     Ok(())
 }
 

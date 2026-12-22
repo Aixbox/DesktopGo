@@ -1,9 +1,9 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
 import { cleanLimits, type ModelLimits } from './aiModelProfile'
+import { storePath } from './storePath'
 
-const STORE_PATH = import.meta.env?.DEV ? 'dev/aiConfig.json' : 'aiConfig.json'
 const KEY = 'aiConfig'
-const store = new LazyStore(STORE_PATH)
+const store = new LazyStore(storePath('aiConfig.json'))
 
 export const AI_PROVIDERS = ['openai', 'anthropic'] as const
 export type AiProvider = (typeof AI_PROVIDERS)[number]

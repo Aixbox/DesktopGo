@@ -212,6 +212,7 @@ pnpm tauri dev
 说明：
 
 - `pnpm tauri dev` 会同时启动前端和 Tauri 桌面壳，是本项目的主要开发命令
+- 开发版在托盘中显示为 `DesktopGo Dev`，可与安装版和测试版同时运行。开发版优先使用已保存的快捷键，冲突时本次尝试 `Ctrl+Shift+Space`。若需通过 CLI 操作开发版，请在开发版设置中安装 `desktopgo-dev-cli`。
 - `pnpm dev` 只启动 Vite 前端开发服务器，适合纯界面调试，不适合验证完整桌面能力
 
 ## 📦 常用命令

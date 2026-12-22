@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri_plugin_store::StoreExt;
 use uuid::Uuid;
 
 mod destination;
@@ -73,8 +72,7 @@ pub(crate) fn default_directory() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn configured_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let saved = app
-        .store(crate::storage_profile::settings_store_path())
+    let saved = crate::storage_profile::settings_store(app)
         .ok()
         .and_then(|store| store.get(IMPORTED_FILES_DIRECTORY_KEY))
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -97,8 +95,7 @@ pub(crate) fn set_directory(app: &tauri::AppHandle, value: &str) -> Result<Strin
         let stored = display_path(&directory);
         (directory, stored)
     };
-    let store = app
-        .store(crate::storage_profile::settings_store_path())
+    let store = crate::storage_profile::settings_store(app)
         .map_err(|error| format!("Cannot open settings store: {error}"))?;
     let previous = store.get(IMPORTED_FILES_DIRECTORY_KEY);
     store.set(
@@ -122,9 +119,10 @@ fn writable_directory(app: &tauri::AppHandle, path: &Path) -> Result<PathBuf, St
 
     validate_local_path(path)?;
     reject_reparse_path(path)?;
-    let remove_on_uninstall = [app.path().app_data_dir(), app.path().app_local_data_dir()];
+    let profile = app.state::<crate::storage_profile::Profile>();
+    let remove_on_uninstall = [&profile.data_root, &profile.local_root];
     let check_uninstall = |path: &Path| -> Result<(), String> {
-        for directory in remove_on_uninstall.iter().flatten() {
+        for directory in remove_on_uninstall {
             let directory = fs::canonicalize(directory).unwrap_or_else(|_| directory.clone());
             if path_starts_with(path, &directory) {
                 return Err("Choose a directory outside DesktopGo application data. The uninstaller can remove that folder and its contents.".to_string());
@@ -279,7 +277,7 @@ pub(crate) fn hide_on_icon_drag_out(app: &tauri::AppHandle) -> bool {
 }
 
 fn read_file_setting(app: &tauri::AppHandle, key: &str) -> bool {
-    app.store(crate::storage_profile::settings_store_path())
+    crate::storage_profile::settings_store(app)
         .ok()
         .and_then(|store| store.get(key))
         .and_then(|value| value.as_bool())

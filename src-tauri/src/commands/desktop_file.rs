@@ -52,9 +52,7 @@ pub fn create_new_file(
 /// 解析「新建」文件的保存目录：设置了自定义目录且该目录存在时优先，否则桌面。
 #[cfg(windows)]
 fn resolve_create_target_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf, String> {
-    use tauri_plugin_store::StoreExt;
-
-    if let Ok(store) = app_handle.store(crate::storage_profile::settings_store_path()) {
+    if let Ok(store) = crate::storage_profile::settings_store(app_handle) {
         if let Some(value) = store.get(CREATE_FILE_TARGET_DIR_SETTING_KEY) {
             if let Some(dir) = value.as_str() {
                 if !dir.trim().is_empty() {

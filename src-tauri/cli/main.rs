@@ -97,6 +97,8 @@ fn run() -> Result<(), String> {
         .ok_or("Invalid CLI name")?;
     let product = if command.eq_ignore_ascii_case("desktopgo-test-cli") {
         "DesktopGo Test"
+    } else if command.eq_ignore_ascii_case("desktopgo-dev-cli") {
+        "DesktopGo Dev"
     } else {
         "DesktopGo"
     };

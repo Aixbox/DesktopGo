@@ -95,9 +95,10 @@ pub(crate) use window_style::{
     set_main_window_manual_always_on_top_enabled, set_main_window_persistent_enabled,
 };
 
-fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+fn setup_app(app: &mut tauri::App, storage_id: &str) -> Result<(), Box<dyn std::error::Error>> {
     log::info!(
-        "DesktopGo v{} starting (pid {})",
+        "{} v{} starting (pid {})",
+        app.package_info().name,
         app.package_info().version,
         std::process::id()
     );
@@ -106,7 +107,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "devtools")]
     register_devtools_hotkey(app.handle());
 
-    storage_profile::ensure_dev_profile_seeded(app.handle())?;
+    storage_profile::initialize(app.handle(), storage_id)?;
     launchpad_shortcut::initialize(app.handle());
     tray::initialize_language(app.handle());
     #[cfg(windows)]
@@ -145,7 +146,7 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
 }
 
 /// 诊断日志：文件（应用日志目录）+ stdout，Info 级。
-/// 文件位置：`%LOCALAPPDATA%\com.aixbox.desktopgo\logs\`。
+/// 文件位置：`%LOCALAPPDATA%\<identifier>\logs\`。
 /// 前端 console 经 attachConsole 转发进同一份日志。
 fn with_diagnostics_plugin(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.plugin(
@@ -337,9 +338,13 @@ fn build_app() -> tauri::App {
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
+    // Keep the original data roots even when the dev instance has a separate ID.
+    let mut context = tauri::generate_context!();
+    let storage_id = context.config().identifier.clone();
+    edition::configure_context(&mut context);
     with_invoke_handler(builder)
-        .setup(setup_app)
-        .build(tauri::generate_context!())
+        .setup(move |app| setup_app(app, &storage_id))
+        .build(context)
         .expect("error while building tauri application")
 }
 

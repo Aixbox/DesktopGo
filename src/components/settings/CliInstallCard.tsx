@@ -13,7 +13,7 @@ interface CliStatus {
 }
 
 const command = globalThis.window?.__DESKTOPGO_DEFAULTS__?.cli ?? 'desktopgo-cli'
-const product = command === 'desktopgo-cli' ? 'DesktopGo' : 'DesktopGo Test'
+const product = globalThis.window?.__DESKTOPGO_DEFAULTS__?.product ?? 'DesktopGo'
 const cliLabel = `${product} CLI`
 
 export function CliInstallCard({ compact = false }: { compact?: boolean } = {}) {

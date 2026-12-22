@@ -1,6 +1,4 @@
 use tauri::Manager;
-#[cfg(not(all(windows, debug_assertions)))]
-use tauri_plugin_store::StoreExt;
 
 #[cfg(not(all(windows, debug_assertions)))]
 use crate::storage_profile;
@@ -37,7 +35,7 @@ pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
 
 #[cfg(all(windows, not(debug_assertions)))]
 fn read_legacy_preference(app: &tauri::AppHandle) -> Option<bool> {
-    app.store(storage_profile::settings_store_path())
+    storage_profile::settings_store(app)
         .ok()?
         .get(LAUNCH_ON_STARTUP_SETTING_KEY)?
         .as_bool()
@@ -60,8 +58,7 @@ fn initialize_launch_on_startup(_app: &tauri::AppHandle) {
 
 #[cfg(not(all(windows, debug_assertions)))]
 fn cache_preference(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let store = app
-        .store(storage_profile::settings_store_path())
+    let store = storage_profile::settings_store(app)
         .map_err(|error| format!("无法打开本地设置存储：{error}"))?;
     store.set(LAUNCH_ON_STARTUP_SETTING_KEY, enabled);
     store

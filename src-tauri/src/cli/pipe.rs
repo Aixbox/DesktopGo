@@ -92,6 +92,7 @@ mod tests {
     fn embedded_cli_exchanges_utf8_json_and_returns_a_failure_exit_code() {
         check_cli("DesktopGo", "desktopgo-cli");
         check_cli("DesktopGo Test", "desktopgo-test-cli");
+        check_cli("DesktopGo Dev", "desktopgo-dev-cli");
     }
 
     fn check_cli(product: &str, command: &str) {

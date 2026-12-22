@@ -2,7 +2,6 @@ use crate::{request_main_window_show, storage_profile};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-use tauri_plugin_store::StoreExt;
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct ShortcutStatus {
@@ -66,17 +65,15 @@ fn register_handler(app: &tauri::AppHandle, normalized: &str) -> Result<(), Stri
 }
 
 fn read_saved(app: &tauri::AppHandle) -> Option<String> {
-    app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get("launchpadShortcut")
-                .and_then(|value| value.as_str().map(str::to_owned))
-        })
+    storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get("launchpadShortcut")
+            .and_then(|value| value.as_str().map(str::to_owned))
+    })
 }
 
 fn persist(app: &tauri::AppHandle, shortcut: &str) {
-    if let Ok(store) = app.store(storage_profile::settings_store_path()) {
+    if let Ok(store) = storage_profile::settings_store(app) {
         store.set("launchpadShortcut", shortcut.to_string());
         let _ = store.save();
     }
@@ -211,7 +208,7 @@ mod tests {
 
     #[test]
     fn occupied_defaults_show_even_on_hidden_startup_and_notify_once_when_visible() {
-        for product in ["DesktopGo", "DesktopGo Test"] {
+        for product in ["DesktopGo", "DesktopGo Test", "DesktopGo Dev"] {
             let default = crate::edition::for_product(product).shortcut;
             let saved = normalize(default).unwrap();
             let mut attempts = Vec::new();
@@ -243,6 +240,22 @@ mod tests {
             assert!(state.take_notice(true).is_none());
             assert!(state.needs_attention());
         }
+    }
+
+    #[test]
+    fn dev_uses_its_own_fallback_when_the_installed_app_owns_the_saved_key() {
+        let default = crate::edition::for_product("DesktopGo Dev").shortcut;
+        let status = register_on_startup(
+            "control+Space",
+            default,
+            |key| match key {
+                "control+Space" | "control+alt+Space" => occupied(key),
+                _ => Ok(()),
+            },
+            no_overwrite,
+        );
+        assert_eq!(status.unavailable, ["control+Space"]);
+        assert_eq!(status.active, Some(normalize("Ctrl+Shift+Space").unwrap()));
     }
 
     #[test]

@@ -56,7 +56,7 @@ test('manual tweaks clear the preset match and invalid snapshots cannot become a
 })
 
 const source = readFileSync(new URL('./appearancePresetStore.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source.replace('import.meta.env.DEV', 'false'), {
+const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 
@@ -96,6 +96,7 @@ function makeStorage() {
           },
         },
         './appearancePolicy': policy,
+        './storePath': { storePath: file => file },
         './appearancePresets': presets,
         './appearance': {
           loadBackgroundOriginal: async () => storage.image,

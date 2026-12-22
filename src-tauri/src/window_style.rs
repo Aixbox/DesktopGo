@@ -1,7 +1,6 @@
 use std::sync::atomic::Ordering;
 
 use tauri::Manager;
-use tauri_plugin_store::StoreExt;
 
 #[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{
@@ -41,13 +40,11 @@ fn normalize_window_mode(value: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn read_saved_window_mode(app: &tauri::AppHandle) -> Option<&'static str> {
-    app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(WINDOW_MODE_SETTING_KEY)
-                .and_then(|value| value.as_str().and_then(normalize_window_mode))
-        })
+    storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get(WINDOW_MODE_SETTING_KEY)
+            .and_then(|value| value.as_str().and_then(normalize_window_mode))
+    })
 }
 
 fn normalize_theme_mode(value: &str) -> Option<&'static str> {
@@ -60,13 +57,11 @@ fn normalize_theme_mode(value: &str) -> Option<&'static str> {
 }
 
 fn read_saved_theme_mode(app: &tauri::AppHandle) -> Option<&'static str> {
-    app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(THEME_MODE_SETTING_KEY)
-                .and_then(|value| value.as_str().and_then(normalize_theme_mode))
-        })
+    storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get(THEME_MODE_SETTING_KEY)
+            .and_then(|value| value.as_str().and_then(normalize_theme_mode))
+    })
 }
 
 #[cfg(windows)]
@@ -127,13 +122,11 @@ pub(crate) fn resolve_main_window_background_color(
 }
 
 pub(crate) fn read_saved_window_style(app: &tauri::AppHandle) -> Option<&'static str> {
-    app.store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(WINDOW_STYLE_SETTING_KEY)
-                .and_then(|value| value.as_str().and_then(normalize_window_style))
-        })
+    storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get(WINDOW_STYLE_SETTING_KEY)
+            .and_then(|value| value.as_str().and_then(normalize_window_style))
+    })
 }
 
 #[cfg(windows)]
@@ -242,14 +235,20 @@ pub(crate) fn build_window_bootstrap_script(
     include_window_style: bool,
 ) -> String {
     let theme_mode = read_saved_theme_mode(app).unwrap_or("system");
-    let crate::edition::Edition { shortcut, cli } =
-        crate::edition::for_product(&app.package_info().name);
+    let product = &app.package_info().name;
+    let crate::edition::Edition { shortcut, cli } = crate::edition::for_product(product);
+    let defaults = serde_json::json!({
+        "product": product,
+        "shortcut": shortcut,
+        "cli": cli,
+        "storeDir": storage_profile::store_dir(app),
+    });
     let _ = include_window_style;
 
     format!(
         r#"
 (() => {{
-  window.__DESKTOPGO_DEFAULTS__ = {{ shortcut: {shortcut:?}, cli: {cli:?} }};
+  window.__DESKTOPGO_DEFAULTS__ = {defaults};
   const root = document.documentElement;
   if (!root) return;
   const themeMode = {theme_mode:?};
@@ -345,14 +344,11 @@ pub(crate) fn resolve_initial_main_window_size(app: &tauri::AppHandle) -> (f64, 
 }
 
 pub(crate) fn read_saved_window_persistent_enabled(app: &tauri::AppHandle) -> bool {
-    let saved_value = app
-        .store(storage_profile::settings_store_path())
-        .ok()
-        .and_then(|store| {
-            store
-                .get(WINDOW_PERSISTENT_SETTING_KEY)
-                .and_then(|value| value.as_bool())
-        });
+    let saved_value = storage_profile::settings_store(app).ok().and_then(|store| {
+        store
+            .get(WINDOW_PERSISTENT_SETTING_KEY)
+            .and_then(|value| value.as_bool())
+    });
     resolve_window_persistent_enabled(saved_value)
 }
 
