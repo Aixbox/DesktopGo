@@ -1386,8 +1386,16 @@ dialog.launchpad-drawer-overlay > .launchpad-overlay-backdrop {
   -webkit-backdrop-filter: blur(18px) saturate(142%);
 }
 
+/* WebView2 仅在 scrollbar-color 和 scrollbar-width 都为 auto 时使用自定义滑块。
+ * 宽度沿用 .native-scroll-area 的 auto，强制颜色模式也保留这条绘制路径。 */
 .launchpad-drawer-scroll {
-  scrollbar-color: var(--native-scrollbar-thumb-rest) transparent;
+  scrollbar-color: auto;
+}
+
+.launchpad-drawer-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .launchpad-drawer-scroll::-webkit-scrollbar-track {
@@ -1620,11 +1628,12 @@ dialog.launchpad-drawer-overlay > .launchpad-overlay-backdrop {
   }
 
   .launchpad-drawer-scroll {
-    scrollbar-color: ButtonText transparent;
+    scrollbar-color: auto;
   }
 
-  .launchpad-drawer-scroll::-webkit-scrollbar-track {
-    background: transparent;
+  /* 滑块已使用 ButtonText 和 Highlight，避免背景被统一替换为 Canvas。 */
+  .launchpad-drawer-scroll::-webkit-scrollbar-thumb {
+    forced-color-adjust: none;
   }
 
   .native-scroll-area::-webkit-scrollbar-thumb {

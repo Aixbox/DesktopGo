@@ -128,20 +128,60 @@ test('letter jumps focus the matching group, track scrolling and launch only the
   ])
 })
 
-test('drawer scrollbar uses the panel palette with a quiet thumb and track', () => {
-  const track = drawerStyles.nodes.find(
-    node => node.selector === '.launchpad-drawer-scroll::-webkit-scrollbar-track'
-  )
-  const scroll = drawerStyles.nodes.find(node => node.selector === '.launchpad-drawer-scroll')
-  const declaration = (rule, property) => rule.nodes.find(node => node.prop === property)?.value
+test('the drawer header and letter index keep their spacing without divider lines', () => {
+  const { byType } = renderDrawer()
+  const [header] = byType('header')
+  const [index] = byType('nav')
+  for (const node of [header, index]) {
+    assert.doesNotMatch(node.className, /\bborder\b/)
+  }
+  assert.match(header.className, /py-2 pl-6 pr-3/)
+  assert.match(index.className, /\bpx-2\b/)
+})
 
-  assert.equal(declaration(scroll, '--native-scrollbar-thumb-inset'), undefined)
-  assert.equal(declaration(scroll, '--native-scrollbar-track'), undefined)
-  assert.equal(
-    declaration(scroll, 'scrollbar-color'),
-    'var(--native-scrollbar-thumb-rest) transparent'
-  )
-  assert.equal(declaration(track, 'background'), 'transparent')
+test('the drawer keeps the native draggable thumb and hides both WebView2 scrollbar buttons', () => {
+  const { byType } = renderDrawer([{ id: 'a', path: 'a', name: 'Alpha' }])
+  const list = byType('div').find(node => node.onScroll)
+  const classes = list.className.split(/\s+/)
+  assert.ok(classes.includes('launchpad-drawer-scroll'))
+  assert.ok(classes.includes('native-scroll-area'))
+  assert.ok(classes.includes('overflow-y-auto'))
+
+  // Shared and drawer rules have equal specificity, so apply them in source order.
+  for (const forced of [false, true]) {
+    const rules = drawerStyles.nodes.flatMap(node =>
+      forced && node.params === '(forced-colors: active)' ? node.nodes : node
+    )
+    const styles = (suffix, selectors = classes.map(name => '.' + name)) =>
+      Object.fromEntries(
+        rules
+          .filter(rule => selectors.some(selector => rule.selector === selector + suffix))
+          .flatMap(rule => rule.nodes.map(decl => [decl.prop, decl.value]))
+      )
+
+    // Either non-auto standard property disables the WebKit pseudo-elements in Chromium.
+    const scroll = styles('')
+    assert.equal(scroll['scrollbar-width'], 'auto')
+    assert.equal(scroll['scrollbar-color'], 'auto')
+    const buttons = styles('::-webkit-scrollbar-button', ['.launchpad-drawer-scroll'])
+    assert.equal(buttons.display, 'none')
+    assert.equal(buttons.width, '0')
+    assert.equal(buttons.height, '0')
+    assert.equal(styles('::-webkit-scrollbar').width, 'var(--native-scrollbar-rail-size)')
+    assert.equal(styles('::-webkit-scrollbar-track').background, 'transparent')
+    const thumb = styles('::-webkit-scrollbar-thumb')
+    assert.equal(thumb['border-radius'], '999px')
+    if (forced) assert.equal(thumb['forced-color-adjust'], 'none')
+    const palette = styles('', [':root'])
+    for (const [state, token, color] of [
+      ['', '--native-scrollbar-thumb-rest', 'ButtonText'],
+      [':hover', '--native-scrollbar-thumb-hover', 'Highlight'],
+      [':active', '--native-scrollbar-thumb-active', 'Highlight'],
+    ]) {
+      assert.equal(styles('::-webkit-scrollbar-thumb' + state).background, 'var(' + token + ')')
+      if (forced) assert.equal(palette[token], color)
+    }
+  }
 })
 
 test('the scrim sits behind the drawer, outside the full-size material and its ancestors', () => {

@@ -95,7 +95,7 @@ function DrawerContents({
           event.preventDefault()
           jump(next)
         }}
-        className="grid min-h-0 shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(0,1fr))] border-r border-border/60 px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(0,1fr))]"
+        className="grid min-h-0 shrink-0 auto-cols-[2rem] grid-flow-col grid-rows-[repeat(27,minmax(0,1fr))] px-2 [@media(max-height:44rem)]:grid-rows-[repeat(14,minmax(0,1fr))]"
       >
         {groups.map(({ letter, items }) => {
           const label = translate('跳转到 {letter}', { letter: groupLabel(letter) })
@@ -212,7 +212,7 @@ export function LaunchpadDrawer({ onClose }: { onClose: () => void }) {
           <div className={FOLDER_MODAL_MATERIAL_CLASS} />
         </div>
         <div className="relative z-10 flex h-full min-h-0 flex-col">
-          <header className="flex shrink-0 items-center justify-between border-b border-border/60 py-2 pl-6 pr-3">
+          <header className="flex shrink-0 items-center justify-between py-2 pl-6 pr-3">
             <h2 id={titleId} className="text-base font-semibold">
               {translate('全部图标')}
             </h2>
