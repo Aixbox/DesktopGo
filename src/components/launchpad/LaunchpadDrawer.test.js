@@ -5,18 +5,16 @@ import { runInNewContext } from 'node:vm'
 import * as jsx from 'react/jsx-runtime'
 import postcss from 'postcss'
 import ts from 'typescript'
+import * as visualPolicy from '../icon-grid/views/folderVisualPolicy.ts'
 import { buildDrawerIndex, getAdjacentPopulatedDrawerGroup } from './drawerIndex.ts'
 
 const { outputText } = ts.transpileModule(
   readFileSync(new URL('./LaunchpadDrawer.tsx', import.meta.url), 'utf8'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }
 )
-const drawerStyles = postcss.parse(
-  readFileSync(new URL('../../styles/globals.css', import.meta.url), 'utf8')
-)
-const folderMaterialStyles = postcss.parse(
-  readFileSync(new URL('../../styles/folder-material.css', import.meta.url), 'utf8')
-)
+const readStyles = name =>
+  postcss.parse(readFileSync(new URL('../../styles/' + name + '.css', import.meta.url), 'utf8'))
+const drawerStyles = readStyles('globals')
 
 function renderDrawer(icons = []) {
   const events = []
@@ -45,6 +43,7 @@ function renderDrawer(icons = []) {
     '@/lib/i18n': { translate: text => text, useI18n: () => ({ language: 'zh' }) },
     '@/stores/iconStore': { useIconStore: selector => selector(store) },
     '@/types': { ICON_SIZE_CONFIG: { medium: { columnWidth: 76 } } },
+    '../icon-grid/views/folderVisualPolicy': visualPolicy,
     './drawerIndex': { buildDrawerIndex, getAdjacentPopulatedDrawerGroup },
   }
   const exports = {}
@@ -145,73 +144,101 @@ test('drawer scrollbar uses the panel palette with a quiet thumb and track', () 
   assert.equal(declaration(track, 'background'), 'transparent')
 })
 
-test('drawer uses shared folder blur rules with reduced-transparency fallbacks', () => {
-  const { byType } = renderDrawer()
-  const dialog = byType('dialog')[0]
-  const panel = byType('div').find(node => node.className?.includes('launchpad-folder-panel'))
-  const materialNode = byType('div').find(node =>
-    node.className?.includes('launchpad-material-surface')
-  )
-  const content = byType('div').find(node => node.className?.includes('relative z-10'))
-  const backdrop = drawerStyles.nodes.find(
-    node =>
-      node.selectors?.includes('dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop') &&
-      node.nodes?.some(child => child.prop === 'backdrop-filter')
-  )
-  const strongPanel = drawerStyles.nodes.find(
-    node => node.selector === '.launchpad-glass-panel-strong'
-  )
-  const reduced = drawerStyles.nodes.find(
-    node => node.params === '(prefers-reduced-transparency: reduce)'
-  )
-  const forced = drawerStyles.nodes.find(node => node.params === '(forced-colors: active)')
-  const declaration = (rule, property) => rule?.nodes.find(node => node.prop === property)?.value
-
-  assert.match(dialog.className, /launchpad-overlay-backdrop/)
-  assert.match(panel.className, /launchpad-folder-panel/)
-  assert.equal(materialNode['aria-hidden'], 'true')
-  assert.match(materialNode.className, /launchpad-glass-panel-strong/)
-  assert.match(materialNode.className, /absolute inset-0/)
-  assert.match(materialNode.className, /rounded-\[inherit\]/)
-  assert.match(content.className, /relative z-10/)
-  assert.ok(byType('div').indexOf(materialNode) < byType('div').indexOf(content))
+test('the scrim sits behind the drawer, outside the full-size material and its ancestors', () => {
+  const { byType, nodes } = renderDrawer()
+  const [dialog] = byType('dialog')
+  assert.doesNotMatch(dialog.className, /launchpad-overlay-backdrop/)
+  assert.match(dialog.className, /window-portal-overlay launchpad-drawer-overlay/)
+  assert.match(dialog.className, /bg-transparent/)
+  assert.ok(nodes.every(node => node.props['data-folder-modal'] === undefined))
+  const [scrim, panel] = dialog.children
+  assert.equal(scrim.props['aria-hidden'], 'true')
   assert.match(
-    declaration(backdrop, 'backdrop-filter'),
-    /blur\(var\(--folder-backdrop-blur(?:, 0px)?\)\)/
+    scrim.props.className,
+    /launchpad-overlay-backdrop pointer-events-none absolute inset-0/
   )
-  assert.match(
-    declaration(backdrop, 'backdrop-filter'),
-    /saturate\(var\(--folder-backdrop-saturation, 100%\)\)/
-  )
-  assert.equal(
-    declaration(backdrop, 'backdrop-filter'),
-    declaration(backdrop, '-webkit-backdrop-filter')
-  )
-  assert.doesNotMatch(panel.className, /launchpad-glass-panel|launchpad-material-surface/)
-  for (const property of [
-    'background',
-    'border',
-    'box-shadow',
-    'backdrop-filter',
-    '-webkit-backdrop-filter',
-  ]) {
-    assert.ok(declaration(strongPanel, property), `${property} belongs to the shared material tool`)
+  assert.match(panel.props.className, /launchpad-folder-panel relative z-0/)
+  const [shell, content] = panel.props.children
+  assert.equal(shell.props['aria-hidden'], 'true')
+  assert.equal(shell.props.className, visualPolicy.FOLDER_MODAL_SHELL_CLASS)
+  assert.match(content.props.className, /relative z-10/)
+  const fills = byType('div').filter(node => node.className?.includes('launchpad-material-surface'))
+  assert.equal(fills.length, 1)
+  assert.equal(fills[0], shell.props.children.props)
+  assert.equal(fills[0].className, visualPolicy.FOLDER_MODAL_MATERIAL_CLASS)
+  for (const layer of [dialog, panel.props, shell.props]) {
+    assert.doesNotMatch(layer.className, /backdrop-|clip-path|opacity-|launchpad-glass-panel/)
+    assert.equal(layer.style, undefined)
   }
+})
+
+test('drawer ancestor rules preserve the backdrop and leave the tint on the material', () => {
+  const ancestor = /\.(?:launchpad-drawer-overlay|launchpad-folder-panel|launchpad-folder-shell)\b/
+  const allowed = {
+    background: 'transparent',
+    'background-color': 'transparent',
+    'background-image': 'none',
+    'backdrop-filter': 'none',
+    '-webkit-backdrop-filter': 'none',
+    filter: 'none',
+    'clip-path': 'none',
+    opacity: '1',
+  }
+  for (const sheet of [drawerStyles, readStyles('window-frame'), readStyles('folder-material')]) {
+    sheet.walkRules(rule => {
+      const targetsAncestor = rule.selectors.some(selector =>
+        ancestor.test(selector.split(/\s+/).at(-1))
+      )
+      if (!targetsAncestor) return
+      for (const { prop, value } of rule.nodes) {
+        if (prop in allowed) assert.equal(value, allowed[prop], rule.selector + ' ' + prop)
+      }
+    })
+  }
+})
+
+test('the drawer scrim keeps the open folder tint, blur and accessible overrides', () => {
+  const selector = '.launchpad-bg .launchpad-overlay-backdrop'
+  const value = (sheet, prop) =>
+    sheet.nodes
+      .filter(rule => rule.selectors?.includes(selector))
+      .flatMap(rule => rule.nodes)
+      .find(decl => decl.prop === prop)?.value
   assert.equal(
-    folderMaterialStyles.nodes.some(
-      node =>
-        node.selector ===
-        "[data-folder-material='glass'] .launchpad-folder-panel.launchpad-material-surface"
-    ),
-    false
+    value(drawerStyles, 'background'),
+    'color-mix(in srgb, var(--background) 2%, transparent)'
   )
+  const blur = value(drawerStyles, 'backdrop-filter')
+  assert.match(blur, /blur\(var\(--folder-backdrop-blur, 0px\)\)/)
+  assert.match(blur, /saturate\(var\(--folder-backdrop-saturation, 100%\)\)/)
+  assert.equal(blur, value(drawerStyles, '-webkit-backdrop-filter'))
   const defaults = drawerStyles.nodes.find(
-    node => node.selector === 'dialog.launchpad-drawer-overlay'
+    node => node.selector === 'dialog.launchpad-drawer-overlay > .launchpad-overlay-backdrop'
   )
-  assert.equal(declaration(defaults, '--folder-backdrop-blur'), '18px')
-  assert.equal(declaration(defaults, '--folder-backdrop-saturation'), '135%')
-  assert.ok(reduced.nodes.some(node => node.selector.includes('launchpad-overlay-backdrop')))
-  assert.ok(forced.nodes.some(node => node.selector.includes('launchpad-overlay-backdrop')))
+  assert.ok(defaults)
+  assert.equal(defaults.nodes.find(node => node.prop === '--folder-backdrop-blur').value, '18px')
+  assert.equal(
+    defaults.nodes.find(node => node.prop === '--folder-backdrop-saturation').value,
+    '135%'
+  )
+  for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colors: active)']) {
+    const media = drawerStyles.nodes.find(node => node.params === condition)
+    assert.equal(value(media, 'backdrop-filter'), 'none')
+    assert.equal(value(media, '-webkit-backdrop-filter'), 'none')
+  }
+})
+
+test('only clicks outside the panel dismiss the drawer and Escape stays inside the dialog', () => {
+  const { events, byType } = renderDrawer()
+  const [dialog] = byType('dialog')
+  const panel = byType('div').find(node => node.className?.includes('launchpad-folder-panel'))
+  assert.ok(panel)
+  const stopPropagation = () => events.push('stop')
+  dialog.onClick({ currentTarget: dialog, target: panel, stopPropagation })
+  dialog.onClick({ currentTarget: dialog, target: dialog, stopPropagation })
+  dialog.onKeyDown({ key: 'Escape', stopPropagation })
+  dialog.onCancel()
+  assert.deepEqual(events, ['stop', 'stop', 'close', 'stop', 'close'])
 })
 
 test('index wheel moves to populated groups without scrolling the index itself', () => {

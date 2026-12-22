@@ -1068,8 +1068,7 @@ body:focus-visible {
 
 /* Long press and the open folder share one tint; keep blur on a sibling of the panel. */
 .launchpad-bg::before,
-.launchpad-bg .launchpad-overlay-backdrop,
-dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
+.launchpad-bg .launchpad-overlay-backdrop {
   background: color-mix(in srgb, var(--background) 2%, transparent);
 }
 
@@ -1084,8 +1083,7 @@ dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
   backdrop-filter: blur(18px) saturate(135%) !important;
 }
 
-.launchpad-bg .launchpad-overlay-backdrop,
-dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
+.launchpad-bg .launchpad-overlay-backdrop {
   /* Keep the compatibility reset while Motion animates numeric filter values. */
   -webkit-backdrop-filter: blur(var(--folder-backdrop-blur, 0px))
     saturate(var(--folder-backdrop-saturation, 100%)) !important;
@@ -1093,14 +1091,13 @@ dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
     saturate(var(--folder-backdrop-saturation, 100%)) !important;
 }
 
-dialog.launchpad-drawer-overlay {
+dialog.launchpad-drawer-overlay > .launchpad-overlay-backdrop {
   --folder-backdrop-blur: 18px;
   --folder-backdrop-saturation: 135%;
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .launchpad-bg .launchpad-overlay-backdrop,
-  dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
+  .launchpad-bg .launchpad-overlay-backdrop {
     background: color-mix(in srgb, var(--background) 88%, var(--foreground) 12%) !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
@@ -1108,8 +1105,7 @@ dialog.launchpad-drawer-overlay {
 }
 
 @media (forced-colors: active) {
-  .launchpad-bg .launchpad-overlay-backdrop,
-  dialog.launchpad-drawer-overlay.launchpad-overlay-backdrop {
+  .launchpad-bg .launchpad-overlay-backdrop {
     background: Canvas !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;

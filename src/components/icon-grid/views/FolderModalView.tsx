@@ -27,6 +27,8 @@ import { getClosedFolderPreviewLayout } from './folderPreviewPolicy'
 import { mountFolderReturnArtwork } from './folderReturnArtwork'
 import { beginFolderReturnHandoff } from './folderReturnHandoff'
 import {
+  FOLDER_MODAL_MATERIAL_CLASS,
+  FOLDER_MODAL_SHELL_CLASS,
   FOLDER_MODAL_TRANSITION_EASING,
   FOLDER_SHARED_LAYOUT_TRANSITION,
   getFolderChildSharedLayoutId,
@@ -181,9 +183,7 @@ function FolderModalPanel({
     }
   }, [clipContentDuringMotion, isPresent, layoutId, reducedMotion, settled])
 
-  const material = (
-    <div className="launchpad-glass-panel-strong launchpad-material-surface absolute inset-0 rounded-[inherit]" />
-  )
+  const material = <div className={FOLDER_MODAL_MATERIAL_CLASS} />
 
   return (
     <motion.div
@@ -199,7 +199,7 @@ function FolderModalPanel({
         onLayoutAnimationStart={() => setSettled(false)}
         onLayoutAnimationComplete={() => setSettled(true)}
         ref={shellRef}
-        className="launchpad-folder-shell pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[inherit]"
+        className={FOLDER_MODAL_SHELL_CLASS}
         style={{ borderRadius: props.style?.borderRadius }}
       >
         {isPresent ? material : null}

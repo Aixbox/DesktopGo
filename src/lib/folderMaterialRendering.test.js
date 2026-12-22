@@ -2,6 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import postcss from 'postcss'
+import {
+  FOLDER_MODAL_MATERIAL_CLASS,
+  FOLDER_MODAL_SHELL_CLASS,
+} from '../components/icon-grid/views/folderVisualPolicy.ts'
 
 const material = postcss.parse(
   readFileSync(new URL('../styles/folder-material.css', import.meta.url), 'utf8')
@@ -75,33 +79,36 @@ test('the material opt-in outranks the launchpad compatibility reset without ena
   ])
 })
 
-test('folder modal and drawer use the same material shell classes and keep geometry outside the material layer', () => {
-  const folder = readFileSync(
-    new URL('../components/icon-grid/views/FolderModalView.tsx', import.meta.url),
-    'utf8'
-  )
-  const drawer = readFileSync(
-    new URL('../components/launchpad/LaunchpadDrawer.tsx', import.meta.url),
-    'utf8'
-  )
-  const materialClasses = 'launchpad-glass-panel-strong launchpad-material-surface'
-  assert.match(folder, new RegExp(`${materialClasses} absolute inset-0 rounded-\\[inherit\\]`))
-  assert.match(
-    drawer,
-    new RegExp(`${materialClasses} pointer-events-none absolute inset-0 rounded-\\[inherit\\]`)
-  )
-  assert.match(drawer, /className="relative z-10 flex h-full min-h-0 flex-col"/)
-  assert.doesNotMatch(drawer, /launchpad-folder-panel launchpad-glass-panel-strong/)
-  const panel = globals.nodes.find(node => node.selector === '.launchpad-glass-panel-strong')
-  for (const property of ['background', 'border', 'box-shadow', 'backdrop-filter']) {
-    assert.ok(declaration(panel, property), `${property} must stay on the shared material class`)
+test('the shared drawer and folder layer fills the entire shell with the original theme tint', () => {
+  for (const classes of [FOLDER_MODAL_SHELL_CLASS, FOLDER_MODAL_MATERIAL_CLASS]) {
+    assert.match(classes, /absolute inset-0/)
+    assert.match(classes, /rounded-\[inherit\]/)
   }
-  for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colors: active)']) {
-    const media = material.nodes.find(node => node.type === 'atrule' && node.params === condition)
-    const accessible = media.nodes.find(node => node.selectors?.includes(drawerMaterialSelector))
-    assert.ok(accessible, `${condition} must cover the drawer material layer`)
-    assert.equal(declaration(accessible, 'backdrop-filter')?.value, 'none')
-    assert.equal(declaration(accessible, '-webkit-backdrop-filter')?.value, 'none')
+  assert.match(FOLDER_MODAL_SHELL_CLASS, /pointer-events-none/)
+  assert.match(FOLDER_MODAL_SHELL_CLASS, /overflow-hidden/)
+  assert.match(
+    FOLDER_MODAL_MATERIAL_CLASS,
+    /launchpad-glass-panel-strong launchpad-material-surface/
+  )
+  const panel = globals.nodes.find(node => node.selector === '.launchpad-glass-panel-strong')
+  assert.equal(
+    declaration(panel, 'background').value,
+    'color-mix(in oklch, var(--background) 86%, transparent)'
+  )
+  for (const property of ['border', 'box-shadow', 'backdrop-filter']) {
+    assert.ok(declaration(panel, property))
+  }
+  assert.equal(declaration(panel, 'filter'), undefined)
+  assert.equal(declaration(panel, 'opacity'), undefined)
+  assert.equal(declaration(surface, 'background-color').value, 'var(--coloros-folder-fill)')
+  assert.equal(declaration(surface, 'filter').value, 'brightness(1.2)')
+  assert.equal(declaration(surface, 'backdrop-filter').value, 'blur(20px)')
+  for (const [selector, tint] of [
+    ["[data-folder-material='coloros']", 'rgb(255 255 255 / 30%)'],
+    [":root.dark[data-folder-material='coloros']", 'rgb(16 16 16 / 50%)'],
+  ]) {
+    const theme = material.nodes.find(rule => rule.selector === selector)
+    assert.equal(declaration(theme, '--coloros-folder-fill').value, tint)
   }
 })
 
@@ -239,6 +246,8 @@ for (const condition of ['(prefers-reduced-transparency: reduce)', '(forced-colo
     assert.ok(accessible.selectors.includes(glassSearchSelector))
     assert.ok(accessible.selectors.includes(glassSidebarSelector))
     assert.ok(accessible.selectors.includes(glassFolderSelector))
+    assert.ok(accessible.selectors.includes(drawerMaterialSelector))
+    assert.equal(declaration(accessible, 'background')?.important, true)
     assert.equal(declaration(accessible, 'filter')?.value, 'none')
     for (const property of ['backdrop-filter', '-webkit-backdrop-filter']) {
       assert.equal(declaration(accessible, property)?.value, 'none')
@@ -335,7 +344,7 @@ test('projected folder surfaces never lag behind Motion through a CSS geometry t
     assert.equal(declaration(rule, 'backdrop-filter'), undefined)
   }
   const modalSurfaceSelector =
-    "[data-folder-material='coloros'] [data-folder-modal='true'] .launchpad-material-surface"
+    "[data-folder-material='coloros'] .launchpad-folder-panel .launchpad-material-surface"
   const modalSurface = material.nodes.find(node => node.selector === modalSurfaceSelector)
   assert.ok(modalSurface)
   assert.deepEqual(postcss.list.comma(declaration(modalSurface, 'transition-property').value), [
@@ -428,10 +437,6 @@ test('folder opening keeps its target corner radius resolvable by Motion project
   assert.match(
     source,
     /data-folder-motion=\{!isPresent \? 'closing' : settled \|\| reducedMotion \? 'open' : 'opening'\}/
-  )
-  assert.match(
-    source,
-    /className="launchpad-folder-shell[^\"]*overflow-hidden rounded-\[inherit\]"/
   )
 })
 

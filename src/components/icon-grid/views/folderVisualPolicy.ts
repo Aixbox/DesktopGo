@@ -14,6 +14,11 @@ export const FOLDER_PREVIEW_EASING = MOTION_SPRING_EASING
 export const FOLDER_PREVIEW_TOP_OFFSET = 12
 export const FOLDER_MODAL_MAX_WIDTH = 620
 export const FOLDER_MODAL_MAX_HEIGHT = 480
+// The shell clips the card. Only its inset material paints the tint and samples the backdrop.
+export const FOLDER_MODAL_SHELL_CLASS =
+  'launchpad-folder-shell pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[inherit]'
+export const FOLDER_MODAL_MATERIAL_CLASS =
+  'launchpad-glass-panel-strong launchpad-material-surface absolute inset-0 rounded-[inherit]'
 export const folderTileVisibilityClass = (open: boolean, active: boolean) =>
   open ? 'invisible' : active ? '[visibility:var(--folder-return-visibility,inherit)]' : ''
 export const FOLDER_MODAL_TRANSITION_EASING = [0.22, 1, 0.36, 1] as const

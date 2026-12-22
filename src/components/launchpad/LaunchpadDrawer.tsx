@@ -14,6 +14,10 @@ import { useToast } from '@/components/ui/toast'
 import { translate, useI18n } from '@/lib/i18n'
 import { useIconStore } from '@/stores/iconStore'
 import { ICON_SIZE_CONFIG, type DesktopIcon } from '@/types'
+import {
+  FOLDER_MODAL_MATERIAL_CLASS,
+  FOLDER_MODAL_SHELL_CLASS,
+} from '../icon-grid/views/folderVisualPolicy'
 import { buildDrawerIndex, getAdjacentPopulatedDrawerGroup, type DrawerGroup } from './drawerIndex'
 
 const Icon = lazy(() => import('@/components/Icon').then(module => ({ default: module.Icon })))
@@ -197,13 +201,16 @@ export function LaunchpadDrawer({ onClose }: { onClose: () => void }) {
         if (event.target === event.currentTarget) onClose()
       }}
       onContextMenu={event => event.preventDefault()}
-      className="window-portal-overlay launchpad-drawer-overlay launchpad-overlay-backdrop items-center justify-center text-foreground open:flex"
+      className="window-portal-overlay launchpad-drawer-overlay items-center justify-center bg-transparent text-foreground open:flex"
     >
-      <div className="launchpad-folder-panel relative h-[94%] max-h-[48rem] w-[94%] max-w-4xl overflow-hidden rounded-2xl">
-        <div
-          aria-hidden="true"
-          className="launchpad-glass-panel-strong launchpad-material-surface pointer-events-none absolute inset-0 rounded-[inherit]"
-        />
+      <div
+        aria-hidden="true"
+        className="launchpad-overlay-backdrop pointer-events-none absolute inset-0"
+      />
+      <div className="launchpad-folder-panel relative z-0 h-[94%] max-h-[48rem] w-[94%] max-w-4xl overflow-hidden rounded-2xl">
+        <div aria-hidden="true" className={FOLDER_MODAL_SHELL_CLASS}>
+          <div className={FOLDER_MODAL_MATERIAL_CLASS} />
+        </div>
         <div className="relative z-10 flex h-full min-h-0 flex-col">
           <header className="flex shrink-0 items-center justify-between border-b border-border/60 py-2 pl-6 pr-3">
             <h2 id={titleId} className="text-base font-semibold">

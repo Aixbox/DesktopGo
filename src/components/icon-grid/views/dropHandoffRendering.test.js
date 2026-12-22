@@ -311,6 +311,8 @@ test('the material shell shares its flight while content keeps independent viewp
   assert.ok(panel)
   assert.equal(panel.props.layoutId, undefined)
   const shell = contents.find(node => node.props.className?.includes('launchpad-folder-shell'))
+  assert.equal(shell.props.className, visualPolicy.FOLDER_MODAL_SHELL_CLASS)
+  assert.equal(shell.props.children.props.className, visualPolicy.FOLDER_MODAL_MATERIAL_CLASS)
   assert.equal(shell.props.layoutId, visualPolicy.getFolderSharedLayoutId('a'))
   assert.equal(shell.props.layoutCrossfade, false)
   assert.match(shell.props.className, /\bz-0\b/)

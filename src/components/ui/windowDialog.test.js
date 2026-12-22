@@ -35,11 +35,15 @@ test('each independent window layer uses the same viewport inset and a single ro
   // Portals inside a top-layer editor or #root already have a clipping ancestor.
   assert.deepEqual(values('.window-portal-overlay', 'clip-path'), [])
   assert.deepEqual(values('dialog.window-portal-overlay::backdrop', 'background'), ['transparent'])
-  const folder = 'dialog.window-portal-overlay[data-hidden-folder]'
-  assert.deepEqual(values(folder, 'clip-path'), ['none'])
-  assert.deepEqual(values(folder, 'overflow'), ['hidden'])
-  assert.deepEqual(values(folder, 'border-radius'), ['var(--window-corner-radius)'])
-  assert.deepEqual(values(folder, 'corner-shape'), ['round', 'var(--ui-corner-shape)'])
+  for (const dialog of [
+    'dialog.window-portal-overlay[data-hidden-folder]',
+    'dialog.window-portal-overlay.launchpad-drawer-overlay',
+  ]) {
+    assert.deepEqual(values(dialog, 'clip-path'), ['none'])
+    assert.deepEqual(values(dialog, 'overflow'), ['hidden'])
+    assert.deepEqual(values(dialog, 'border-radius'), ['var(--window-corner-radius)'])
+    assert.deepEqual(values(dialog, 'corner-shape'), ['round', 'var(--ui-corner-shape)'])
+  }
   const hitArea = 'dialog[data-hidden-folder] > [data-folder-modal]'
   assert.deepEqual(values(hitArea, 'border-radius'), ['inherit'])
   assert.deepEqual(values(hitArea, 'corner-shape'), ['inherit'])

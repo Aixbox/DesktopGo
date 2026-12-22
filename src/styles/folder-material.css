@@ -29,9 +29,9 @@
   transition-property: background-color, border-color, box-shadow;
 }
 
-/* The modal shell is projected by Motion too. Keep its material fill from
- * applying a second geometry transition to the shared frame. */
-[data-folder-material='coloros'] [data-folder-modal='true'] .launchpad-material-surface {
+/* Keep the fill independent of the panel geometry. Motion projects the folder
+ * shell, while the drawer uses the same shell at its final size. */
+[data-folder-material='coloros'] .launchpad-folder-panel .launchpad-material-surface {
   transition-property: background-color, border-color, box-shadow;
 }
 

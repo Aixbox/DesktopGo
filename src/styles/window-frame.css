@@ -128,9 +128,10 @@ dialog.window-portal-overlay::backdrop {
   pointer-events: none;
 }
 
-/* 文件夹的遮罩和面板需要采样弹窗背后的启动台。用溢出裁剪保留窗口轮廓，
- * 避免 clip-path 在弹窗处建立独立的背景采样边界。 */
-dialog.window-portal-overlay[data-hidden-folder] {
+/* 隐藏图标文件夹和抽屉的遮罩与卡片各自采样启动台。透明弹窗只按窗口圆角
+ * 裁切溢出，clip-path 或放在弹窗上的滤镜都会截断子层的背景采样。 */
+dialog.window-portal-overlay[data-hidden-folder],
+dialog.window-portal-overlay.launchpad-drawer-overlay {
   clip-path: none;
   overflow: hidden;
   border-radius: var(--window-corner-radius);
@@ -148,7 +149,8 @@ dialog[data-hidden-folder] > [data-folder-modal] {
  * clip-path: shape() 两个能力，缺一则整体留在 round 回退上。 */
 @supports (corner-shape: superellipse(2)) and (clip-path: shape(from 0px 0px, line to 1px 1px)) {
   body::before,
-  dialog.window-portal-overlay[data-hidden-folder] {
+  dialog.window-portal-overlay[data-hidden-folder],
+  dialog.window-portal-overlay.launchpad-drawer-overlay {
     corner-shape: var(--ui-corner-shape);
   }
 
