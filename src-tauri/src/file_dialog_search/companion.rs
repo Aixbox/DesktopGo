@@ -23,7 +23,7 @@ pub(super) fn prepare(app: &AppHandle) -> tauri::Result<()> {
             tauri::WebviewUrl::App(COMPANION_URL.into()),
         )
         .title("DesktopGo 文件搜索")
-        .inner_size(640.0, f64::from(COMPANION_HEIGHT))
+        .inner_size(560.0, f64::from(COMPANION_HEIGHT))
         .background_color(tauri::utils::config::Color(0, 0, 0, 0))
         .transparent(true)
         .shadow(false)

@@ -149,16 +149,20 @@ interface UseSearchResult {
   reloadSettings: () => Promise<void>
 }
 
-type UseSearchOptions = { enabled?: boolean }
+type UseSearchOptions = { enabled?: boolean; fileDialog?: boolean }
 
-export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchResult {
+export function useSearch({
+  enabled = true,
+  fileDialog = false,
+}: UseSearchOptions = {}): UseSearchResult {
   const [settings, setSettings] = useState<SearchSettings>(DEFAULT_SEARCH_SETTINGS)
   const [keyword, setKeywordState] = useState('')
   const [resultKeyword, setResultKeyword] = useState('')
   const [submittedKeyword, setSubmittedKeyword] = useState('')
-  const [filter, setFilterState] = useState<SearchDefaultFilter>(
+  const [selectedFilter, setFilterState] = useState<SearchDefaultFilter>(
     DEFAULT_SEARCH_SETTINGS.defaultFilter
   )
+  const filter = fileDialog ? 'all' : selectedFilter
   const [matchPath, setMatchPathState] = useState(DEFAULT_SEARCH_SETTINGS.matchPath)
   const [matchCase, setMatchCaseState] = useState(DEFAULT_SEARCH_SETTINGS.matchCase)
   const [regex, setRegexState] = useState(DEFAULT_SEARCH_SETTINGS.regex)
@@ -279,30 +283,20 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
     setSelectedIndex(-1)
   }, [clearFlushTimer, invalidateRangeRequest, setCompleteItemsAndRef, setPagesAndRef])
 
-  const applySearchConfiguration = useCallback(
-    (loaded: SearchSettings, nextFilter: SearchDefaultFilter) => {
-      setSettings(loaded)
-      setFilterState(nextFilter)
-      setMatchPathState(loaded.matchPath)
-      setMatchCaseState(loaded.matchCase)
-      setRegexState(loaded.regex)
-      setWholeWordState(loaded.matchWholeWord)
-      setSortState(loaded.sortBy)
-    },
-    []
+  const reloadSettings = useCallback(
+    () =>
+      loadSearchSettings({ readOnly: fileDialog }).then(async loaded => {
+        const saved = !fileDialog && loaded.rememberLastFilter ? await loadLastFilter() : null
+        setSettings(loaded)
+        setFilterState(saved ?? loaded.defaultFilter)
+        setMatchPathState(loaded.matchPath)
+        setMatchCaseState(loaded.matchCase)
+        setRegexState(loaded.regex)
+        setWholeWordState(loaded.matchWholeWord)
+        setSortState(loaded.sortBy)
+      }),
+    [fileDialog]
   )
-
-  const loadSettingsAndFilter = useCallback(async () => {
-    const loaded = await loadSearchSettings()
-    let nextFilter = loaded.defaultFilter
-    if (loaded.rememberLastFilter) {
-      const saved = await loadLastFilter()
-      if (saved) {
-        nextFilter = saved
-      }
-    }
-    applySearchConfiguration(loaded, nextFilter)
-  }, [applySearchConfiguration])
 
   const isContextActive = useCallback((context: SearchContext) => {
     const current = activeQueryRef.current
@@ -347,7 +341,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
           if (!isContextActive(context)) return
 
           let exactItems = resolveCompleteSearchSnapshot(page.items, page.totalResults)
-          if (!exactItems && page.totalResults > 0) {
+          if (!fileDialog && !exactItems && page.totalResults > 0) {
             try {
               const snapshotItems = await getCompleteSearchSnapshot({
                 keyword: context.queryKeyword,
@@ -407,7 +401,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
           setSearchPending(false)
         })
     },
-    [executeSearchWithRetry, isContextActive, setCompleteItemsAndRef, setPagesAndRef]
+    [executeSearchWithRetry, fileDialog, isContextActive, setCompleteItemsAndRef, setPagesAndRef]
   )
 
   const flushRequestedOffsets = useCallback(async () => {
@@ -611,17 +605,13 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
     [settings.maxResultsPerPage]
   )
   useEffect(() => {
-    void loadSearchSettings()
-      .then(async loaded => {
-        const savedFilter = loaded.rememberLastFilter ? await loadLastFilter() : null
-        applySearchConfiguration(loaded, savedFilter ?? loaded.defaultFilter)
-      })
-      .catch(searchError => {
-        setError(describeSearchRuntimeError(asErrorMessage(searchError)))
-      })
-  }, [applySearchConfiguration])
+    void reloadSettings().catch(searchError => {
+      setError(describeSearchRuntimeError(asErrorMessage(searchError)))
+    })
+  }, [reloadSettings])
 
   useEffect(() => {
+    if (fileDialog) return
     void loadSearchHistory()
       .then(entries => {
         setHistory(entries)
@@ -629,7 +619,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
       .catch(searchError => {
         setError(describeSearchRuntimeError(asErrorMessage(searchError)))
       })
-  }, [])
+  }, [fileDialog])
 
   useEffect(() => {
     if (enabled) return
@@ -708,10 +698,6 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
     requestRange(selectedIndex, selectedIndex)
   }, [requestRange, selectedIndex])
 
-  const reloadSettings = useCallback(async () => {
-    await loadSettingsAndFilter()
-  }, [loadSettingsAndFilter])
-
   const refreshCurrentQuery = useCallback(() => {
     if (!enabled) {
       return
@@ -726,7 +712,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
 
   const recordCurrentSearch = useCallback(async () => {
     const trimmedKeyword = keyword.trim()
-    if (!trimmedKeyword) {
+    if (fileDialog || !trimmedKeyword) {
       return
     }
 
@@ -740,7 +726,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
       sort,
     })
     setHistory(nextHistory)
-  }, [filter, keyword, matchCase, matchPath, regex, sort, wholeWord])
+  }, [fileDialog, filter, keyword, matchCase, matchPath, regex, sort, wholeWord])
 
   const setKeyword = useCallback(
     (value: string) => {
@@ -778,6 +764,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
 
   const setFilter = useCallback(
     (nextFilter: SearchDefaultFilter) => {
+      if (fileDialog) return
       setFilterState(nextFilter)
       if (settings.rememberLastFilter) {
         void saveLastFilter(nextFilter).catch(() => {
@@ -786,7 +773,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
       }
       refreshCurrentQuery()
     },
-    [refreshCurrentQuery, settings.rememberLastFilter]
+    [fileDialog, refreshCurrentQuery, settings.rememberLastFilter]
   )
 
   const setMatchPath = useCallback(
@@ -831,6 +818,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
 
   const applyHistoryEntry = useCallback(
     (entry: SearchHistoryEntry) => {
+      if (fileDialog) return
       setKeywordState(entry.keyword)
       setFilterState(entry.filter)
       setMatchPathState(entry.matchPath)
@@ -847,7 +835,7 @@ export function useSearch({ enabled = true }: UseSearchOptions = {}): UseSearchR
         })
       }
     },
-    [settings.rememberLastFilter]
+    [fileDialog, settings.rememberLastFilter]
   )
 
   const clearHistory = useCallback(async () => {

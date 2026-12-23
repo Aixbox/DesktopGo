@@ -181,6 +181,10 @@ fn filename_matches(edit: HWND, root: HWND, kind: &str) -> bool {
 }
 
 impl DialogTarget {
+    pub fn same_host(&self) -> bool {
+        candidate_pid(handle(self.hwnd)) == Some(self.process_id)
+    }
+
     pub fn owns(&self, child: HWND) -> bool {
         process_id(child) == self.process_id
             && unsafe { GetAncestor(child, GA_ROOT) } == handle(self.hwnd)
@@ -190,7 +194,7 @@ impl DialogTarget {
         let dialog = handle(self.hwnd);
         let ok = handle(self.ok);
         let filename = handle(self.filename);
-        candidate_pid(dialog) == Some(self.process_id)
+        self.same_host()
             && self.owns(ok)
             && visible(ok)
             && matches_control(ok, "Button", 1)
