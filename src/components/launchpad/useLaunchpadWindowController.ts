@@ -259,28 +259,6 @@ export function useLaunchpadWindowController({
     }
   }, [searchInputRef])
 
-  const applyShortcutSearchFocus = useCallback(async () => {
-    try {
-      if (!(await invoke<boolean>('take_launchpad_shortcut_search_focus'))) return false
-      window.requestAnimationFrame(() => {
-        const focused = focusLaunchpadSearchInput(
-          searchInputRef.current,
-          launchpadSurfaceRef.current,
-          Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'))
-        )
-        if (!focused) {
-          void invoke('restore_launchpad_shortcut_search_focus').catch(error =>
-            console.error('Failed to retain shortcut search focus:', error)
-          )
-        }
-      })
-      return true
-    } catch (error) {
-      console.error('Failed to apply shortcut search focus:', error)
-      return false
-    }
-  }, [searchInputRef])
-
   useEffect(() => {
     const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) return
@@ -331,7 +309,7 @@ export function useLaunchpadWindowController({
     void getCurrentWindow()
       .listen<'onboarding' | null>(LAUNCHPAD_SHOWN_EVENT, async ({ payload }) => {
         if (payload !== 'onboarding') {
-          if (!(await applyShortcutSearchFocus())) await applyLaunchpadOpenFocus()
+          await applyLaunchpadOpenFocus()
           return
         }
         try {
@@ -350,7 +328,7 @@ export function useLaunchpadWindowController({
       disposed = true
       unlisten?.()
     }
-  }, [applyLaunchpadOpenFocus, applyShortcutSearchFocus, openOnboarding, toast])
+  }, [applyLaunchpadOpenFocus, openOnboarding, toast])
 
   useEffect(() => {
     let disposed = false

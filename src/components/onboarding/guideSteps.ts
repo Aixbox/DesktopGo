@@ -29,8 +29,8 @@ export const guideSteps = [
   {
     id: 'shortcuts',
     label: '快捷键',
-    title: '随时呼出启动台',
-    introduction: '录制或手动输入组合键，再选择打开启动台时先看图标还是直接搜索。',
+    title: '随时打开独立搜索框',
+    introduction: '录制或手动输入搜索快捷键。你还可以选择打开启动台时先看图标还是直接搜索。',
   },
   {
     id: 'ai',

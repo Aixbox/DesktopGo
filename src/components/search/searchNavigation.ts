@@ -105,7 +105,7 @@ export function shouldUseShortcutHorizontalNavigation({
   return caretAtEnd && (hasExplicitResultSelection || key === 'ArrowRight')
 }
 
-function resolveUnifiedArrowIndex({
+export function resolveUnifiedArrowIndex({
   key,
   selectedIndex,
   iconCount,

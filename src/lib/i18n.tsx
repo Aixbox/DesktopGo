@@ -232,7 +232,6 @@ const EN_MESSAGES: Record<string, string> = {
   深色模式: 'Dark',
   浅色模式: 'Light',
   简体中文: 'Simplified Chinese',
-  打开启动台快捷键: 'Launchpad shortcut',
   打开启动台时默认焦点: 'Default focus when opening Launchpad',
   '选择唤起启动台后，默认把输入焦点放到搜索栏，还是仅显示主界面。':
     'Choose whether Launchpad should focus the search box by default or just open the main surface.',
@@ -243,8 +242,8 @@ const EN_MESSAGES: Record<string, string> = {
   '每次打开启动台后，不自动激活搜索栏，只显示当前启动台界面。':
     'Each time Launchpad opens, the search box stays inactive and only the current Launchpad surface is shown.',
   '保存启动台默认焦点失败：{error}': 'Failed to save the default Launchpad focus target: {error}',
-  '修改唤起启动台的全局快捷键。录制支持 Ctrl、Alt、Shift；像 Ctrl+Space 这种可能被系统或输入法拦截的组合，可以直接手动输入。':
-    'Change the global shortcut used to open the launchpad. Recording supports Ctrl, Alt, and Shift. Shortcuts like Ctrl+Space that may be intercepted by the system or IME can be entered manually.',
+  '按下全局快捷键可打开独立搜索框。支持录制 Ctrl、Alt、Shift 组合键，也可手动输入 Ctrl+Space 等可能被系统或输入法拦截的组合。':
+    'Open the standalone search window with a global shortcut. Record a combination with Ctrl, Alt or Shift, or type it directly if the system or IME intercepts it, as with Ctrl+Space.',
   '当前生效：{shortcut}': 'Current: {shortcut}',
   '待保存：{shortcut}': 'Pending: {shortcut}',
   录制中: 'Recording',

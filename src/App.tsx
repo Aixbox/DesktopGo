@@ -10,6 +10,7 @@ const Settings = lazy(() =>
 )
 
 const AiOrganizeWindow = lazy(() => import('./components/ai/AiOrganizeWindow'))
+const SearchWindow = lazy(() => import('./components/search/SearchWindow'))
 
 const WallpaperViewer = lazy(() =>
   import('./components/viewer/WallpaperViewer').then(module => ({
@@ -48,7 +49,11 @@ function App() {
           {(page === 'settings' || page === 'ai' || page === 'wallpaper-viewer') && (
             <WindowResizeHandles />
           )}
-          {page === 'file-dialog-search' ? (
+          {page === 'search' ? (
+            <Suspense fallback={null}>
+              <SearchWindow />
+            </Suspense>
+          ) : page === 'file-dialog-search' ? (
             <Suspense fallback={<div className="h-full bg-background" />}>
               <FileDialogSearch />
             </Suspense>

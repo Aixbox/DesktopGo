@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { focusLaunchpadSearchInput } from './launchpadFocus.ts'
 
-test('shortcut focus targets the mounted search input and leaves modal focus alone', () => {
+test('launchpad open focus targets the mounted search input and leaves modal focus alone', () => {
   let focused = null
   const input = {
     focus: () => {
