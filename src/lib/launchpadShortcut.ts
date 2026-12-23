@@ -25,6 +25,10 @@ export function updateShortcut(key: ShortcutKey, shortcut: string) {
   return invoke<string>(command, { shortcut })
 }
 
+export function setShortcutRecording(recording: boolean) {
+  return invoke<void>('set_shortcut_recording', { recording })
+}
+
 export function takeLaunchpadShortcutNotice() {
   return invoke<LaunchpadShortcutStatus | null>('take_launchpad_shortcut_notice')
 }

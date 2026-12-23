@@ -51,7 +51,7 @@ import {
 export const DEFAULT_LAUNCHPAD_SHORTCUT =
   globalThis.window?.__DESKTOPGO_DEFAULTS__?.shortcut ?? 'Ctrl+Space'
 export const DEFAULT_SEARCH_SHORTCUT =
-  globalThis.window?.__DESKTOPGO_DEFAULTS__?.searchShortcut ?? 'Alt+Space'
+  globalThis.window?.__DESKTOPGO_DEFAULTS__?.searchShortcut ?? 'Ctrl+Ctrl'
 
 type SettingKey =
   | 'onboardingPending'

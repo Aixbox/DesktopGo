@@ -262,6 +262,9 @@ function renderSettings(modules) {
     '@/components/ui/button': { Button: 'button' },
     '@/components/ui/input': { Input: 'input' },
   })
+  modules['./useShortcutCapture'] = load('../settings/useShortcutCapture.ts', modules, {
+    navigator: { userAgent: 'Windows' },
+  })
   modules['./ShortcutSettingCard'] = load('../settings/ShortcutSettingCard.tsx', modules)
   const { GeneralSettingsPanel } = load('../settings/GeneralSettingsPanel.tsx', modules)
   function render(id = 'launchpad-shortcut') {
@@ -340,7 +343,7 @@ test('shortcut editors record one at a time, reset independently and save to the
   const { modules } = setup({ active: 'control+KeyK', unavailable: [] })
   modules['@/lib/settingsStore'] = {
     DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Shift+Space',
-    DEFAULT_SEARCH_SHORTCUT: 'Alt+Shift+Space',
+    DEFAULT_SEARCH_SHORTCUT: 'Ctrl+Ctrl',
     getSetting: async key => (key === 'launchpadShortcut' ? 'control+KeyK' : 'alt+KeyS'),
   }
   const core = modules['@tauri-apps/api/core']
@@ -350,7 +353,7 @@ test('shortcut editors record one at a time, reset independently and save to the
     if (command === 'get_search_shortcut_status') return { active: 'alt+KeyS', unavailable: [] }
     if (command === 'update_search_shortcut' || command === 'update_launchpad_shortcut') {
       writes.push([command, args.shortcut])
-      return command === 'update_search_shortcut' ? 'shift+alt+Space' : 'shift+control+Space'
+      return command === 'update_search_shortcut' ? 'Ctrl+Ctrl' : 'shift+control+Space'
     }
     return invoke(command, args)
   }
@@ -377,21 +380,81 @@ test('shortcut editors record one at a time, reset independently and save to the
   assert.equal(search().input.value, 'Ctrl+Alt+KeyX')
   assert.equal(search().input.readOnly, false)
   search().reset.onClick()
-  assert.equal(search().input.value, 'Alt+Shift+Space')
+  assert.equal(search().input.value, 'Ctrl+Ctrl')
   assert.equal(main().input.value, 'Ctrl+K')
   search().save.onClick()
   await settle()
-  assert.match(search().text, /当前生效：Alt \+ Shift \+ Space/)
+  assert.match(search().text, /当前生效：Ctrl \+ Ctrl/)
   assert.equal(search().save.disabled, true)
   main().reset.onClick()
   main().save.onClick()
   await settle()
   assert.match(main().text, /当前生效：Ctrl \+ Shift \+ Space/)
-  assert.equal(search().input.value, 'Alt+Shift+Space')
+  assert.equal(search().input.value, 'Ctrl+Ctrl')
   assert.deepEqual(writes, [
-    ['update_search_shortcut', 'Alt+Shift+Space'],
+    ['update_search_shortcut', 'Ctrl+Ctrl'],
     ['update_launchpad_shortcut', 'Ctrl+Shift+Space'],
   ])
+})
+
+test('standalone search records two separate Ctrl taps on release and saves the gesture', async () => {
+  const { modules } = setup({ active: 'control+Space', unavailable: [] })
+  modules['@/lib/settingsStore'] = {
+    DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Space',
+    DEFAULT_SEARCH_SHORTCUT: 'Ctrl+Ctrl',
+    getSetting: async key => (key === 'launchpadShortcut' ? 'Ctrl+Space' : 'Alt+Space'),
+  }
+  const core = modules['@tauri-apps/api/core']
+  const invoke = core.invoke
+  const saved = []
+  core.invoke = async (command, args) => {
+    if (command === 'get_search_shortcut_status') return { active: 'alt+Space', unavailable: [] }
+    if (command !== 'update_search_shortcut') return invoke(command, args)
+    saved.push(args.shortcut)
+    return args.shortcut
+  }
+  const main = renderSettings(modules)
+  const search = () => main('search-shortcut')
+  await settle()
+  const ctrl = (timeStamp, ctrlKey) => ({
+    key: 'Control',
+    code: 'ControlLeft',
+    ctrlKey,
+    timeStamp,
+    preventDefault() {},
+    stopPropagation() {},
+  })
+  const tap = (card, start) => {
+    card.input.onKeyDown(ctrl(start, true))
+    card.input.onKeyUp(ctrl(start + 40, false))
+  }
+  main().record.onClick()
+  tap(main(), 1)
+  tap(main(), 151)
+  assert.equal(main().input.readOnly, true)
+  search().record.onClick()
+  tap(search(), 300)
+  search().input.onKeyDown(ctrl(400, true))
+  search().input.onKeyDown({ ...ctrl(410, true), key: 'c', code: 'KeyC' })
+  assert.equal(search().input.value, 'Ctrl+KeyC')
+  search().record.onClick()
+  tap(search(), 500)
+  tap(search(), 1000)
+  assert.equal(search().input.readOnly, true)
+  search().input.onKeyDown(ctrl(1120, true))
+  assert.equal(search().input.readOnly, true)
+  search().input.onKeyUp(ctrl(1160, false))
+  assert.equal(search().input.value, 'Ctrl+Ctrl')
+  assert.equal(search().input.readOnly, false)
+  search().save.onClick()
+  await settle()
+  assert.deepEqual(saved, ['Ctrl+Ctrl'])
+  assert.match(search().text, /当前生效：Ctrl \+ Ctrl/)
+  assert.equal(main().input.value, 'Ctrl+Space')
+  search().input.onChange({ target: { value: 'Alt+Space' } })
+  search().save.onClick()
+  await settle()
+  assert.deepEqual(saved, ['Ctrl+Ctrl', 'Alt+Space'])
 })
 
 test('a conflicting search draft can be corrected while the launchpad key stays active', async () => {

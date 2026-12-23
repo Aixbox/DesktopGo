@@ -42,6 +42,7 @@ function load(path, modules) {
   runInNewContext(outputText, {
     exports,
     document: { hidden: false },
+    navigator: { userAgent: 'Windows' },
     require(name) {
       if (name.endsWith('.svg')) return { default: name }
       assert.ok(name in modules, name)
@@ -79,7 +80,7 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space', set
     '@/lib/importedFilesDirectory': { chooseImportedFilesDirectory: async () => 'D:/Shortcuts' },
     '@/lib/settingsStore': {
       DEFAULT_LAUNCHPAD_SHORTCUT: defaultShortcut,
-      DEFAULT_SEARCH_SHORTCUT: 'Alt+Shift+Space',
+      DEFAULT_SEARCH_SHORTCUT: 'Ctrl+Ctrl',
     },
     '@/components/settings/AppearancePresetPicker': {
       AppearancePresetPicker: 'presets',
@@ -126,6 +127,11 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space', set
   }
   modules['@/components/ui/setting-components'] = load('../ui/setting-components.tsx', modules)
   modules['@/components/settings/shortcut'] = load('../settings/shortcut.ts', modules)
+  modules['@/components/settings/useShortcutCapture'] = load('../settings/useShortcutCapture.ts', {
+    ...modules,
+    './shortcut': modules['@/components/settings/shortcut'],
+    '@/lib/launchpadShortcut': load('../../lib/launchpadShortcut.ts', modules),
+  })
   modules['./GuideOptions'] = load('./GuideOptions.tsx', modules)
   modules['./GuideContent'] = load('./GuideContent.tsx', modules)
   modules['./LaunchpadPreview'] = load('./LaunchpadPreview.tsx', modules)
@@ -305,7 +311,7 @@ test('the standalone shortcut uses the edition default even without file dialog 
   click('搜索')
   assert.ok(!render().some(item => item.role === 'switch'))
   click('恢复默认')
-  assert.equal(render().find(item => item.type === 'input').value, 'Alt+Shift+Space')
+  assert.equal(render().find(item => item.type === 'input').value, 'Ctrl+Ctrl')
 })
 
 test('conflicting shortcuts are identified while typing, including normalized key names', () => {
@@ -354,6 +360,28 @@ test('recording captures a key combination, Escape cancels recording, and restor
   assert.equal(input().value, 'Ctrl+KeyK')
   click('恢复默认')
   assert.equal(input().value, 'Ctrl+Space')
+})
+
+test('the guide accepts double Ctrl for search without taking over the launchpad shortcut', async () => {
+  const { render, click, saves } = mountGuide()
+  click('搜索')
+  click('录制快捷键')
+  const input = render().find(item => item.type === 'input')
+  for (const timeStamp of [100, 240]) {
+    input.onKeyDown({
+      key: 'Control',
+      timeStamp,
+      ctrlKey: true,
+      preventDefault() {},
+      stopPropagation() {},
+    })
+    input.onKeyUp({ key: 'Control', timeStamp: timeStamp + 35, ctrlKey: false })
+  }
+  assert.equal(render().find(item => item.type === 'input').value, 'Ctrl+Ctrl')
+  click('保存并进入')
+  await settle()
+  assert.equal(saves[0].searchShortcut, 'Ctrl+Ctrl')
+  assert.equal(saves[0].launchpadShortcut, initial.preferences.launchpadShortcut)
 })
 
 test('DesktopGo Test restores its own launchpad shortcut in onboarding', () => {

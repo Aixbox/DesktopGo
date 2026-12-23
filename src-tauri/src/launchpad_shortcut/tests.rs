@@ -3,6 +3,63 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use Target::{Launchpad, Search};
 
+#[cfg(windows)]
+#[test]
+fn double_ctrl_is_a_search_gesture_and_preserves_the_launchpad_binding() {
+    let backend = Backend::default();
+    backend.save(Search, Some("Alt+Space")).unwrap();
+    let mut bindings = backend.start("DesktopGo");
+    assert_eq!(backend.fire("Alt+Space", ShortcutState::Released), [Search]);
+    assert!(bindings.update(&backend, Launchpad, DOUBLE_CTRL).is_err());
+    for invalid in ["Ctrl", "Ctrl+Shift", "Ctrl+Ctrl+Ctrl"] {
+        assert!(bindings.update(&backend, Search, invalid).is_err());
+    }
+    assert_eq!(
+        bindings
+            .update(&backend, Search, " control + CTRL ")
+            .unwrap(),
+        DOUBLE_CTRL
+    );
+    assert_eq!(backend.saved(Search).as_deref(), Some(DOUBLE_CTRL));
+    assert!(!backend.registered.borrow().contains_key("alt+Space"));
+    let mut reopened = backend.start("DesktopGo");
+    assert_eq!(reopened.search.active.as_deref(), Some(DOUBLE_CTRL));
+    assert_eq!(
+        backend.fire("Ctrl+Space", ShortcutState::Released),
+        [Launchpad]
+    );
+    reopened.update(&backend, Search, "Alt+Space").unwrap();
+    assert!(!backend.registered.borrow().contains_key(DOUBLE_CTRL));
+    assert_eq!(backend.fire("Alt+Space", ShortcutState::Released), [Search]);
+}
+
+#[cfg(windows)]
+#[test]
+fn double_ctrl_failed_save_and_startup_failure_preserve_working_shortcuts() {
+    let backend = Backend::default();
+    backend.save(Search, Some("Alt+Space")).unwrap();
+    let mut bindings = backend.start("DesktopGo");
+    backend.fail_save.set(true);
+    assert!(bindings.update(&backend, Search, DOUBLE_CTRL).is_err());
+    assert!(!backend.registered.borrow().contains_key(DOUBLE_CTRL));
+    assert_eq!(backend.fire("Alt+Space", ShortcutState::Released), [Search]);
+    backend.fail_save.set(false);
+    backend.save(Search, Some(DOUBLE_CTRL)).unwrap();
+    backend.occupied.borrow_mut().insert(DOUBLE_CTRL.into());
+    for product in ["DesktopGo", "DesktopGo Dev", "DesktopGo Test"] {
+        let fallback = backend.start(product);
+        assert_eq!(fallback.search.unavailable, [DOUBLE_CTRL]);
+        assert_eq!(backend.saved(Search).as_deref(), Some(DOUBLE_CTRL));
+        let chord = crate::edition::for_product(product).search_fallback;
+        assert_eq!(backend.fire(chord, ShortcutState::Released), [Search]);
+    }
+    backend.occupied.borrow_mut().clear();
+    assert_eq!(
+        backend.start("DesktopGo").search.active.as_deref(),
+        Some(DOUBLE_CTRL)
+    );
+}
+
 #[derive(Default)]
 struct Backend {
     preferences: RefCell<HashMap<&'static str, String>>,
@@ -75,6 +132,18 @@ impl Backend {
         }
         calls.into_inner()
     }
+
+    fn assert_default_binding(&self, state: &LaunchpadShortcutState, target: Target, key: &str) {
+        let normalized = target.normalize(key).unwrap();
+        assert_eq!(self.saved(target).as_deref(), Some(normalized.as_str()));
+        assert_eq!(state.status(target).active, Some(normalized));
+        if key == DOUBLE_CTRL {
+            assert_eq!(self.registered.borrow().get(key), Some(&Search));
+        } else {
+            assert!(self.fire(key, ShortcutState::Pressed).is_empty());
+            assert_eq!(self.fire(key, ShortcutState::Released), [target]);
+        }
+    }
 }
 
 #[test]
@@ -87,13 +156,20 @@ fn edition_defaults_dispatch_to_separate_windows_only_on_release() {
     let test = product(include_str!("../../tauri.nsis.test.conf.json"));
     let mut keys = HashSet::new();
     let mut cli_names = HashSet::new();
-    for (product, main, search) in [
+    for (product, main, fallback) in [
         (release.as_str(), "Ctrl+Space", "Alt+Space"),
         ("DesktopGo Dev", "Ctrl+Shift+Space", "Alt+Shift+Space"),
         (test.as_str(), "Ctrl+Alt+Space", "Ctrl+Alt+Shift+Space"),
     ] {
         let edition = crate::edition::for_product(product);
-        assert_eq!((edition.shortcut, edition.search_shortcut), (main, search));
+        assert_eq!(
+            (edition.shortcut, edition.search_fallback),
+            (main, fallback)
+        );
+        let search = if cfg!(windows) { "Ctrl+Ctrl" } else { fallback };
+        assert_eq!(edition.search_shortcut, search);
+        assert!(keys.insert(normalize(main).unwrap()));
+        assert!(keys.insert(normalize(fallback).unwrap()));
         assert!(cli_names.insert(edition.cli));
         let backend = Backend::default();
         let state = LaunchpadShortcutState(Mutex::new(backend.start(product)));
@@ -106,12 +182,8 @@ fn edition_defaults_dispatch_to_separate_windows_only_on_release() {
             state.needs_attention()
         ));
         assert!(state.take_notice(true).is_none());
-        for (key, target) in [(main, Launchpad), (search, Search)] {
-            assert!(keys.insert(normalize(key).unwrap()));
-            assert_eq!(backend.saved(target), Some(normalize(key).unwrap()));
-            assert!(backend.fire(key, ShortcutState::Pressed).is_empty());
-            assert_eq!(backend.fire(key, ShortcutState::Released), [target]);
-        }
+        backend.assert_default_binding(&state, Launchpad, main);
+        backend.assert_default_binding(&state, Search, search);
     }
 }
 
@@ -138,25 +210,26 @@ fn occupied_launchpad_default_shows_once_when_visible_and_leaves_search_usable()
         );
         assert!(state.take_notice(true).is_none());
         assert!(state.needs_attention());
-        assert_eq!(
-            backend.fire(edition.search_shortcut, ShortcutState::Released),
-            [Search]
-        );
+        let search = Search.normalize(edition.search_shortcut).unwrap();
+        assert_eq!(backend.registered.borrow().get(&search), Some(&Search));
     }
 }
 
 #[test]
-fn legacy_launchpad_owns_search_default_until_search_is_reassigned() {
+fn legacy_launchpad_keeps_priority_when_the_saved_search_chord_conflicts() {
     let backend = Backend::default();
     backend.save(Launchpad, Some("Option + Space")).unwrap();
+    backend.save(Search, Some("Alt+Space")).unwrap();
     let state = LaunchpadShortcutState(Mutex::new(backend.start("DesktopGo")));
-    assert_eq!(*backend.attempts.borrow(), ["alt+Space"]);
     assert_eq!(
         backend.fire("Alt+Space", ShortcutState::Released),
         [Launchpad]
     );
     assert_eq!(state.status(Search).unavailable, ["alt+Space"]);
-    assert!(state.status(Search).active.is_none());
+    assert_eq!(
+        state.status(Search).active.as_deref(),
+        cfg!(windows).then_some(DOUBLE_CTRL)
+    );
     assert!(!state.needs_attention());
     assert!(state.take_notice(true).is_none());
     assert!(state.lock().update(&backend, Search, "Alt+Space").is_err());
@@ -171,6 +244,7 @@ fn legacy_launchpad_owns_search_default_until_search_is_reassigned() {
 fn occupied_legacy_key_remains_retryable_by_its_original_owner() {
     let backend = Backend::default();
     backend.save(Launchpad, Some("Option + Space")).unwrap();
+    backend.save(Search, Some("Alt+Space")).unwrap();
     backend.occupied.borrow_mut().insert("alt+Space".into());
     let mut bindings = backend.start("DesktopGo");
     assert_eq!(bindings.launchpad.active.as_deref(), Some("control+Space"));
@@ -198,7 +272,10 @@ fn malformed_saved_key_uses_a_temporary_default_without_losing_the_preference() 
     assert_eq!(bindings.search.unavailable, ["Space"]);
     assert_eq!(backend.saved(Search).as_deref(), Some("Space"));
     assert!(bindings.update(&backend, Search, "Alt++X").is_err());
-    assert_eq!(backend.fire("Alt+Space", ShortcutState::Released), [Search]);
+    let default = Search
+        .normalize(crate::edition::for_product("DesktopGo").search_shortcut)
+        .unwrap();
+    assert_eq!(backend.registered.borrow().get(&default), Some(&Search));
     assert_eq!(
         backend.fire("Ctrl+Space", ShortcutState::Released),
         [Launchpad]
@@ -208,6 +285,7 @@ fn malformed_saved_key_uses_a_temporary_default_without_losing_the_preference() 
 #[test]
 fn changing_both_bindings_rejects_aliases_and_keeps_each_target_after_restart() {
     let backend = Backend::default();
+    backend.save(Search, Some("Alt+Space")).unwrap();
     let mut bindings = backend.start("DesktopGo");
     for (target, other, original, updated, alias) in [
         (
@@ -288,10 +366,10 @@ fn occupied_preferences_keep_edition_fallbacks_until_retry_or_explicit_save() {
         backend.fire("Ctrl+Shift+Space", ShortcutState::Released),
         [Launchpad]
     );
-    assert_eq!(
-        backend.fire("Alt+Shift+Space", ShortcutState::Released),
-        [Search]
-    );
+    let fallback = Search
+        .normalize(crate::edition::for_product("DesktopGo Dev").search_shortcut)
+        .unwrap();
+    assert_eq!(backend.registered.borrow().get(&fallback), Some(&Search));
     assert!(bindings.update(&backend, Search, "Alt+K").is_err());
     assert_eq!(backend.saved(Search).as_deref(), Some("Alt+K"));
     assert_eq!(backend.saved(Launchpad).as_deref(), Some("control+Space"));
@@ -304,9 +382,7 @@ fn occupied_preferences_keep_edition_fallbacks_until_retry_or_explicit_save() {
     backend.occupied.borrow_mut().clear();
     bindings.update(&backend, Search, "Alt+K").unwrap();
     assert!(bindings.search.unavailable.is_empty());
-    assert!(backend
-        .fire("Alt+Shift+Space", ShortcutState::Released)
-        .is_empty());
+    assert!(!backend.registered.borrow().contains_key(&fallback));
     assert_eq!(backend.fire("Alt+K", ShortcutState::Released), [Search]);
 }
 
@@ -321,6 +397,8 @@ fn failed_save_or_unregister_restores_preferences_and_keeps_prior_working_keys()
     for target in [Launchpad, Search] {
         let old = if target == Launchpad {
             "control+Space"
+        } else if cfg!(windows) {
+            DOUBLE_CTRL
         } else {
             "alt+Space"
         };

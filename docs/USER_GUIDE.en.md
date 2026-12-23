@@ -45,7 +45,7 @@ Default values on first launch:
 - Drawer mode: Enabled
 - ⚡ Launch on startup: Enabled
 - ⌨️ Launchpad shortcut: `Ctrl+Space`
-- Standalone search shortcut: `Alt+Space`
+- Standalone search shortcut: `Ctrl+Ctrl` (tap Ctrl twice quickly)
 - Search in standard file dialogs: Disabled
 - 🗂️ Icon library view: List
 
@@ -210,6 +210,8 @@ The settings window is mainly divided into the following areas:
 Shortcut notes:
 
 - The default shortcut is `Ctrl+Space` in DesktopGo and `Ctrl+Alt+Space` in DesktopGo Test.
+- Standalone search defaults to `Ctrl+Ctrl`. Release Ctrl twice within 400 ms without pressing other keys in between. Upgrades keep your saved shortcut. To switch to the new default, go to **Settings → Shortcut and focus → Standalone search shortcut**, select **Restore default**, then **Save shortcut**.
+- If multiple editions are running, the first to enable `Ctrl+Ctrl` handles the gesture. Other editions try their own fallback shortcuts for that session. Check Settings for the active shortcut.
 - If the shortcut is in use, DesktopGo shows Launchpad with a single alert, even at sign-in. It keeps your custom shortcut and uses the default for this session if available.
 - Click **Change shortcut** in the alert or open **Settings → Shortcut and focus** from the tray. Choose a new combination and click **Save shortcut**, or free the original combination and save it again.
 - Some IMEs or system shortcuts may intercept this combination

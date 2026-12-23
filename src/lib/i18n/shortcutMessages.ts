@@ -1,5 +1,13 @@
 export const EN_SHORTCUT_MESSAGES = {
   独立搜索框快捷键: 'Standalone search shortcut',
+  '可录制组合键，也可以快速连按两次 Ctrl（Ctrl+Ctrl）打开独立搜索框。':
+    'Record a key combination or tap Ctrl twice quickly (Ctrl+Ctrl) to open standalone search.',
+  '也可以快速连按两次 Ctrl（Ctrl+Ctrl）。': 'You can also tap Ctrl twice quickly (Ctrl+Ctrl).',
+  'Ctrl+Ctrl 仅用于独立搜索框。': 'Ctrl+Ctrl is only available for standalone search.',
+  '另一个 DesktopGo 版本正在使用 Ctrl+Ctrl。': 'Another edition of DesktopGo is using Ctrl+Ctrl.',
+  '当前系统不支持连按两次 Ctrl。': 'This system does not support double-tapping Ctrl.',
+  '无法启用连按两次 Ctrl，请改用其他快捷键。':
+    'Could not enable double-tapping Ctrl. Try another shortcut.',
   '分别设置启动台与独立搜索框的全局快捷键。支持录制 Ctrl、Alt、Shift 组合键，也可以手动输入。':
     'Set a separate shortcut for each window. Record a combination using Ctrl, Alt or Shift, or type it manually.',
   '打开启动台，按下方的默认焦点设置显示图标或聚焦搜索栏。':

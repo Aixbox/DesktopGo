@@ -58,9 +58,9 @@ test('first launch and reset use the current edition shortcut and store', async 
   }
   t.after(() => delete globalThis.window)
   for (const [shortcut, searchShortcut, storeDir] of [
-    ['Ctrl+Space', 'Alt+Space', ''],
-    ['Ctrl+Alt+Space', 'Ctrl+Alt+Shift+Space', ''],
-    ['Ctrl+Shift+Space', 'Alt+Shift+Space', 'C:/AppData/com.aixbox.desktopgo/dev'],
+    ['Ctrl+Space', 'Ctrl+Ctrl', ''],
+    ['Ctrl+Alt+Space', 'Ctrl+Ctrl', ''],
+    ['Ctrl+Shift+Space', 'Ctrl+Ctrl', 'C:/AppData/com.aixbox.desktopgo/dev'],
   ]) {
     saved.clear()
     globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut, searchShortcut, storeDir } }
@@ -108,14 +108,14 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
   const upgraded = await import('./settingsStore.ts?upgrade')
   assert.equal(await upgraded.getSetting('onboardingPending'), false)
   assert.equal(await upgraded.getSetting('launchpadShortcut'), 'alt+Space')
-  assert.equal(await upgraded.getSetting('searchShortcut'), 'Alt+Space')
+  assert.equal(await upgraded.getSetting('searchShortcut'), 'Ctrl+Ctrl')
   await upgraded.setSetting('searchShortcut', 'alt+KeyS')
   const reopened = await import('./settingsStore.ts?dual-shortcuts')
   assert.equal(await reopened.getSetting('searchShortcut'), 'alt+KeyS')
   assert.equal(await reopened.getSetting('launchpadShortcut'), 'alt+Space')
   saved.set('searchShortcut', false)
   const repaired = await import('./settingsStore.ts?repair-search-shortcut')
-  assert.equal(await repaired.getSetting('searchShortcut'), 'Alt+Space')
+  assert.equal(await repaired.getSetting('searchShortcut'), 'Ctrl+Ctrl')
   assert.equal(await repaired.getSetting('launchpadShortcut'), 'alt+Space')
 })
 

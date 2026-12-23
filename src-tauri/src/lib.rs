@@ -330,6 +330,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         window::search::set_search_window_expanded,
         update_launchpad_shortcut,
         commands::update_search_shortcut,
+        #[cfg(windows)]
+        launchpad_shortcut::double_ctrl::set_shortcut_recording,
         set_file_dialog_search_enabled,
         is_file_dialog_search_supported,
         close_settings_window,
@@ -398,7 +400,10 @@ pub fn run() {
         }
         RunEvent::Exit => {
             #[cfg(windows)]
-            running_app_status::uninstall();
+            {
+                let _ = launchpad_shortcut::double_ctrl::stop();
+                running_app_status::uninstall();
+            }
             everything::shutdown_search_runtime(app_handle);
         }
         _ => {}

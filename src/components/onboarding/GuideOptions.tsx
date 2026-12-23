@@ -1,13 +1,10 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { FolderOpen, RotateCcw } from 'lucide-react'
 import { useAiOrganizeConfig } from '@/components/ai/useAiOrganizeConfig'
 import { CliInstallCard } from '@/components/settings/CliInstallCard'
-import {
-  buildShortcutFromKeyDown,
-  formatShortcutForInput,
-  normalizeShortcutDraftText,
-} from '@/components/settings/shortcut'
+import { useShortcutCapture } from '@/components/settings/useShortcutCapture'
+import { formatShortcutForInput, normalizeShortcutDraftText } from '@/components/settings/shortcut'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SegmentedControl, SwitchButton } from '@/components/ui/setting-components'
@@ -127,21 +124,17 @@ function useGuideShortcut({ draft, setDraft, shortcutKey }: GuideShortcutProps) 
     setRecording(false)
     setDraft(current => ({ ...current, [shortcutKey]: shortcut }))
   }
-  const record = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (!recording) return
-    if (event.key === 'Tab' && !event.ctrlKey && !event.altKey) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.key === 'Escape') {
+  const capture = useShortcutCapture({
+    shortcutKey,
+    recording,
+    cancelOnModifiedEscape: true,
+    capture: update,
+    error: setError,
+    cancel: () => {
       setRecording(false)
       setError('')
-      return
-    }
-    if (event.repeat || ['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return
-    const result = buildShortcutFromKeyDown(event)
-    if (result.shortcut) update(result.shortcut)
-    else setError(result.error ?? t('未能识别该快捷键。'))
-  }
+    },
+  })
   const stop = () => {
     setRecording(false)
     const shortcut = normalizeShortcutDraftText(value)
@@ -152,14 +145,15 @@ function useGuideShortcut({ draft, setDraft, shortcutKey }: GuideShortcutProps) 
     setRecording(!recording)
     input.current?.focus()
   }
-  return { input, recording, message, value, record, update, stop, toggle }
+  return { input, recording, message, value, ...capture, update, stop, toggle }
 }
 
 function ShortcutInput(props: GuideShortcutProps) {
   const { t } = useI18n()
   const search = props.shortcutKey === 'searchShortcut'
   const defaultKey = search ? DEFAULT_SEARCH_SHORTCUT : DEFAULT_LAUNCHPAD_SHORTCUT
-  const { input, recording, message, value, record, update, stop, toggle } = useGuideShortcut(props)
+  const { input, recording, message, value, onKeyDown, onKeyUp, doubleCtrl, update, stop, toggle } =
+    useGuideShortcut(props)
   return (
     <div className="onboarding-row">
       <div className="w-full space-y-2">
@@ -177,7 +171,8 @@ function ShortcutInput(props: GuideShortcutProps) {
             onChange={event => {
               if (!recording) update(event.target.value)
             }}
-            onKeyDown={record}
+            onKeyDown={onKeyDown}
+            onKeyUp={onKeyUp}
             onBlur={stop}
           />
           <Button variant="outline" onMouseDown={event => event.preventDefault()} onClick={toggle}>
@@ -194,6 +189,11 @@ function ShortcutInput(props: GuideShortcutProps) {
             <RotateCcw />
           </Button>
         </div>
+        {doubleCtrl && (
+          <p className="text-xs font-normal text-muted-foreground">
+            {t('也可以快速连按两次 Ctrl（Ctrl+Ctrl）。')}
+          </p>
+        )}
         {message && (
           <p id="guide-shortcut-error" role="alert" className="text-xs text-destructive">
             {message}

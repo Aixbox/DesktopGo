@@ -1,4 +1,5 @@
 const DEV_PRODUCT: &str = "DesktopGo Dev";
+pub(crate) const DOUBLE_CTRL: &str = "Ctrl+Ctrl";
 
 // The single-instance plugin reads the identifier before setup. The CLI uses the
 // package name for both its install directory and its pipe discovery file.
@@ -13,26 +14,29 @@ pub(crate) fn configure_context(context: &mut tauri::Context<tauri::Wry>) {
 pub(crate) struct Edition {
     pub shortcut: &'static str,
     pub search_shortcut: &'static str,
+    pub search_fallback: &'static str,
     pub cli: &'static str,
 }
 
 pub(crate) fn for_product(product: &str) -> Edition {
-    match product {
-        DEV_PRODUCT => Edition {
-            shortcut: "Ctrl+Shift+Space",
-            search_shortcut: "Alt+Shift+Space",
-            cli: "desktopgo-dev-cli",
+    let (shortcut, search_fallback, cli) = match product {
+        DEV_PRODUCT => ("Ctrl+Shift+Space", "Alt+Shift+Space", "desktopgo-dev-cli"),
+        "DesktopGo Test" => (
+            "Ctrl+Alt+Space",
+            "Ctrl+Alt+Shift+Space",
+            "desktopgo-test-cli",
+        ),
+        _ => ("Ctrl+Space", "Alt+Space", "desktopgo-cli"),
+    };
+    Edition {
+        shortcut,
+        search_shortcut: if cfg!(windows) {
+            DOUBLE_CTRL
+        } else {
+            search_fallback
         },
-        "DesktopGo Test" => Edition {
-            shortcut: "Ctrl+Alt+Space",
-            search_shortcut: "Ctrl+Alt+Shift+Space",
-            cli: "desktopgo-test-cli",
-        },
-        _ => Edition {
-            shortcut: "Ctrl+Space",
-            search_shortcut: "Alt+Space",
-            cli: "desktopgo-cli",
-        },
+        search_fallback,
+        cli,
     }
 }
 

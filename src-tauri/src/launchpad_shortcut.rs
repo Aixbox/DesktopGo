@@ -1,9 +1,14 @@
 use crate::{
-    edition::Edition, request_main_window_show, storage_profile, window::search::SearchWindow,
+    edition::{Edition, DOUBLE_CTRL},
+    request_main_window_show, storage_profile,
+    window::search::SearchWindow,
 };
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+
+#[cfg(windows)]
+pub(crate) mod double_ctrl;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -12,6 +17,23 @@ pub(crate) enum Target {
 }
 
 impl Target {
+    fn normalize(self, shortcut: &str) -> Result<String, String> {
+        let ctrl = |s: &str| matches!(s.trim().to_ascii_lowercase().as_str(), "ctrl" | "control");
+        if shortcut
+            .split_once('+')
+            .is_some_and(|(a, b)| ctrl(a) && ctrl(b))
+        {
+            if self != Self::Search {
+                return Err("Ctrl+Ctrl 仅用于独立搜索框。".into());
+            }
+            if !cfg!(windows) {
+                return Err("当前系统不支持连按两次 Ctrl。".into());
+            }
+            return Ok(DOUBLE_CTRL.into());
+        }
+        normalize(shortcut)
+    }
+
     fn setting(self) -> &'static str {
         match self {
             Self::Launchpad => "launchpadShortcut",
@@ -96,6 +118,10 @@ trait ShortcutBackend {
 
 impl ShortcutBackend for AppHandle {
     fn register(&self, target: Target, key: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        if key == DOUBLE_CTRL {
+            return double_ctrl::start(self);
+        }
         self.global_shortcut()
             .on_shortcut(key, move |app, shortcut, event| {
                 // 插件持有注册表锁时执行回调，离开回调后再读取换键结果，避免锁顺序反转。
@@ -122,6 +148,10 @@ impl ShortcutBackend for AppHandle {
     }
 
     fn unregister(&self, key: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        if key == DOUBLE_CTRL {
+            return double_ctrl::stop();
+        }
         self.global_shortcut()
             .unregister(key)
             .map_err(|error| error.to_string())
@@ -188,7 +218,7 @@ impl Bindings {
             let Some(active) = bindings.status(target).active.as_deref() else {
                 continue;
             };
-            if active != requested {
+            if saved.as_deref() != Some(active) {
                 if let Err(error) = backend.save(target, Some(active)) {
                     log::warn!("Failed to normalize {target:?} shortcut: {error}");
                 }
@@ -198,6 +228,11 @@ impl Bindings {
             if bindings.status(target).active.is_none() {
                 bindings.try_start(backend, target, default);
             }
+        }
+        // A different DesktopGo edition may already own the gesture. Keep the
+        // preferred key intact and use this edition's chord for this session.
+        if bindings.search.active.is_none() && edition.search_fallback != edition.search_shortcut {
+            bindings.try_start(backend, Target::Search, edition.search_fallback);
         }
         bindings
     }
@@ -211,7 +246,7 @@ impl Bindings {
 
     fn try_start(&mut self, backend: &impl ShortcutBackend, target: Target, shortcut: &str) {
         let (status, other) = self.pair(target);
-        let key = match normalize(shortcut) {
+        let key = match target.normalize(shortcut) {
             Ok(key) => key,
             Err(error) => {
                 log::warn!("Invalid {target:?} shortcut: {error}");
@@ -242,7 +277,7 @@ impl Bindings {
         target: Target,
         shortcut: &str,
     ) -> Result<String, String> {
-        let key = normalize(shortcut)?;
+        let key = target.normalize(shortcut)?;
         let (status, other) = self.pair(target);
         let changed = status.active.as_deref() != Some(&key);
         // 旧启动台键和新搜索默认键相同且被外部占用时，释放后仍应允许原入口重试。

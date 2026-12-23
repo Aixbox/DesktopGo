@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SettingCard } from '@/components/ui/setting-components'
@@ -16,8 +16,8 @@ import {
   getSetting,
 } from '@/lib/settingsStore'
 import { cn } from '@/lib/utils'
+import { useShortcutCapture } from './useShortcutCapture'
 import {
-  buildShortcutFromKeyDown,
   formatShortcutForDisplay,
   formatShortcutForInput,
   normalizeShortcutDraftText,
@@ -170,35 +170,22 @@ function useShortcutRecording(
     input.current?.focus()
     toast.info(translate('开始录制快捷键，请按下新的组合键。'), editor.notice)
   }
-  function record(event: KeyboardEvent<HTMLInputElement>) {
-    if (!recording || (event.key === 'Tab' && !event.ctrlKey && !event.altKey)) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.repeat || ['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return
-    if (
-      event.code === 'Escape' &&
-      !event.ctrlKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      !event.metaKey
-    ) {
+  const capture = useShortcutCapture({
+    shortcutKey,
+    recording,
+    cancel: () => setRecording(null),
+    error: message => toast.error(message, editor.notice),
+    capture: shortcut => {
+      editor.setDraft(shortcut)
       setRecording(null)
-      return
-    }
-    const result = buildShortcutFromKeyDown(event)
-    if (!result.shortcut) {
-      toast.error(result.error ?? translate('未能识别该快捷键。'), editor.notice)
-      return
-    }
-    editor.setDraft(result.shortcut)
-    setRecording(null)
-    toast.success(
-      translate('已捕获 {shortcut}，点击“保存快捷键”后生效。', {
-        shortcut: formatShortcutForDisplay(result.shortcut),
-      }),
-      editor.notice
-    )
-  }
+      toast.success(
+        translate('已捕获 {shortcut}，点击“保存快捷键”后生效。', {
+          shortcut: formatShortcutForDisplay(shortcut),
+        }),
+        editor.notice
+      )
+    },
+  })
   function restoreDefault() {
     setRecording(null)
     const { setDraft, notice, saved, unavailable } = editor
@@ -216,18 +203,23 @@ function useShortcutRecording(
       notice
     )
   }
-  return { input, record, toggleRecording, restoreDefault }
+  return { input, ...capture, toggleRecording, restoreDefault }
 }
 
 export function ShortcutSettingCard(props: ShortcutSettingProps) {
   const { shortcutKey, settingId, recording, setRecording } = props
   const editor = useShortcutSetting(shortcutKey)
-  const { input, record, toggleRecording, restoreDefault } = useShortcutRecording(props, editor)
+  const { input, onKeyDown, onKeyUp, doubleCtrl, toggleRecording, restoreDefault } =
+    useShortcutRecording(props, editor)
   return (
     <SettingCard
       settingId={settingId}
       label={editor.notice.title}
-      desc={translate(shortcuts[shortcutKey].description)}
+      desc={
+        doubleCtrl
+          ? translate('可录制组合键，也可以快速连按两次 Ctrl（Ctrl+Ctrl）打开独立搜索框。')
+          : translate(shortcuts[shortcutKey].description)
+      }
     >
       <ShortcutIndicators editor={editor} recording={recording} />
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
@@ -242,7 +234,8 @@ export function ShortcutSettingCard(props: ShortcutSettingProps) {
           autoCorrect="off"
           autoCapitalize="off"
           onChange={event => editor.setDraft(event.target.value)}
-          onKeyDown={record}
+          onKeyDown={onKeyDown}
+          onKeyUp={onKeyUp}
           onBlur={() => {
             if (recording) setRecording(null)
           }}
