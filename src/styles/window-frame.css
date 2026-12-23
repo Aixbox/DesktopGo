@@ -105,10 +105,17 @@ body::before {
   isolation: isolate;
 }
 
-/* 伴随窗口的顶边直接对齐文件对话框的可见底边。 */
-body:has(.file-dialog-search) #root,
+/* 收起时只有 44px 高，窗口的固定裁切曲线会越过中线。
+ * 让浏览器用同一个圆角盒裁切内容并绘制投影，顶边紧贴对话框。 */
 body:has(.file-dialog-search)::before {
+  content: none;
+}
+
+body:has(.file-dialog-search) #root {
   top: 0;
+  clip-path: none;
+  border-radius: var(--radius-field);
+  box-shadow: var(--window-edge-shadow);
 }
 
 /* 每个独立绘制层只裁一次。clip-path 能裁到 fixed 后代且保留视口坐标；

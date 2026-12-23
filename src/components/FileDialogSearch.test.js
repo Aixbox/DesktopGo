@@ -90,6 +90,8 @@ function render(overrides, response = 'navigated', kind = 'save') {
   input.ref.current = { value: search.keyword }
   const key = (key, opts) => input.onKeyDown({ key, nativeEvent: {}, preventDefault() {}, ...opts })
   return {
+    header: collect(tree, 'header')[0],
+    results: collect(tree, 'section')[0],
     list: collect(tree, 'list')[0],
     input,
     key,
@@ -100,6 +102,15 @@ function render(overrides, response = 'navigated', kind = 'save') {
     },
   }
 }
+
+test('only the expanded results draw a divider below the input', () => {
+  for (const keyword of ['', '   ', 'report']) {
+    const { header, results } = render({ keyword })
+    assert.doesNotMatch(header.className, /\bborder-b\b/)
+    if (keyword.trim()) assert.match(results.className, /\bborder-t\b/)
+    else assert.equal(results, undefined)
+  }
+})
 
 test('a mounted form reports its initial size for the current session without taking focus', () => {
   for (const keyword of ['', 'report']) {

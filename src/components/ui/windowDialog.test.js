@@ -49,6 +49,16 @@ test('each independent window layer uses the same viewport inset and a single ro
   assert.deepEqual(values(hitArea, 'corner-shape'), ['inherit'])
   assert.deepEqual(values('body', 'clip-path'), [])
   assert.deepEqual(values('body::before', 'box-shadow'), ['var(--window-edge-shadow)'])
+
+  // Both the compact and expanded bar clip content and cast a shadow from the same box.
+  const companion = 'body:has(.file-dialog-search)'
+  const frame = companion + ' #root'
+  assert.deepEqual(values(companion + '::before', 'content'), ['none'])
+  assert.deepEqual(values(frame, 'top'), ['0'])
+  assert.deepEqual(values(frame, 'clip-path'), ['none'])
+  assert.deepEqual(values(frame, 'border-radius'), ['var(--radius-field)'])
+  assert.deepEqual(values(frame, 'box-shadow'), ['var(--window-edge-shadow)'])
+  assert.deepEqual(values('#root', 'overflow'), ['hidden'])
 })
 
 function renderDialog(file, name, props) {

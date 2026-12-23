@@ -183,7 +183,7 @@ function DialogSearchForm({
   }
   return (
     <main className="file-dialog-search flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex h-[44px] shrink-0 items-center gap-3 border-b border-border px-4">
+      <header className="flex h-[44px] shrink-0 items-center gap-3 px-4">
         <Search aria-hidden="true" className="size-4 text-muted-foreground" />
         <Input
           ref={input}
@@ -200,7 +200,7 @@ function DialogSearchForm({
         <span className="text-xs text-muted-foreground">{t(dialogLabels[session.kind])}</span>
       </header>
       {expanded && (
-        <section className="min-h-0 flex-1 px-2" aria-label={t('搜索结果')}>
+        <section className="min-h-0 flex-1 border-t border-border px-2" aria-label={t('搜索结果')}>
           <DialogResults search={search} count={count} activate={activate} />
         </section>
       )}
