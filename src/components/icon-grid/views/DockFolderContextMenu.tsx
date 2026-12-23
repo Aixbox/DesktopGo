@@ -5,17 +5,27 @@ import { MenuItem } from '../../ui/menu'
 
 export function DockFolderContextMenu({
   name,
+  folderOpen,
+  sharedLayoutActive,
   onOpen,
   onRemove,
   children,
 }: {
   name: string
+  folderOpen: boolean
+  sharedLayoutActive: boolean
   onOpen: () => void
   onRemove: () => void
   children: ReactElement
 }) {
   return (
-    <FocusedItemMenu trigger={children} width={176} label={name}>
+    <FocusedItemMenu
+      trigger={children}
+      width={176}
+      label={name}
+      disabled={folderOpen}
+      deferOpen={sharedLayoutActive}
+    >
       <MenuItem className="px-3 py-2 text-foreground/85" onSelect={onOpen}>
         {translate('打开')}
       </MenuItem>

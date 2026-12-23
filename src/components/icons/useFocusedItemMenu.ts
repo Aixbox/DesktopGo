@@ -1,7 +1,7 @@
 import {
   useCallback,
-  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -19,40 +19,70 @@ interface FocusSnapshot {
   direction: 'ltr' | 'rtl'
 }
 
-export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
+interface PendingMenu {
+  target: HTMLElement
+  shiftPointer: boolean
+}
+
+type MenuSession = FocusSnapshot | PendingMenu
+
+export function useFocusedItemMenu(disabled: boolean, deferOpen: boolean, onOpen?: () => void) {
   const menuId = useId()
   const targetRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const restoreFocusRef = useRef(false)
-  const [snapshot, setSnapshot] = useState<FocusSnapshot | null>(null)
+  const [session, setSession] = useState<MenuSession | null>(null)
+  const pending = session && 'target' in session ? session : null
+  const snapshot = session && 'visual' in session ? session : null
   const open = snapshot !== null && !disabled
+  if (disabled && session) setSession(null)
+  const setContent = useCallback((node: HTMLDivElement | null) => {
+    contentRef.current = node
+  }, [])
   const close = useCallback((restoreFocus = false) => {
     restoreFocusRef.current = restoreFocus
-    setSnapshot(null)
+    setSession(null)
   }, [])
-  useEffect(() => {
-    if (disabled) close()
-  }, [disabled, close])
+  const present = useCallback(
+    ({ target, shiftPointer }: PendingMenu) => {
+      if (target !== targetRef.current || !target.isConnected) {
+        close()
+        return
+      }
+      restoreFocusRef.current = false
+      const viewport = document.getElementById('root')?.getBoundingClientRect() ?? {
+        left: 0,
+        top: 0,
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }
+      const direction = window.getComputedStyle(target).direction === 'rtl' ? 'rtl' : 'ltr'
+      setSession({
+        shiftPointer,
+        item: target.getBoundingClientRect(),
+        visual: readFocusedItemVisual(target),
+        viewport,
+        direction,
+      })
+      onOpen?.()
+    },
+    [close, onOpen]
+  )
+  // The returning folder paints its icons in the modal, leaving the tile hidden.
+  // Measure on the first frame after Motion hands the preview back to the tile.
+  useLayoutEffect(() => {
+    if (!pending || deferOpen || disabled) return
+    const frame = window.requestAnimationFrame(() => present(pending))
+    return () => window.cancelAnimationFrame(frame)
+  }, [pending, deferOpen, disabled, present])
   const show = (shiftPointer = false) => {
     const target = targetRef.current
     if (disabled || !target) return
-    const viewport = document.getElementById('root')?.getBoundingClientRect() ?? {
-      left: 0,
-      top: 0,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    }
-    const direction = window.getComputedStyle(target).direction === 'rtl' ? 'rtl' : 'ltr'
-    setSnapshot({
-      shiftPointer,
-      item: target.getBoundingClientRect(),
-      visual: readFocusedItemVisual(target),
-      viewport,
-      direction,
-    })
-    onOpen?.()
+    const request = { target, shiftPointer }
+    if (deferOpen) setSession(request)
+    else present(request)
   }
-  useFocusedMenuDismissal(open ? snapshot?.visual : undefined, targetRef, contentRef, close, menuId)
+  useFocusedMenuDismissal(session, targetRef, contentRef, close, menuId)
   const onContextMenu = (event: MouseEvent<HTMLElement>) => {
     if (event.defaultPrevented) return
     event.preventDefault()
@@ -67,7 +97,7 @@ export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
   }
   return {
     targetRef,
-    contentRef,
+    setContent,
     restoreFocusRef,
     snapshot,
     open,
@@ -79,14 +109,15 @@ export function useFocusedItemMenu(disabled: boolean, onOpen?: () => void) {
 }
 
 function useFocusedMenuDismissal(
-  visual: FocusedItemVisual | undefined,
+  session: MenuSession | null,
   targetRef: RefObject<HTMLElement | null>,
   contentRef: RefObject<HTMLDivElement | null>,
   close: (restoreFocus?: boolean) => void,
   menuId: string
 ) {
-  useEffect(() => {
-    if (!visual) return
+  useLayoutEffect(() => {
+    if (!session) return
+    const visual = 'visual' in session ? session.visual : null
     const dismiss = () => close()
     const isOwnedSubmenu = (target: EventTarget | null) =>
       (target as Element | null)
@@ -95,7 +126,9 @@ function useFocusedMenuDismissal(
     const isMenuContent = (target: EventTarget | null) =>
       contentRef.current?.contains(target as Node) || isOwnedSubmenu(target)
     const isOutside = (event: Event) =>
-      !isFocusTargetInteraction(event, targetRef.current, visual) && !isMenuContent(event.target)
+      visual &&
+      !isFocusTargetInteraction(event, targetRef.current, visual) &&
+      !isMenuContent(event.target)
     const consumeOutside = (event: Event) => {
       if (!isOutside(event)) return
       event.preventDefault()
@@ -115,13 +148,15 @@ function useFocusedMenuDismissal(
       if (isOwnedSubmenu(event.target)) return
       event.preventDefault()
       event.stopPropagation()
-      close(true)
+      close(!!visual)
     }
+    // A pending request has no backdrop: let the next press reach its target.
+    const onPress = visual ? consumeOutside : dismiss
     window.addEventListener('keydown', handleKey, true)
     window.addEventListener('blur', dismiss)
     window.addEventListener('resize', dismiss)
     document.addEventListener('scroll', handleScroll, true)
-    document.addEventListener('pointerdown', consumeOutside, true)
+    document.addEventListener('pointerdown', onPress, true)
     document.addEventListener('click', dismissOutside, true)
     document.addEventListener('contextmenu', dismissOutside, true)
     document.addEventListener('wheel', consumeOutside, { capture: true, passive: false })
@@ -130,10 +165,10 @@ function useFocusedMenuDismissal(
       window.removeEventListener('blur', dismiss)
       window.removeEventListener('resize', dismiss)
       document.removeEventListener('scroll', handleScroll, true)
-      document.removeEventListener('pointerdown', consumeOutside, true)
+      document.removeEventListener('pointerdown', onPress, true)
       document.removeEventListener('click', dismissOutside, true)
       document.removeEventListener('contextmenu', dismissOutside, true)
       document.removeEventListener('wheel', consumeOutside, true)
     }
-  }, [visual, close, targetRef, contentRef, menuId])
+  }, [session, close, targetRef, contentRef, menuId])
 }

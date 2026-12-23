@@ -19,6 +19,7 @@ interface FocusedItemMenuProps {
   trigger: ReactElement
   children: ReactNode
   disabled?: boolean
+  deferOpen?: boolean
   width?: number
   label?: string
   onOpen?: () => void
@@ -51,34 +52,34 @@ export function FocusedItemMenu({
   trigger,
   children,
   disabled = false,
+  deferOpen = false,
   width = 224,
   label,
   onOpen,
   onContextMenuCapture,
 }: FocusedItemMenuProps) {
-  const focus = useFocusedItemMenu(disabled, onOpen)
+  const { open, snapshot, close, targetRef, menuId, onContextMenu, onKeyDown, ...content } =
+    useFocusedItemMenu(disabled, deferOpen, onOpen)
   return (
     <Menu
-      open={focus.open}
+      open={open}
       modal={false}
-      dir={focus.snapshot?.direction}
-      onOpenChange={open => {
-        if (!open) focus.close()
+      dir={snapshot?.direction}
+      onOpenChange={next => {
+        if (!next) close()
       }}
     >
-      <FocusedItemMenuContext.Provider
-        value={{ focused: focus.open, dismiss: focus.close, menuId: focus.menuId }}
-      >
+      <FocusedItemMenuContext.Provider value={{ focused: open, dismiss: close, menuId }}>
         <MenuAnchor asChild>
           <Slot
-            ref={focus.targetRef}
+            ref={targetRef}
             data-app-context-menu-trigger="true"
-            data-item-menu-focused={focus.open ? 'true' : undefined}
+            data-item-menu-focused={open ? 'true' : undefined}
             onContextMenuCapture={onContextMenuCapture}
-            onContextMenu={focus.onContextMenu}
+            onContextMenu={onContextMenu}
             onFocusCapture={trackTileFocus}
             onKeyDownCapture={trackTileKey}
-            onKeyDown={focus.onKeyDown}
+            onKeyDown={onKeyDown}
             onPointerDownCapture={event => {
               // Capture can flush before the handle receives pointerdown. Let the
               // resize handler establish its session before it dismisses this menu.
@@ -87,16 +88,22 @@ export function FocusedItemMenu({
               )
               // Shift 点击已聚焦的按钮不会触发新的 focus 事件。
               if (event.shiftKey && !resizeHandle) markShiftPointerFocus(event.currentTarget)
-              if (event.button === 0 && !resizeHandle) focus.close()
+              if (event.button === 0 && !resizeHandle) close()
             }}
           >
             {trigger}
           </Slot>
         </MenuAnchor>
-        {focus.open && focus.snapshot ? (
+        {open && snapshot ? (
           <>
-            <FocusedItemPresentation targetRef={focus.targetRef} {...focus.snapshot} />
-            <FocusedMenuContent focus={focus} width={width} label={label}>
+            <FocusedItemPresentation targetRef={targetRef} {...snapshot} />
+            <FocusedMenuContent
+              {...content}
+              targetRef={targetRef}
+              snapshot={snapshot}
+              width={width}
+              label={label}
+            >
               {children}
             </FocusedMenuContent>
           </>
@@ -106,15 +113,15 @@ export function FocusedItemMenu({
   )
 }
 
-function useMeasuredMenu(focus: FocusController) {
+function useMeasuredMenu(setContent: FocusController['setContent']) {
   const [height, setHeight] = useState(320)
   const [node, setNode] = useState<HTMLDivElement | null>(null)
   const bindContent = useCallback(
     (element: HTMLDivElement | null) => {
-      focus.contentRef.current = element
+      setContent(element)
       setNode(element)
     },
-    [focus.contentRef]
+    [setContent]
   )
   useLayoutEffect(() => {
     if (!node) return
@@ -128,19 +135,21 @@ function useMeasuredMenu(focus: FocusController) {
 }
 
 function FocusedMenuContent({
-  focus,
+  targetRef,
+  restoreFocusRef,
+  setContent,
+  snapshot,
   width,
   label,
   children,
-}: {
-  focus: FocusController
+}: Pick<FocusController, 'targetRef' | 'restoreFocusRef' | 'setContent'> & {
+  snapshot: NonNullable<FocusController['snapshot']>
   width: number
   label?: string
   children: ReactNode
 }) {
-  const { height, bindContent } = useMeasuredMenu(focus)
-  if (!focus.snapshot) return null
-  const placement = placeItemMenu(focus.snapshot.item, focus.snapshot.viewport, { width, height })
+  const { height, bindContent } = useMeasuredMenu(setContent)
+  const placement = placeItemMenu(snapshot.item, snapshot.viewport, { width, height })
   return (
     <MenuContent
       ref={bindContent}
@@ -149,9 +158,7 @@ function FocusedMenuContent({
       side={placement.side}
       sideOffset={ITEM_MENU_GAP}
       align={
-        focus.snapshot.direction === 'rtl' && ['top', 'bottom'].includes(placement.side)
-          ? 'end'
-          : 'start'
+        snapshot.direction === 'rtl' && ['top', 'bottom'].includes(placement.side) ? 'end' : 'start'
       }
       alignOffset={placement.alignOffset}
       avoidCollisions={false}
@@ -167,18 +174,18 @@ function FocusedMenuContent({
       onInteractOutside={event => {
         // The backdrop consumes dismissal clicks; the real tile remains an interactive resize/drag target.
         if (
-          focus.targetRef.current?.contains(event.target as Node) ||
+          targetRef.current?.contains(event.target as Node) ||
           (event.target as Element)?.closest('[data-item-focus-backdrop]')
         )
           event.preventDefault()
       }}
       onCloseAutoFocus={event => {
         event.preventDefault()
-        const target = focus.targetRef.current
-        if (!focus.restoreFocusRef.current || !target) return
+        const target = targetRef.current
+        if (!restoreFocusRef.current || !target) return
         target.focus({ preventScroll: true })
         // Esc 会使归还的焦点匹配 :focus-visible，沿用打开菜单时的手势。
-        if (focus.snapshot?.shiftPointer) markShiftPointerFocus(target)
+        if (snapshot.shiftPointer) markShiftPointerFocus(target)
       }}
     >
       {children}

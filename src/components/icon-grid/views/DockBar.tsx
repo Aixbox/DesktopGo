@@ -674,6 +674,7 @@ export function DockBar({
                   folderPreviewFreezeTargetId === id ||
                   folderCreateTransitionTargetId === id)
               const folderOpen = item?.kind === 'folder' && openFolderId === item.id
+              const folderLayoutActive = item?.kind === 'folder' && activeFolderSharedLayoutIds.has(item.id)
 
               return (
                 <div
@@ -747,6 +748,8 @@ export function DockBar({
                     ) : item.kind === 'folder' ? (
                       <DockFolderContextMenu
                         name={item.name}
+                        folderOpen={folderOpen}
+                        sharedLayoutActive={folderLayoutActive}
                         onOpen={() => onOpenFolder(item.id)}
                         onRemove={() => onRemoveItem(id)}
                       >
@@ -782,7 +785,7 @@ export function DockBar({
                             }}
                           >
                             <div
-                              className={`relative flex items-center justify-center ${folderTileVisibilityClass(folderOpen, activeFolderSharedLayoutIds.has(item.id))}`}
+                              className={`relative flex items-center justify-center ${folderTileVisibilityClass(folderOpen, folderLayoutActive)}`}
                               style={{ width: dockButtonSize, height: dockButtonSize }}
                             >
                               <motion.div data-item-focus-visual

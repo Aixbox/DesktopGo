@@ -80,6 +80,7 @@ function OuterFolderTileComponent({
       width={176}
       label={folder.name}
       disabled={folderPreview || folderOpen}
+      deferOpen={sharedLayoutSource && sharedLayoutActive}
       trigger={
         <div
           data-icon

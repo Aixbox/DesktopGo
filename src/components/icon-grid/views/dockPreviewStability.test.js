@@ -29,7 +29,9 @@ function loadDock() {
       useRunningAppState: id => ({ a: 'foreground', b: 'background' })[id],
     },
     '@/components/launchpad/RunningAppIndicator': { RunningAppIndicator: 'app-indicator' },
-    './DockFolderContextMenu': { DockFolderContextMenu: 'folder-menu' },
+    '../../../lib/i18n': { translate: value => value },
+    '../../icons/FocusedItemMenu': { FocusedItemMenu: 'folder-menu' },
+    '../../ui/menu': { MenuItem: 'menu-item' },
     '../domain/dock': { DOCK_GAP, getDockButtonSize },
     './folderVisualPolicy': folderVisualPolicy,
     './FolderVisuals': { FolderIconVisual: 'folder' },
@@ -61,6 +63,7 @@ function loadDock() {
   }
   modules['./DockAppButton'] = load('./DockAppButton')
   modules['./IconSelectionBadge'] = load('./IconSelectionBadge')
+  modules['./DockFolderContextMenu'] = load('./DockFolderContextMenu')
   return { ...load('./DockBar'), ...modules['./DockAppButton'], ...modules['./IconSelectionBadge'] }
 }
 function find(node, predicate, found = []) {
@@ -76,9 +79,13 @@ function find(node, predicate, found = []) {
 test('Dock folder glass returns without a crossfade or a translucent parent', () => {
   const { DockBar } = loadDock()
   const folder = { kind: 'folder', id: 'tools', name: 'Tools', children: [] }
+  const other = { ...folder, id: 'docs', name: 'Docs' }
   const tree = DockBar({
-    displaySlots: ['folder:tools'],
-    itemById: new Map([['folder:tools', folder]]),
+    displaySlots: ['folder:tools', 'folder:docs'],
+    itemById: new Map([
+      ['folder:tools', folder],
+      ['folder:docs', other],
+    ]),
     activeFolderSharedLayoutIds: new Set([folder.id]),
     openFolderId: null,
     iconImageSize: 48,
@@ -86,6 +93,16 @@ test('Dock folder glass returns without a crossfade or a translucent parent', ()
     iconTileHeight: 120,
     dragPointerRef: { current: null },
   })
+  const menus = find(tree, node => node.props?.onRemove && node.props?.onOpen).map(
+    node => node.type(node.props).props
+  )
+  assert.deepEqual(
+    menus.map(menu => [menu.label, menu.disabled, menu.deferOpen]),
+    [
+      ['Tools', false, true],
+      ['Docs', false, false],
+    ]
+  )
   const [wrapper] = find(tree, node =>
     node.props?.className?.includes('--folder-return-visibility')
   )

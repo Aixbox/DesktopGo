@@ -78,14 +78,23 @@ test('folder menu moves size choices into the shared submenu and preserves the f
     './FolderTileContents': { FolderTileContents: 'FolderTileContents' },
     '../hooks/useDocumentDirection': { useDocumentDirection: () => 'ltr' },
   })
-  const tree = OuterFolderTile({
+  const props = {
     folder: { id: 'work', kind: 'folder', name: 'Work', size: '2x1', children: [] },
     span: { cols: 2, rows: 1 },
     slotWidth: 96,
     slotHeight: 112,
     gridGap: 8,
+    folderOpen: false,
+    sharedLayoutActive: false,
     onResizeFolder: (...args) => calls.push(args),
-  })
+  }
+  const tree = OuterFolderTile(props)
+  assert.equal(tree.props.deferOpen, false)
+  const returning = OuterFolderTile({ ...props, sharedLayoutActive: true })
+  assert.equal(returning.props.disabled, false)
+  assert.equal(returning.props.deferOpen, true)
+  const reopened = OuterFolderTile({ ...props, sharedLayoutActive: true, folderOpen: true })
+  assert.equal(reopened.props.disabled, true)
   assert.equal(
     tree.props.children.some(child => child.type === 'MenuRadioGroup'),
     false

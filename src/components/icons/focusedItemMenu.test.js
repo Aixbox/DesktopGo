@@ -121,6 +121,7 @@ const pointer = (props = {}) => ({
   ...props,
 })
 const element = rect => ({
+  isConnected: true,
   focusCount: 0,
   getBoundingClientRect: () => rect,
   contains(node) {
@@ -239,6 +240,7 @@ function menuFixture({
   }
   let currentRuntime,
     disabled = false,
+    deferOpen = false,
     opened = 0
   const react = new Proxy(
     {},
@@ -313,6 +315,7 @@ function menuFixture({
         trigger,
         children: 'actions',
         disabled,
+        deferOpen,
         onOpen: () => opened++,
         label: 'Folder',
       })
@@ -431,6 +434,10 @@ function menuFixture({
     },
     disable(value) {
       disabled = value
+      return render()
+    },
+    defer(value) {
+      deferOpen = value
       return render()
     },
     opened: () => opened,
@@ -813,6 +820,43 @@ test('keyboard context menu and Escape restore focus without escaping the launch
   assert.equal(h.target.dataset.tilePointerFocus, undefined)
   assert.equal(h.render().props.open, false)
   h.unmount()
+})
+
+test('a right click during folder return measures only the landed preview and opens once', () => {
+  const h = menuFixture()
+  let frame
+  h.win.requestAnimationFrame = callback => (frame = callback)
+  h.win.cancelAnimationFrame = () => (frame = null)
+  h.defer(true)
+  assert.equal(h.open().props.open, false)
+  assert.equal(h.hasPresentation(), false)
+  assert.equal(h.opened(), 0)
+  h.bodyRect.left = 340
+  h.defer(false)
+  frame()
+  assert.equal(h.render().props.open, true)
+  assert.equal(h.visual().left, 340)
+  assert.equal(h.opened(), 1)
+  h.unmount()
+})
+
+test('leaving a returning folder cancels its pending context menu', () => {
+  for (const cancel of [
+    h => h.win.dispatch('keydown', pointer({ key: 'Escape' })),
+    h => h.doc.dispatch('pointerdown', pointer()),
+    h => h.win.dispatch('blur'),
+    h => h.disable(true),
+  ]) {
+    const h = menuFixture()
+    h.defer(true)
+    h.open()
+    cancel(h)
+    h.defer(false)
+    assert.equal(h.disable(false).props.open, false)
+    assert.equal(h.opened(), 0)
+    assert.equal(h.doc.listenerCount() + h.win.listenerCount(), 0)
+    h.unmount()
+  }
 })
 
 test('disabled targets and native-menu interception cannot leave a stale focus session', () => {
