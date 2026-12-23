@@ -38,10 +38,14 @@ function load(search, invoke, effects = {}) {
     '@tauri-apps/api/event': { listen: effects.listen },
     'lucide-react': { Search: 'icon' },
     '@/components/ui/input': { Input: 'input' },
-    '@/components/search/SearchResultRow': { SearchResultRow: 'row' },
-    '@/components/search/useVisibleSearchIcons': { useVisibleSearchIcons: () => () => '' },
+    '@/components/search/SearchResultsList': { SearchResultsList: 'list' },
     '@/lib/i18n': { useI18n: () => ({ t: label => label }) },
-    '@/lib/search/useSearch': { useSearch: () => search },
+    '@/lib/search/useSearch': {
+      useSearch: options => {
+        assert.equal(options.fileDialog, true)
+        return search
+      },
+    },
     '@/fileDialogSearchPolicy': policy,
   }
   runInNewContext(compiled, {
@@ -52,7 +56,7 @@ function load(search, invoke, effects = {}) {
   return exports.FileDialogSearch
 }
 
-function render(overrides, response = 'navigated') {
+function render(overrides, response = 'navigated', kind = 'save') {
   const calls = []
   const copied = []
   let active = true
@@ -62,12 +66,14 @@ function render(overrides, response = 'navigated') {
     isKeywordCommitted: true,
     selectedIndex: 0,
     totalResults: 50,
+    settings: { maxResultsPerPage: 10 },
+    setVisibleRange: (start, end) => calls.push([start, end]),
     getItemAt: index => ({ path: 'C:/work/' + index, parent: 'C:/work', isFolder: false }),
     setSelectedIndex: index => calls.push(index),
     submitSearch: () => calls.push('submit'),
     ...overrides,
   }
-  const session = { sessionId: 8, kind: 'save' }
+  const session = { sessionId: 8, kind }
   const main = load(
     search,
     async (name, args) => {
@@ -84,7 +90,7 @@ function render(overrides, response = 'navigated') {
   input.ref.current = { value: search.keyword }
   const key = (key, opts) => input.onKeyDown({ key, nativeEvent: {}, preventDefault() {}, ...opts })
   return {
-    rows: collect(tree, 'row'),
+    list: collect(tree, 'list')[0],
     input,
     key,
     calls,
@@ -123,7 +129,7 @@ test('a mounted form reports its initial size for the current session without ta
 
 test('manual Enter submits once and IME or repeated Enter never activates a result', () => {
   const form = render({ isKeywordCommitted: false })
-  assert.equal(form.rows.length, 0)
+  assert.equal(form.list, undefined)
   form.key('Enter', { nativeEvent: { isComposing: true } })
   form.key('Enter', { keyCode: 229 })
   form.key('Enter', { repeat: true })
@@ -139,33 +145,56 @@ test('pending, stale and failed searches expose no actionable rows', () => {
     { error: 'busy' },
   ]) {
     const form = render(state)
-    assert.equal(form.rows.length, 0)
+    assert.equal(form.list, undefined)
     form.key('Enter')
     assert.deepEqual(form.calls, [])
   }
   const form = render()
   form.input.ref.current.value = 'changed before the next render'
-  form.rows[0].onActivate(form.rows[0].item)
+  form.list.onActivate(form.list.getItemAt(0))
   assert.deepEqual(form.calls, [])
 })
 
-test('arrow keys stay inside rendered rows and Enter cannot activate an invisible row', () => {
+test('the list and keyboard reach later pages without activating missing results', () => {
   const form = render({ selectedIndex: -1 })
-  assert.equal(form.rows.length, 24)
+  assert.equal(form.list.totalResults, 50)
+  assert.equal(form.list.pageSize, 10)
+  form.list.onVisibleRangeChange(30, 40)
   form.key('ArrowUp')
   form.key('ArrowDown')
-  assert.deepEqual(form.calls, [23, 0])
-  const last = render({ selectedIndex: 23 })
+  assert.deepEqual(form.calls, [[30, 40], 49, 0])
+  const last = render({ selectedIndex: 49 })
   last.key('ArrowDown')
   assert.deepEqual(last.calls, [0])
-  const hidden = render({ selectedIndex: 24 })
-  hidden.key('Enter')
-  assert.deepEqual(hidden.calls, [])
+  for (const state of [{ selectedIndex: 50 }, { selectedIndex: 30, getItemAt: () => null }]) {
+    const hidden = render(state)
+    hidden.key('Enter')
+    assert.deepEqual(hidden.calls, [])
+  }
+})
+
+test('all dialog kinds can navigate to a later file parent or a folder itself', () => {
+  for (const kind of ['folder', 'open', 'save']) {
+    const form = render({ selectedIndex: 45 }, 'navigated', kind)
+    assert.equal(form.list.openOnDoubleClick, false)
+    form.list.onActivate(form.list.getItemAt(45))
+    assert.deepEqual(form.calls, [['navigate_file_dialog_directory', 8, 'C:\\work']])
+    const folder = render(
+      {
+        selectedIndex: 42,
+        getItemAt: index => ({ path: 'C:/work/' + index, parent: 'C:/work', isFolder: true }),
+      },
+      'navigated',
+      kind
+    )
+    folder.key('Enter')
+    assert.deepEqual(folder.calls, [['navigate_file_dialog_directory', 8, 'C:\\work\\42']])
+  }
 })
 
 test('click and Enter share one in-flight navigation and ignore replies for expired sessions', async () => {
   const form = render({}, 'copy-path')
-  form.rows[0].onActivate(form.rows[0].item)
+  form.list.onActivate(form.list.getItemAt(0))
   form.key('Enter')
   form.end()
   await new Promise(resolve => setImmediate(resolve))

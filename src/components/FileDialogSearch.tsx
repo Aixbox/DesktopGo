@@ -3,8 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
-import { SearchResultRow } from '@/components/search/SearchResultRow'
-import { useVisibleSearchIcons } from '@/components/search/useVisibleSearchIcons'
+import { SearchResultsList } from '@/components/search/SearchResultsList'
 import { useI18n } from '@/lib/i18n'
 import { useSearch } from '@/lib/search/useSearch'
 import type { SearchHit } from '@/lib/search/types'
@@ -16,8 +15,6 @@ interface DialogSession {
 }
 
 const sessionEvent = 'desktopgo:file-dialog-session'
-const rowHeight = 44
-const resultLimit = 24
 const dialogLabels = { open: '打开', save: '另存为', folder: '选择文件夹' }
 
 type SearchState = ReturnType<typeof useSearch>
@@ -114,8 +111,7 @@ function useDialogNavigation(session: DialogSession, isCurrent: () => boolean) {
   return { status, reset, navigate }
 }
 
-function visibleResults(search: SearchState) {
-  const rows: SearchHit[] = []
+function currentResultCount(search: SearchState) {
   if (
     !search.isKeywordCommitted ||
     !search.resultKeyword ||
@@ -124,19 +120,14 @@ function visibleResults(search: SearchState) {
     search.searchPending ||
     search.error
   )
-    return rows
-  for (let index = 0; index < Math.min(search.totalResults, resultLimit); index += 1) {
-    const hit = search.getItemAt(index)
-    if (!hit) break
-    rows.push(hit)
-  }
-  return rows
+    return 0
+  return search.totalResults
 }
 
 function handleSearchKey(
   event: KeyboardEvent<HTMLInputElement>,
   search: SearchState,
-  rows: SearchHit[],
+  count: number,
   activate: (item: SearchHit) => void
 ) {
   if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -145,21 +136,22 @@ function handleSearchKey(
     if (event.repeat) return
     if (!search.isKeywordCommitted) {
       search.submitSearch()
-    } else if (rows[search.selectedIndex]) {
-      activate(rows[search.selectedIndex])
+    } else if (search.selectedIndex >= 0 && search.selectedIndex < count) {
+      const item = search.getItemAt(search.selectedIndex)
+      if (item) activate(item)
     }
     return
   }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
   event.preventDefault()
-  if (!rows.length) return
+  if (!count) return
   const down = event.key === 'ArrowDown'
   const index = search.selectedIndex
-  if (index < 0 || index >= rows.length) {
-    search.setSelectedIndex(down ? 0 : rows.length - 1)
+  if (index < 0 || index >= count) {
+    search.setSelectedIndex(down ? 0 : count - 1)
     return
   }
-  search.setSelectedIndex((index + (down ? 1 : -1) + rows.length) % rows.length)
+  search.setSelectedIndex((index + (down ? 1 : -1) + count) % count)
 }
 
 function DialogSearchForm({
@@ -170,11 +162,10 @@ function DialogSearchForm({
   isCurrent: () => boolean
 }) {
   const { t } = useI18n()
-  const search = useSearch()
+  const search = useSearch({ fileDialog: true })
   const navigation = useDialogNavigation(session, isCurrent)
   const input = useRef<HTMLInputElement>(null)
-  const list = useRef<HTMLElement>(null)
-  const rows = visibleResults(search)
+  const count = currentResultCount(search)
   const expanded = Boolean(search.keyword.trim())
 
   useEffect(() => {
@@ -186,17 +177,13 @@ function DialogSearchForm({
     }).catch(error => console.error('Failed to update file dialog search layout:', error))
   }, [expanded, session])
 
-  useEffect(() => {
-    list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
-  }, [search.selectedIndex, rows.length])
-
   const activate = (item: SearchHit) => {
-    if (input.current?.value.trim() !== search.resultKeyword || !rows.includes(item)) return
+    if (!count || input.current?.value.trim() !== search.resultKeyword) return
     void navigation.navigate(item)
   }
   return (
-    <main className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex h-[40px] shrink-0 items-center gap-3 border-b border-border px-4">
+    <main className="file-dialog-search flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="flex h-[44px] shrink-0 items-center gap-3 border-b border-border px-4">
         <Search aria-hidden="true" className="size-4 text-muted-foreground" />
         <Input
           ref={input}
@@ -205,7 +192,7 @@ function DialogSearchForm({
             navigation.reset()
             search.setKeyword(event.target.value)
           }}
-          onKeyDown={event => handleSearchKey(event, search, rows, activate)}
+          onKeyDown={event => handleSearchKey(event, search, count, activate)}
           aria-label={t('搜索文件、文件夹和应用...')}
           placeholder={t('搜索文件、文件夹和应用...')}
           className="h-8 min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
@@ -213,12 +200,8 @@ function DialogSearchForm({
         <span className="text-xs text-muted-foreground">{t(dialogLabels[session.kind])}</span>
       </header>
       {expanded && (
-        <section
-          ref={list}
-          className="min-h-0 flex-1 overflow-y-auto px-2 [&_[aria-current=true]]:bg-accent"
-          aria-label={t('搜索结果')}
-        >
-          <DialogResults search={search} rows={rows} activate={activate} />
+        <section className="min-h-0 flex-1 px-2" aria-label={t('搜索结果')}>
+          <DialogResults search={search} count={count} activate={activate} />
         </section>
       )}
       {navigation.status && (
@@ -232,15 +215,14 @@ function DialogSearchForm({
 
 function DialogResults({
   search,
-  rows,
+  count,
   activate,
 }: {
   search: SearchState
-  rows: SearchHit[]
+  count: number
   activate: (item: SearchHit) => void
 }) {
   const { t } = useI18n()
-  const resolveIcon = useVisibleSearchIcons(rows, rows.length > 0)
   if (!search.isKeywordCommitted) return <p className="p-3 text-sm">{t('按 Enter 搜索')}</p>
   if (search.searchPending || search.loading) return <p className="p-3 text-sm">{t('搜索中...')}</p>
   if (search.error)
@@ -249,24 +231,22 @@ function DialogResults({
         {search.error}
       </p>
     )
-  if (!rows.length) return <p className="p-3 text-sm">{t('没有匹配结果')}</p>
+  if (!count) return <p className="p-3 text-sm">{t('没有匹配结果')}</p>
   return (
-    <div className="relative" style={{ height: rows.length * rowHeight }}>
-      {rows.map((item, index) => (
-        <SearchResultRow
-          key={item.path}
-          index={index}
-          item={item}
-          top={index * rowHeight}
-          height={rowHeight}
-          iconBase64={item.iconBase64 || resolveIcon(item.path, item.isFolder)}
-          selected={search.selectedIndex === index}
-          openOnDoubleClick={false}
-          onSelect={search.setSelectedIndex}
-          onHover={search.setSelectedIndex}
-          onActivate={activate}
-        />
-      ))}
-    </div>
+    <SearchResultsList
+      key={search.resultKeyword}
+      visible
+      loading={search.loading}
+      loadingMore={search.loadingMore}
+      totalResults={count}
+      loadedCount={search.loadedCount}
+      pageSize={search.settings.maxResultsPerPage}
+      getItemAt={search.getItemAt}
+      selectedIndex={search.selectedIndex}
+      onVisibleRangeChange={search.setVisibleRange}
+      onSelect={search.setSelectedIndex}
+      openOnDoubleClick={false}
+      onActivate={activate}
+    />
   )
 }

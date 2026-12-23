@@ -12,10 +12,9 @@ pub(crate) fn resolve_companion_bounds(
     expanded: bool,
 ) -> Option<RECT> {
     let scale = |logical: i32| (logical * dpi as i32 + 48) / 96;
-    let gap = scale(4);
     let minimum = scale(if expanded { 112 } else { COMPANION_HEIGHT });
     let preferred = scale(if expanded { 224 } else { COMPANION_HEIGHT });
-    let below = dialog.bottom + gap;
+    let below = dialog.bottom;
     let available = work.bottom - below;
     let (left, right, top, bottom) = if below >= work.top && available >= minimum {
         (
@@ -26,11 +25,12 @@ pub(crate) fn resolve_companion_bounds(
         )
     } else {
         let view = shell?;
+        let gap = scale(4);
         let bottom = view.bottom.min(work.bottom) - gap;
         let top = (bottom - preferred).max(view.top.max(work.top) + gap);
         (view.left, view.right, top, bottom)
     };
-    let width = (right - left).min(scale(680)).min(work.right - work.left);
+    let width = (right - left).min(scale(560)).min(work.right - work.left);
     if width < scale(240) || bottom - top < minimum || minimum <= 0 {
         return None;
     }
@@ -63,11 +63,11 @@ mod tests {
         let work = rect(0, 0, 1280, 800);
         assert_eq!(
             resolve_companion_bounds(dialog, work, None, 96, false),
-            Some(rect(160, 644, 840, 692))
+            Some(rect(220, 640, 780, 688))
         );
         assert_eq!(
             resolve_companion_bounds(dialog, work, None, 96, true),
-            Some(rect(160, 644, 840, 800))
+            Some(rect(220, 640, 780, 800))
         );
     }
 
@@ -77,7 +77,7 @@ mod tests {
         let work = rect(-1920, -100, 0, 900);
         assert_eq!(
             resolve_companion_bounds(dialog, work, None, 144, false),
-            Some(rect(-1920, 606, -1120, 678))
+            Some(rect(-1920, 600, -1120, 672))
         );
     }
 
@@ -86,11 +86,28 @@ mod tests {
         let work = rect(0, 0, 1280, 900);
         let shell = rect(250, 160, 1250, 720);
         let result = resolve_companion_bounds(work, work, Some(shell), 96, true);
-        assert_eq!(result, Some(rect(410, 492, 1090, 716)));
+        assert_eq!(result, Some(rect(470, 492, 1030, 716)));
         assert_eq!(resolve_companion_bounds(work, work, None, 96, false), None);
         assert_eq!(
             resolve_companion_bounds(work, work, Some(rect(0, 0, 800, 100)), 96, true),
             None
         );
+    }
+
+    #[test]
+    fn visible_border_is_flush_at_125_percent_for_compact_and_expanded_windows() {
+        let frame = rect(8, 40, 1272, 712);
+        let work = rect(0, 0, 1920, 1080);
+        for (expanded, height) in [(false, 60), (true, 280)] {
+            assert_eq!(
+                resolve_companion_bounds(frame, work, None, 120, expanded),
+                Some(rect(290, 712, 990, 712 + height))
+            );
+            let narrow = rect(60, 40, 650, 712);
+            assert_eq!(
+                resolve_companion_bounds(narrow, work, None, 120, expanded),
+                Some(rect(60, 712, 650, 712 + height))
+            );
+        }
     }
 }

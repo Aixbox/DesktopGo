@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -270,8 +271,14 @@ impl Watcher {
             return false;
         };
         let dialog = &session.target;
-        if !foreground_matches(dialog, companion) || !dialog.valid() {
+        if !foreground_matches(dialog, companion) {
             return false;
+        }
+        // Navigating can briefly hide or reparent the save edit while replacing
+        // the shell view. Keep only an existing bar on the same active host.
+        let navigating = visible(companion) && NAVIGATION_LOCK.try_lock().is_err();
+        if !dialog.valid() || !visible(handle(dialog.filename)) {
+            return navigating && dialog.same_host();
         }
         let Some(expanded) = expanded else {
             // The first event can race listener registration during a cold WebView load.
@@ -283,26 +290,15 @@ impl Watcher {
             }
             return true;
         };
-        // Replacing the shell view can briefly hide the filename edit and file list.
-        // Only keep a previously placed bar during an active navigation transaction.
-        if visible(companion)
-            && NAVIGATION_LOCK.try_lock().is_err()
-            && (!visible(handle(dialog.filename)) || !is_shell_view(self.shell))
-        {
-            return true;
-        }
-        if !visible(handle(dialog.filename)) {
-            return false;
-        }
         let Some(bounds) = self.bounds(dialog, expanded) else {
-            return false;
+            return navigating && !is_shell_view(self.shell);
         };
         companion::present(&window, companion, session, bounds).is_ok()
     }
 
     fn bounds(&mut self, dialog: &DialogTarget, expanded: bool) -> Option<RECT> {
         let hwnd = handle(dialog.hwnd);
-        let rect = window_rect(hwnd)?;
+        let rect = visible_frame(hwnd).or_else(|| window_rect(hwnd))?;
         let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -333,6 +329,21 @@ fn safe_shell_view(mut view: RECT, filename: RECT, ok: RECT) -> RECT {
     view
 }
 
+// GetWindowRect includes the invisible resize border below the painted dialog.
+fn visible_frame(hwnd: HWND) -> Option<RECT> {
+    let mut frame = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut frame).cast(),
+            size_of::<RECT>() as u32,
+        )
+        .ok()?;
+    }
+    (frame.right > frame.left && frame.bottom > frame.top).then_some(frame)
+}
+
 fn window_rect(hwnd: HWND) -> Option<RECT> {
     let mut rect = RECT::default();
     unsafe {
@@ -346,7 +357,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expanded_search_stays_above_both_controls_when_the_shell_overlaps_them() {
+    fn search_stays_above_both_controls_when_the_shell_overlaps_them() {
         let work = RECT {
             right: 1280,
             bottom: 900,
@@ -362,9 +373,12 @@ mod tests {
         };
         for (first, second) in [(filename, ok), (ok, filename)] {
             let shell = safe_shell_view(work, first, second);
-            let bounds = resolve_companion_bounds(work, work, Some(shell), 120, true).unwrap();
-            assert_eq!(bounds.bottom, 735);
-            assert_eq!(bounds.bottom - bounds.top, 280);
+            for (expanded, height) in [(false, 60), (true, 280)] {
+                let bounds =
+                    resolve_companion_bounds(work, work, Some(shell), 120, expanded).unwrap();
+                assert_eq!(bounds.bottom, 735);
+                assert_eq!(bounds.bottom - bounds.top, height);
+            }
         }
     }
 

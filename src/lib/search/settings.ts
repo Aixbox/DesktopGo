@@ -259,7 +259,7 @@ const shouldRewriteNormalizedValue = (raw: unknown | null, normalized: unknown) 
   return JSON.stringify(raw) !== JSON.stringify(normalized)
 }
 
-export const loadSearchSettings = async (): Promise<SearchSettings> => {
+export const loadSearchSettings = async ({ readOnly = false } = {}): Promise<SearchSettings> => {
   const settings: SearchSettings = { ...DEFAULT_SEARCH_SETTINGS }
   const storageKeys = [
     ...(Object.values(SEARCH_SETTING_KEYS) as string[]),
@@ -316,7 +316,7 @@ export const loadSearchSettings = async (): Promise<SearchSettings> => {
     pendingWrites.push([SEARCH_SETTING_KEYS.bestMatchFolders, settings.bestMatchFolders])
   }
 
-  if (pendingWrites.length > 0) {
+  if (!readOnly && pendingWrites.length > 0) {
     await writeRawSettings(pendingWrites)
   }
 

@@ -105,6 +105,12 @@ body::before {
   isolation: isolate;
 }
 
+/* 伴随窗口的顶边直接对齐文件对话框的可见底边。 */
+body:has(.file-dialog-search) #root,
+body:has(.file-dialog-search)::before {
+  top: 0;
+}
+
 /* 每个独立绘制层只裁一次。clip-path 能裁到 fixed 后代且保留视口坐标；
  * 再叠加同形 border-radius 会使抗锯齿边缘的覆盖率相乘。 */
 #root,
