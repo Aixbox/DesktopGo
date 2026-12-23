@@ -152,11 +152,16 @@ test('six setup topics lead from appearance to quick import with optional AI act
       [label]
     )
     assert.ok(page.find(item => item.type === 'h1').text.includes(guideSteps[index].title))
-    if (label === '快捷键')
+    if (label === '快捷键') {
+      assert.ok(page.some(item => item.type === 'h1' && item.text.includes('随时呼出启动台')))
+      assert.ok(
+        page.some(item => item.type === 'div' && item.text.includes('Alt+Space随时呼出启动台'))
+      )
       assert.deepEqual(
         page.filter(item => item.type === 'kbd').map(item => item.text),
         ['Alt', 'Space']
       )
+    }
     if (label === 'AI 整理') {
       assert.ok(page.some(item => item.type === 'cli' && item.compact))
       const folders = () => render().filter(item => item.className === 'preview-folder')
@@ -308,6 +313,8 @@ function setupStore(failAt) {
         switch (command) {
           case 'update_launchpad_shortcut':
             registered = args.shortcut
+            settings.launchpadShortcut = registered
+            persisted.launchpadShortcut = registered
             return registered
           case 'set_imported_files_directory':
             settings.importedFilesDirectory = args.path
@@ -372,7 +379,12 @@ test('saves before replacing the webview and retains concurrent updates to untou
   assert.deepEqual({ ...state.preferences }, initial.preferences)
   settings.dockEnabled = false
   await service.finishOnboarding(state.preferences, edited, true)
-  assert.deepEqual(calls.slice(-3), ['save', 'tile', { enabled: true, openImport: true }])
+  assert.deepEqual(calls.slice(-4), [
+    'save',
+    'update_launchpad_shortcut',
+    'tile',
+    { enabled: true, openImport: true },
+  ])
   assert.equal(persisted().dockEnabled, false)
   assert.equal(persisted().moveDroppedFiles, true)
   assert.equal(persisted().launchOnStartup, true)
@@ -380,10 +392,16 @@ test('saves before replacing the webview and retains concurrent updates to untou
   assert.equal(await service.loadOnboarding(), null)
 })
 
-for (const failure of ['update_launchpad_shortcut', 'set_imported_files_directory', 'tile']) {
+for (const failure of [
+  'update_launchpad_shortcut',
+  'set_imported_files_directory',
+  'save',
+  'tile',
+]) {
   test('restores native registration and preferences after failure at ' + failure, async () => {
-    const { service, settings, registered, persisted } = setupStore(failure)
+    const { service, settings, registered, persisted, calls } = setupStore(failure)
     await assert.rejects(service.finishOnboarding(initial.preferences, edited), new RegExp(failure))
+    if (failure === 'save') assert.ok(!calls.includes('update_launchpad_shortcut'))
     assert.deepEqual(settings, { ...initial.preferences, onboardingPending: true })
     assert.equal(registered(), initial.preferences.launchpadShortcut)
     assert.deepEqual(persisted(), settings)

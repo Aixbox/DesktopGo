@@ -1,7 +1,33 @@
-use crate::{storage_profile, window::search::SearchWindow};
+use crate::{
+    edition::Edition, request_main_window_show, storage_profile, window::search::SearchWindow,
+};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Launchpad,
+    Search,
+}
+
+impl Target {
+    fn setting(self) -> &'static str {
+        match self {
+            Self::Launchpad => "launchpadShortcut",
+            Self::Search => "searchShortcut",
+        }
+    }
+
+    fn dispatch(self, event: ShortcutEvent, launchpad: impl FnOnce(), search: impl FnOnce()) {
+        if event.state == ShortcutState::Released {
+            match self {
+                Self::Launchpad => launchpad(),
+                Self::Search => search(),
+            }
+        }
+    }
+}
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct ShortcutStatus {
@@ -11,24 +37,37 @@ pub(crate) struct ShortcutStatus {
     notified: bool,
 }
 
+impl ShortcutStatus {
+    // 备用键和暂时不可用的首选键都属于当前入口，避免重启后两个入口争抢同一个键。
+    fn reserves(&self, key: &str) -> bool {
+        self.active.as_deref() == Some(key) || self.unavailable.first().is_some_and(|k| k == key)
+    }
+}
+
 #[derive(Default)]
-pub(crate) struct LaunchpadShortcutState(Mutex<ShortcutStatus>);
+struct Bindings {
+    launchpad: ShortcutStatus,
+    search: ShortcutStatus,
+}
+
+#[derive(Default)]
+pub(crate) struct LaunchpadShortcutState(Mutex<Bindings>);
 
 impl LaunchpadShortcutState {
-    fn lock(&self) -> std::sync::MutexGuard<'_, ShortcutStatus> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Bindings> {
         self.0.lock().unwrap_or_else(|error| error.into_inner())
     }
 
-    pub(crate) fn status(&self) -> ShortcutStatus {
-        self.lock().clone()
+    pub(crate) fn status(&self, target: Target) -> ShortcutStatus {
+        self.lock().status(target).clone()
     }
 
     pub(crate) fn needs_attention(&self) -> bool {
-        !self.lock().unavailable.is_empty()
+        !self.lock().launchpad.unavailable.is_empty()
     }
 
     pub(crate) fn take_notice(&self, visible: bool) -> Option<ShortcutStatus> {
-        let mut status = self.lock();
+        let status = &mut self.lock().launchpad;
         if !visible || status.notified || status.unavailable.is_empty() {
             return None;
         }
@@ -38,327 +77,226 @@ impl LaunchpadShortcutState {
 }
 
 fn normalize(shortcut: &str) -> Result<String, String> {
-    let trimmed = shortcut.trim();
-    if trimmed.is_empty() {
-        return Err("快捷键不能为空。".to_string());
-    }
-
-    let parsed: Shortcut = trimmed
+    let parsed: Shortcut = shortcut
+        .trim()
         .parse()
-        .map_err(|error| format!("无效快捷键：{}", error))?;
-
+        .map_err(|_| "快捷键格式无效，请输入修饰键和一个主键。".to_string())?;
     if parsed.mods.is_empty() {
-        return Err("快捷键至少需要一个修饰键，例如 Ctrl、Alt、Shift。".to_string());
+        return Err("快捷键至少需要一个修饰键，例如 Ctrl + Space。".to_string());
     }
-
     Ok(parsed.into_string())
 }
 
-fn on_shortcut(app: &impl SearchWindow, _shortcut: &Shortcut, event: ShortcutEvent) {
-    if event.state == ShortcutState::Released {
-        app.request_search_window();
+trait ShortcutBackend {
+    fn register(&self, target: Target, key: &str) -> Result<(), String>;
+    fn unregister(&self, key: &str) -> Result<(), String>;
+    fn saved(&self, target: Target) -> Option<String>;
+    fn save(&self, target: Target, value: Option<&str>) -> Result<(), String>;
+}
+
+impl ShortcutBackend for AppHandle {
+    fn register(&self, target: Target, key: &str) -> Result<(), String> {
+        self.global_shortcut()
+            .on_shortcut(key, move |app, shortcut, event| {
+                // 插件持有注册表锁时执行回调，离开回调后再读取换键结果，避免锁顺序反转。
+                let queue = |show: fn(&AppHandle)| {
+                    let app = app.clone();
+                    let key = shortcut.to_string();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let state = app.state::<LaunchpadShortcutState>();
+                        if state.lock().status(target).active.as_deref() == Some(&key) {
+                            show(&app);
+                        }
+                    });
+                };
+                target.dispatch(
+                    event,
+                    || queue(request_main_window_show),
+                    || queue(AppHandle::request_search_window),
+                );
+            })
+            .map_err(|error| {
+                log::warn!("Failed to register {target:?} shortcut {key}: {error}");
+                "该快捷键可能已被占用，请更换组合后重试。".to_string()
+            })
+    }
+
+    fn unregister(&self, key: &str) -> Result<(), String> {
+        self.global_shortcut()
+            .unregister(key)
+            .map_err(|error| error.to_string())
+    }
+
+    fn saved(&self, target: Target) -> Option<String> {
+        storage_profile::settings_store(self)
+            .ok()?
+            .get(target.setting())?
+            .as_str()
+            .filter(|key| !key.trim().is_empty())
+            .map(str::to_owned)
+    }
+
+    fn save(&self, target: Target, value: Option<&str>) -> Result<(), String> {
+        let save_error = |error| {
+            log::error!("Failed to save {target:?} shortcut: {error}");
+            "未能保存快捷键，请检查本地设置文件的写入权限。".to_string()
+        };
+        let store = storage_profile::settings_store(self).map_err(save_error)?;
+        let name = target.setting();
+        let previous = store.get(name);
+        let write = |value: Option<serde_json::Value>| match value {
+            Some(value) => store.set(name, value),
+            None => {
+                store.delete(name);
+            }
+        };
+        write(value.map(serde_json::Value::from));
+        if let Err(error) = store.save() {
+            // 自动保存也会读取插件缓存，写盘失败时一并还原。
+            write(previous);
+            return Err(save_error(error));
+        }
+        Ok(())
     }
 }
 
-fn register_handler(app: &tauri::AppHandle, normalized: &str) -> Result<(), String> {
-    app.global_shortcut()
-        .on_shortcut(normalized, on_shortcut)
-        .map_err(|error| format!("无法注册启动台快捷键 {normalized}：{error}"))
-}
-
-fn read_saved(app: &tauri::AppHandle) -> Option<String> {
-    storage_profile::settings_store(app).ok().and_then(|store| {
-        store
-            .get("launchpadShortcut")
-            .and_then(|value| value.as_str().map(str::to_owned))
-    })
-}
-
-fn persist(app: &tauri::AppHandle, shortcut: &str) {
-    if let Ok(store) = storage_profile::settings_store(app) {
-        store.set("launchpadShortcut", shortcut.to_string());
-        let _ = store.save();
-    }
-}
-
-pub(crate) fn initialize(app: &tauri::AppHandle) {
-    let default = crate::edition::for_product(&app.package_info().name).shortcut;
-    let saved = read_saved(app);
+pub(crate) fn initialize(app: &AppHandle) {
+    let edition = crate::edition::for_product(&app.package_info().name);
     let state = app.state::<LaunchpadShortcutState>();
-    *state.lock() = register_on_startup(
-        saved.as_deref().unwrap_or(default),
-        default,
-        |shortcut| register_handler(app, shortcut),
-        |shortcut| persist(app, shortcut),
-    );
+    *state.lock() = Bindings::initialize(app, &edition);
 }
 
-// 注册失败仍返回可用的启动状态。备用键仅在本次运行中生效，避免覆盖用户配置。
-fn register_on_startup(
-    requested: &str,
-    default: &str,
-    mut register: impl FnMut(&str) -> Result<(), String>,
-    persist: impl FnOnce(&str),
-) -> ShortcutStatus {
-    let mut status = ShortcutStatus::default();
-    for shortcut in [requested, default] {
+impl Bindings {
+    fn status(&self, target: Target) -> &ShortcutStatus {
+        match target {
+            Target::Launchpad => &self.launchpad,
+            Target::Search => &self.search,
+        }
+    }
+
+    fn initialize(backend: &impl ShortcutBackend, edition: &Edition) -> Self {
+        let mut bindings = Self::default();
+        // 先尝试两个首选键，再尝试临时备用键。旧版启动台自定义键优先于新增的搜索键。
+        let targets = [
+            (Target::Launchpad, edition.shortcut),
+            (Target::Search, edition.search_shortcut),
+        ];
+        for (target, default) in targets {
+            let saved = backend.saved(target);
+            let requested = saved.as_deref().unwrap_or(default);
+            bindings.try_start(backend, target, requested);
+            let Some(active) = bindings.status(target).active.as_deref() else {
+                continue;
+            };
+            if active != requested {
+                if let Err(error) = backend.save(target, Some(active)) {
+                    log::warn!("Failed to normalize {target:?} shortcut: {error}");
+                }
+            }
+        }
+        for (target, default) in targets {
+            if bindings.status(target).active.is_none() {
+                bindings.try_start(backend, target, default);
+            }
+        }
+        bindings
+    }
+
+    fn pair(&mut self, target: Target) -> (&mut ShortcutStatus, &ShortcutStatus) {
+        match target {
+            Target::Launchpad => (&mut self.launchpad, &self.search),
+            Target::Search => (&mut self.search, &self.launchpad),
+        }
+    }
+
+    fn try_start(&mut self, backend: &impl ShortcutBackend, target: Target, shortcut: &str) {
+        let (status, other) = self.pair(target);
         let key = match normalize(shortcut) {
             Ok(key) => key,
             Err(error) => {
-                log::warn!("Invalid launchpad shortcut: {error}");
+                log::warn!("Invalid {target:?} shortcut: {error}");
                 status.unavailable.push(shortcut.to_owned());
-                continue;
+                return;
             }
         };
         if status.unavailable.contains(&key) {
-            break;
+            return;
         }
-        if let Err(error) = register(&key) {
-            log::warn!("Launchpad shortcut unavailable: {error}");
+        if other.reserves(&key) {
+            log::warn!("{target:?} shortcut conflicts with the other binding: {key}");
             status.unavailable.push(key);
-            continue;
+            return;
         }
-        log::info!("Launchpad shortcut registered: {key}");
-        if status.unavailable.is_empty() && key != requested {
-            persist(&key);
+        if let Err(error) = backend.register(target, &key) {
+            log::warn!("{target:?} shortcut unavailable: {error}");
+            status.unavailable.push(key);
+            return;
         }
+        log::info!("{target:?} shortcut registered: {key}");
         status.active = Some(key);
-        break;
     }
-    status
+
+    fn update(
+        &mut self,
+        backend: &impl ShortcutBackend,
+        target: Target,
+        shortcut: &str,
+    ) -> Result<String, String> {
+        let key = normalize(shortcut)?;
+        let (status, other) = self.pair(target);
+        let changed = status.active.as_deref() != Some(&key);
+        // 旧启动台键和新搜索默认键相同且被外部占用时，释放后仍应允许原入口重试。
+        let retrying_launchpad =
+            target == Target::Launchpad && status.unavailable.first() == Some(&key);
+        if changed && other.reserves(&key) && !retrying_launchpad {
+            return Err("启动台与独立搜索框不能使用同一个快捷键。".into());
+        }
+        // 保留旧键，直到新键注册和持久化均成功。回滚时恢复保存的首选键，而非临时备用键。
+        let previous = backend.saved(target);
+        if changed {
+            backend.register(target, &key)?;
+        }
+        if let Err(error) = backend.save(target, Some(&key)) {
+            if changed {
+                discard_candidate(backend, &key);
+            }
+            return Err(error);
+        }
+        if let Some(old) = status.active.as_deref().filter(|_| changed) {
+            if let Err(error) = backend.unregister(old) {
+                discard_candidate(backend, &key);
+                backend.save(target, previous.as_deref())?;
+                log::error!("Failed to unregister {target:?} shortcut {old}: {error}");
+                return Err("无法卸载原快捷键，请重试。".into());
+            }
+        }
+        status.active = Some(key.clone());
+        status.unavailable.clear();
+        Ok(key)
+    }
+}
+
+fn discard_candidate(backend: &impl ShortcutBackend, key: &str) {
+    if let Err(error) = backend.unregister(key) {
+        log::error!("Failed to discard inactive shortcut {key}: {error}");
+    }
 }
 
 pub(crate) fn update_registration(
-    app: &tauri::AppHandle,
+    app: &AppHandle,
     shortcut_state: &LaunchpadShortcutState,
+    target: Target,
     shortcut: &str,
 ) -> Result<String, String> {
-    let mut status = shortcut_state.lock();
-    let recovering = !status.unavailable.is_empty();
-    let normalized = status.update(
-        shortcut,
-        |key| register_handler(app, key),
-        |key| {
-            app.global_shortcut()
-                .unregister(key)
-                .map_err(|e| e.to_string())
-        },
-    )?;
-    drop(status);
+    let mut bindings = shortcut_state.lock();
+    let recovering = target == Target::Launchpad && !bindings.launchpad.unavailable.is_empty();
+    let normalized = bindings.update(app, target, shortcut)?;
+    drop(bindings);
     if recovering {
         let _ = app.emit_to("main", "desktopgo:launchpad-shortcut-restored", ());
     }
     Ok(normalized)
 }
 
-impl ShortcutStatus {
-    fn update(
-        &mut self,
-        shortcut: &str,
-        register: impl FnOnce(&str) -> Result<(), String>,
-        mut unregister: impl FnMut(&str) -> Result<(), String>,
-    ) -> Result<String, String> {
-        let normalized = normalize(shortcut)?;
-        if self.active.as_deref() != Some(&normalized) {
-            register(&normalized)?;
-            if let Some(previous) = self.active.as_deref() {
-                if let Err(error) = unregister(previous) {
-                    let _ = unregister(&normalized);
-                    return Err(format!("无法卸载旧的启动台快捷键 {previous}：{error}"));
-                }
-            }
-            self.active = Some(normalized.clone());
-        }
-        self.unavailable.clear();
-        Ok(normalized)
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shortcut_release_requests_only_the_standalone_search_window() {
-        #[derive(Default)]
-        struct Windows(std::cell::Cell<usize>);
-
-        impl SearchWindow for Windows {
-            fn request_search_window(&self) {
-                self.0.set(self.0.get() + 1);
-            }
-        }
-
-        for key in ["Ctrl+Space", "Ctrl+Shift+Space", "Ctrl+Alt+Space", "Alt+K"] {
-            let windows = Windows::default();
-            let shortcut: Shortcut = normalize(key).unwrap().parse().unwrap();
-            let event = |state| ShortcutEvent {
-                id: shortcut.id(),
-                state,
-            };
-            on_shortcut(&windows, &shortcut, event(ShortcutState::Pressed));
-            assert_eq!(windows.0.get(), 0);
-            on_shortcut(&windows, &shortcut, event(ShortcutState::Released));
-            assert_eq!(windows.0.get(), 1);
-        }
-    }
-
-    #[test]
-    fn installer_editions_have_distinct_valid_defaults() {
-        let defaults = |config: &str| {
-            let config: serde_json::Value = serde_json::from_str(config).unwrap();
-            crate::edition::for_product(config["productName"].as_str().unwrap())
-        };
-        let release = defaults(include_str!("../tauri.conf.json"));
-        let test = defaults(include_str!("../tauri.nsis.test.conf.json"));
-        assert_eq!(release.shortcut, "Ctrl+Space");
-        assert_eq!(test.shortcut, "Ctrl+Alt+Space");
-        assert_ne!(
-            normalize(release.shortcut).unwrap(),
-            normalize(test.shortcut).unwrap()
-        );
-        assert_ne!(release.cli, test.cli);
-    }
-
-    #[test]
-    fn normalize_requires_a_modifier() {
-        assert!(normalize("Space").is_err());
-    }
-
-    fn occupied(_: &str) -> Result<(), String> {
-        Err("HotKey already registered".into())
-    }
-
-    fn no_overwrite(_: &str) {
-        panic!("a temporary fallback must not replace the user's preference");
-    }
-
-    #[test]
-    fn occupied_defaults_show_even_on_hidden_startup_and_notify_once_when_visible() {
-        for product in ["DesktopGo", "DesktopGo Test", "DesktopGo Dev"] {
-            let default = crate::edition::for_product(product).shortcut;
-            let saved = normalize(default).unwrap();
-            let mut attempts = Vec::new();
-            let status = register_on_startup(
-                &saved,
-                default,
-                |key| {
-                    attempts.push(key.to_owned());
-                    occupied(key)
-                },
-                no_overwrite,
-            );
-            let state = LaunchpadShortcutState(Mutex::new(status));
-            assert_eq!(attempts, std::slice::from_ref(&saved));
-            for hidden in [false, true] {
-                assert!(crate::startup::should_show_on_launch(
-                    hidden,
-                    state.needs_attention()
-                ));
-            }
-            assert!(state.take_notice(false).is_none());
-            let notice = state.take_notice(true).unwrap();
-            assert_eq!(
-                serde_json::to_value(notice).unwrap(),
-                serde_json::json!({
-                    "active": null, "unavailable": [saved]
-                })
-            );
-            assert!(state.take_notice(true).is_none());
-            assert!(state.needs_attention());
-        }
-    }
-
-    #[test]
-    fn dev_uses_its_own_fallback_when_the_installed_app_owns_the_saved_key() {
-        let default = crate::edition::for_product("DesktopGo Dev").shortcut;
-        let status = register_on_startup(
-            "control+Space",
-            default,
-            |key| match key {
-                "control+Space" | "control+alt+Space" => occupied(key),
-                _ => Ok(()),
-            },
-            no_overwrite,
-        );
-        assert_eq!(status.unavailable, ["control+Space"]);
-        assert_eq!(status.active, Some(normalize("Ctrl+Shift+Space").unwrap()));
-    }
-
-    #[test]
-    fn working_shortcut_keeps_normal_startup_and_normalization() {
-        let mut saved = String::new();
-        let status =
-            register_on_startup("Ctrl+K", "Ctrl+Space", |_| Ok(()), |key| saved = key.into());
-        assert_eq!(saved, normalize("Ctrl+K").unwrap());
-        assert_eq!(status.active.as_deref(), Some(saved.as_str()));
-        let state = LaunchpadShortcutState(Mutex::new(status));
-        assert!(!crate::startup::should_show_on_launch(
-            true,
-            state.needs_attention()
-        ));
-        assert!(crate::startup::should_show_on_launch(
-            false,
-            state.needs_attention()
-        ));
-        assert!(state.take_notice(true).is_none());
-    }
-
-    #[test]
-    fn occupied_custom_and_default_allow_recovery_before_first_show() {
-        let status = register_on_startup("Alt+K", "Ctrl+Space", occupied, no_overwrite);
-        assert_eq!(status.unavailable, ["alt+KeyK", "control+Space"]);
-        assert!(status.active.is_none());
-        let state = LaunchpadShortcutState(Mutex::new(status));
-        state
-            .lock()
-            .update("Alt+P", |_| Ok(()), |_| panic!())
-            .unwrap();
-        assert_eq!(state.status().active.as_deref(), Some("alt+KeyP"));
-        assert!(!state.needs_attention());
-        assert!(state.take_notice(true).is_none());
-    }
-
-    #[test]
-    fn temporary_fallback_survives_failed_retry_then_yields_to_saved_key() {
-        let mut status = register_on_startup(
-            "Alt+K",
-            "Ctrl+Alt+Space",
-            |key| {
-                if key == "alt+KeyK" {
-                    occupied(key)
-                } else {
-                    Ok(())
-                }
-            },
-            no_overwrite,
-        );
-        assert!(status.update("Alt+K", occupied, |_| panic!()).is_err());
-        assert_eq!(status.unavailable, ["alt+KeyK"]);
-        assert_eq!(status.active.as_deref(), Some("control+alt+Space"));
-        let mut released = vec![];
-        status
-            .update(
-                "Alt+K",
-                |_| Ok(()),
-                |key| {
-                    released.push(key.to_owned());
-                    Ok(())
-                },
-            )
-            .unwrap();
-        assert_eq!(released, ["control+alt+Space"]);
-        assert!(status.unavailable.is_empty());
-        assert_eq!(status.active.as_deref(), Some("alt+KeyK"));
-    }
-
-    #[test]
-    fn explicitly_saving_the_fallback_clears_the_warning_without_registering_twice() {
-        let mut status = register_on_startup("Space", "Ctrl+Space", |_| Ok(()), no_overwrite);
-        assert_eq!(status.unavailable, ["Space"]);
-        status
-            .update("Ctrl+Space", |_| panic!(), |_| panic!())
-            .unwrap();
-        assert!(status.unavailable.is_empty());
-    }
-}
+mod tests;

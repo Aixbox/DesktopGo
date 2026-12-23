@@ -80,24 +80,27 @@ function formatShortcutToken(token: string) {
   return normalizedToken.charAt(0).toUpperCase() + normalizedToken.slice(1)
 }
 
-export function formatShortcutForDisplay(shortcut: string) {
+function shortcutLabels(shortcut: string) {
   const tokens = shortcut
     .split('+')
     .map(token => token.trim())
     .filter(Boolean)
+    .map(formatShortcutToken)
+  // 原生插件按 Shift、Control、Alt 顺序存储，展示和恢复默认统一为录制时的顺序。
+  const modifiers = ['Ctrl', 'Alt', 'Shift', 'Super']
+  const mainKey = tokens.pop()
+  if (!mainKey) return []
+  return [...tokens.sort((a, b) => modifiers.indexOf(a) - modifiers.indexOf(b)), mainKey]
+}
 
+export function formatShortcutForDisplay(shortcut: string) {
+  const tokens = shortcutLabels(shortcut)
   if (tokens.length === 0) return translate('未设置')
-  return tokens.map(formatShortcutToken).join(' + ')
+  return tokens.join(' + ')
 }
 
 export function formatShortcutForInput(shortcut: string) {
-  const tokens = shortcut
-    .split('+')
-    .map(token => token.trim())
-    .filter(Boolean)
-
-  if (tokens.length === 0) return ''
-  return tokens.map(formatShortcutToken).join('+')
+  return shortcutLabels(shortcut).join('+')
 }
 
 export function normalizeShortcutDraftText(shortcut: string) {

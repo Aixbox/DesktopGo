@@ -242,8 +242,6 @@ const EN_MESSAGES: Record<string, string> = {
   '每次打开启动台后，不自动激活搜索栏，只显示当前启动台界面。':
     'Each time Launchpad opens, the search box stays inactive and only the current Launchpad surface is shown.',
   '保存启动台默认焦点失败：{error}': 'Failed to save the default Launchpad focus target: {error}',
-  '按下全局快捷键可打开独立搜索框。支持录制 Ctrl、Alt、Shift 组合键，也可手动输入 Ctrl+Space 等可能被系统或输入法拦截的组合。':
-    'Open the standalone search window with a global shortcut. Record a combination with Ctrl, Alt or Shift, or type it directly if the system or IME intercepts it, as with Ctrl+Space.',
   '当前生效：{shortcut}': 'Current: {shortcut}',
   '待保存：{shortcut}': 'Pending: {shortcut}',
   录制中: 'Recording',
@@ -366,8 +364,6 @@ const EN_MESSAGES: Record<string, string> = {
   确认执行自定义应用全量对账: 'Confirm full custom app reconciliation',
   '该操作会扫描当前自定义应用目录（仅一级目录），补齐缺失项并清理快照中的失效记录，不会删除磁盘文件。':
     'This scans the current custom app directory (top-level folders only), adds missing items, and cleans invalid snapshot records without deleting disk files.',
-  '支持手动输入 `Ctrl+Space`、`Ctrl+Alt+K`、`Alt+Shift+P`。录制模式只识别 `Ctrl / Alt / Shift`。':
-    'Manual input supports `Ctrl+Space`, `Ctrl+Alt+K`, and `Alt+Shift+P`. Recording mode only recognizes `Ctrl / Alt / Shift`.',
   '读取系统开机自启状态失败，已回退到本地设置。':
     'Failed to read the system startup setting. Fell back to the local setting.',
   '加载设置失败：{error}': 'Failed to load settings: {error}',
@@ -905,7 +901,6 @@ const EN_MESSAGES: Record<string, string> = {
   '控制窗口驻留和登录 Windows 后的启动方式。':
     'Control window persistence and how DesktopGo starts with Windows.',
   快捷键与焦点: 'Shortcut and focus',
-  '设置唤起方式和主窗口打开后的默认位置。': 'Configure how DesktopGo opens and where focus starts.',
   '部分项目未能导入，未完成的项目已保留，请检查后重试。':
     'Some items could not be imported. They remain in the list so you can check them and try again.',
   '导入失败，项目已保留。请检查文件是否可访问后重试。':

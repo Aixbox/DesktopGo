@@ -57,19 +57,25 @@ test('first launch and reset use the current edition shortcut and store', async 
     keys: () => [...saved.keys()],
   }
   t.after(() => delete globalThis.window)
-  for (const [shortcut, storeDir] of [
-    ['Ctrl+Space', ''],
-    ['Ctrl+Alt+Space', ''],
-    ['Ctrl+Shift+Space', 'C:/AppData/com.aixbox.desktopgo/dev'],
+  for (const [shortcut, searchShortcut, storeDir] of [
+    ['Ctrl+Space', 'Alt+Space', ''],
+    ['Ctrl+Alt+Space', 'Ctrl+Alt+Shift+Space', ''],
+    ['Ctrl+Shift+Space', 'Alt+Shift+Space', 'C:/AppData/com.aixbox.desktopgo/dev'],
   ]) {
     saved.clear()
-    globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut, storeDir } }
+    globalThis.window = { __DESKTOPGO_DEFAULTS__: { shortcut, searchShortcut, storeDir } }
     const settings = await import(`./settingsStore.ts?shortcut=${shortcut}`)
-    assert.equal(globalThis[storeKey].path, storeDir ? `${storeDir}/settings.json` : 'settings.json')
+    assert.equal(
+      globalThis[storeKey].path,
+      storeDir ? `${storeDir}/settings.json` : 'settings.json'
+    )
     assert.equal(await settings.getSetting('onboardingPending'), true)
     assert.equal(await settings.getSetting('launchpadShortcut'), shortcut)
     assert.equal(settings.DEFAULT_LAUNCHPAD_SHORTCUT, shortcut)
     assert.equal(saved.get('launchpadShortcut'), shortcut)
+    assert.equal(await settings.getSetting('searchShortcut'), searchShortcut)
+    assert.equal(settings.DEFAULT_SEARCH_SHORTCUT, searchShortcut)
+    assert.equal(saved.get('searchShortcut'), searchShortcut)
   }
 })
 
@@ -77,6 +83,7 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
   const saved = new Map([
     ['language', 'en'],
     ['launchpadShortcut', 'control+Space'],
+    ['searchShortcut', 'alt+Space'],
   ])
   globalThis[storeKey] = {
     get: key => saved.get(key),
@@ -86,6 +93,7 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
   const installed = await import('./settingsStore.ts?installed')
   assert.equal(await installed.getSetting('onboardingPending'), true)
   assert.equal(await installed.getSetting('language'), 'en')
+  assert.equal(await installed.getSetting('searchShortcut'), 'alt+Space')
 
   const interrupted = await import('./settingsStore.ts?interrupted')
   assert.equal(await interrupted.getSetting('onboardingPending'), true)
@@ -94,8 +102,20 @@ test('onboarding survives installer defaults and interrupted setup, but skips up
   assert.equal(await completed.getSetting('onboardingPending'), false)
 
   saved.delete('onboardingPending')
+  saved.delete('searchShortcut')
+  saved.set('launchpadShortcut', 'alt+Space')
   const upgraded = await import('./settingsStore.ts?upgrade')
   assert.equal(await upgraded.getSetting('onboardingPending'), false)
+  assert.equal(await upgraded.getSetting('launchpadShortcut'), 'alt+Space')
+  assert.equal(await upgraded.getSetting('searchShortcut'), 'Alt+Space')
+  await upgraded.setSetting('searchShortcut', 'alt+KeyS')
+  const reopened = await import('./settingsStore.ts?dual-shortcuts')
+  assert.equal(await reopened.getSetting('searchShortcut'), 'alt+KeyS')
+  assert.equal(await reopened.getSetting('launchpadShortcut'), 'alt+Space')
+  saved.set('searchShortcut', false)
+  const repaired = await import('./settingsStore.ts?repair-search-shortcut')
+  assert.equal(await repaired.getSetting('searchShortcut'), 'Alt+Space')
+  assert.equal(await repaired.getSetting('launchpadShortcut'), 'alt+Space')
 })
 
 test('removing and re-adding the hidden entry preserves its independent appearance across restarts', async () => {

@@ -236,11 +236,12 @@ pub(crate) fn build_window_bootstrap_script(
 ) -> String {
     let theme_mode = read_saved_theme_mode(app).unwrap_or("system");
     let product = &app.package_info().name;
-    let crate::edition::Edition { shortcut, cli } = crate::edition::for_product(product);
+    let edition = crate::edition::for_product(product);
     let defaults = serde_json::json!({
         "product": product,
-        "shortcut": shortcut,
-        "cli": cli,
+        "shortcut": edition.shortcut,
+        "searchShortcut": edition.search_shortcut,
+        "cli": edition.cli,
         "storeDir": storage_profile::store_dir(app),
     });
     let _ = include_window_style;

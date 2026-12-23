@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use tauri::{Emitter, Manager};
 
-use crate::launchpad_shortcut::{self, LaunchpadShortcutState};
+use crate::launchpad_shortcut::{self, LaunchpadShortcutState, Target};
 use crate::MainWindowState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,7 +135,14 @@ pub fn apply_window_style(
 pub fn get_launchpad_shortcut_status(
     state: tauri::State<'_, LaunchpadShortcutState>,
 ) -> launchpad_shortcut::ShortcutStatus {
-    state.status()
+    state.status(Target::Launchpad)
+}
+
+#[tauri::command]
+pub fn get_search_shortcut_status(
+    state: tauri::State<'_, LaunchpadShortcutState>,
+) -> launchpad_shortcut::ShortcutStatus {
+    state.status(Target::Search)
 }
 
 #[tauri::command]
@@ -156,7 +163,26 @@ pub fn update_launchpad_shortcut(
     shortcut_state: tauri::State<'_, LaunchpadShortcutState>,
     shortcut: String,
 ) -> Result<String, String> {
-    launchpad_shortcut::update_registration(&app_handle, shortcut_state.inner(), &shortcut)
+    launchpad_shortcut::update_registration(
+        &app_handle,
+        shortcut_state.inner(),
+        Target::Launchpad,
+        &shortcut,
+    )
+}
+
+#[tauri::command]
+pub fn update_search_shortcut(
+    app_handle: tauri::AppHandle,
+    shortcut_state: tauri::State<'_, LaunchpadShortcutState>,
+    shortcut: String,
+) -> Result<String, String> {
+    launchpad_shortcut::update_registration(
+        &app_handle,
+        shortcut_state.inner(),
+        Target::Search,
+        &shortcut,
+    )
 }
 
 #[tauri::command]

@@ -50,6 +50,8 @@ import {
 
 export const DEFAULT_LAUNCHPAD_SHORTCUT =
   globalThis.window?.__DESKTOPGO_DEFAULTS__?.shortcut ?? 'Ctrl+Space'
+export const DEFAULT_SEARCH_SHORTCUT =
+  globalThis.window?.__DESKTOPGO_DEFAULTS__?.searchShortcut ?? 'Alt+Space'
 
 type SettingKey =
   | 'onboardingPending'
@@ -77,6 +79,7 @@ type SettingKey =
   | 'desktopTileEnabled'
   | 'launchOnStartup'
   | 'launchpadShortcut'
+  | 'searchShortcut'
   | 'launchpadOpenFocusTarget'
   | 'fileDialogSearchEnabled'
   | 'iconManagerViewMode'
@@ -120,6 +123,7 @@ export type SettingValueMap = {
   desktopTileEnabled: boolean
   launchOnStartup: boolean
   launchpadShortcut: string
+  searchShortcut: string
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
   fileDialogSearchEnabled: boolean
   iconManagerViewMode: IconManagerViewMode
@@ -162,6 +166,7 @@ const MANAGED_SETTING_KEYS: ExtendedSettingKey[] = [
   'desktopTileEnabled',
   'launchOnStartup',
   'launchpadShortcut',
+  'searchShortcut',
   'launchpadOpenFocusTarget',
   'fileDialogSearchEnabled',
   'iconManagerViewMode',
@@ -202,6 +207,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   desktopTileEnabled: false,
   launchOnStartup: true,
   launchpadShortcut: DEFAULT_LAUNCHPAD_SHORTCUT,
+  searchShortcut: DEFAULT_SEARCH_SHORTCUT,
   launchpadOpenFocusTarget: DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET,
   fileDialogSearchEnabled: false,
   iconManagerViewMode: 'list',
@@ -266,7 +272,8 @@ const isLaunchOnStartup = (value: unknown): value is boolean => typeof value ===
 const isIconContextMenuMode = (value: unknown): value is IconContextMenuMode =>
   value === 'custom' || value === 'system'
 
-const isLaunchpadShortcut = (value: unknown): value is string => typeof value === 'string'
+const isShortcut = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0
 const isLaunchpadOpenFocus = (value: unknown): value is LaunchpadOpenFocusTarget =>
   isLaunchpadOpenFocusTarget(value)
 
@@ -297,7 +304,8 @@ const validators: {
   windowPersistent: isWindowPersistent,
   desktopTileEnabled: isDesktopTileEnabled,
   launchOnStartup: isLaunchOnStartup,
-  launchpadShortcut: isLaunchpadShortcut,
+  launchpadShortcut: isShortcut,
+  searchShortcut: isShortcut,
   launchpadOpenFocusTarget: isLaunchpadOpenFocus,
   fileDialogSearchEnabled: (value): value is boolean => typeof value === 'boolean',
   iconManagerViewMode: isIconManagerViewMode,
@@ -317,9 +325,9 @@ async function migrateStore(): Promise<void> {
   const numericVersion = typeof version === 'number' ? version : 0
   const keys = await store.keys()
 
-  // Rust 会先写入安装语言和规范化后的快捷键。补齐默认值之前识别新配置，
+  // Rust 会先写入安装语言和两个规范化后的快捷键。补齐默认值之前识别新配置，
   // 让托盘设置窗口先启动、后台预热和中途退出都能保留待引导状态。
-  if (keys.every(key => key === 'language' || key === 'launchpadShortcut')) {
+  if (keys.every(key => ['language', 'launchpadShortcut', 'searchShortcut'].includes(key))) {
     await store.set('onboardingPending', true)
   }
 
