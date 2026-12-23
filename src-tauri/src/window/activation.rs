@@ -24,14 +24,6 @@ pub(crate) fn request_main_window_show(app: &AppHandle) {
     }
 }
 
-pub(crate) fn request_main_window_show_for_search(app: &AppHandle) {
-    let state = app.state::<MainWindowState>();
-    state
-        .pending_shortcut_search_focus
-        .store(true, Ordering::SeqCst);
-    request_main_window_show(app);
-}
-
 pub(crate) fn warm_main_window(app: &AppHandle) {
     let state = app.state::<MainWindowState>();
     if state.desktop_tile_transitioning.load(Ordering::SeqCst)

@@ -34,11 +34,9 @@ mod file_dialog_geometry;
 mod panel;
 #[cfg(windows)]
 pub(crate) mod resources;
+pub(crate) mod search;
 use crate::{DisplayLayout, MainWindowState};
-pub(crate) use activation::{
-    flush_main_window_show, request_main_window_show, request_main_window_show_for_search,
-    warm_main_window,
-};
+pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
 #[cfg(windows)]
 pub(crate) use file_dialog_geometry::{resolve_companion_bounds, COMPANION_HEIGHT};
 pub(crate) use panel::create_ai_window;
@@ -232,8 +230,8 @@ fn place_main_window_in_layout(
 
 /// 显示前按当前显示器校正主窗口位置。
 ///
-/// 建窗时 `center()` 只算一次位置，之后 `show()` 不会重算，所以改了分辨率或缩放再按
-/// Ctrl+Space 呼出时，窗口还停在旧工作区的坐标上。这里只在显示器布局真的变了（或窗口
+/// 建窗时 `center()` 只算一次位置，之后 `show()` 不会重算，所以改了分辨率或缩放后
+/// 再次打开启动台时，窗口还停在旧工作区的坐标上。这里只在显示器布局真的变了（或窗口
 /// 已经落回工作区外）时才重排，用户自己拖到别处、换到另一台显示器的位置都保留。
 fn align_main_window_to_display(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
     if main_window_desktop_tile_enabled(&app.state::<MainWindowState>()) {

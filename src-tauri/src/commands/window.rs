@@ -151,31 +151,6 @@ pub fn take_launchpad_shortcut_notice(
 }
 
 #[tauri::command]
-pub fn take_launchpad_shortcut_search_focus(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, MainWindowState>,
-) -> bool {
-    let visible = window.label() == "main"
-        && window.is_visible().unwrap_or(false)
-        && !window.is_minimized().unwrap_or(false);
-    take_pending_shortcut_search_focus(visible, &state.pending_shortcut_search_focus)
-}
-
-#[tauri::command]
-pub fn restore_launchpad_shortcut_search_focus(state: tauri::State<'_, MainWindowState>) {
-    state
-        .pending_shortcut_search_focus
-        .store(true, Ordering::SeqCst);
-}
-
-fn take_pending_shortcut_search_focus(
-    visible: bool,
-    pending: &std::sync::atomic::AtomicBool,
-) -> bool {
-    visible && pending.swap(false, Ordering::SeqCst)
-}
-
-#[tauri::command]
 pub fn update_launchpad_shortcut(
     app_handle: tauri::AppHandle,
     shortcut_state: tauri::State<'_, LaunchpadShortcutState>,
@@ -419,15 +394,6 @@ pub fn notify_main_window_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
-
-    #[test]
-    fn shortcut_search_focus_waits_for_a_visible_window_and_is_consumed_once() {
-        let pending = AtomicBool::new(true);
-        assert!(!take_pending_shortcut_search_focus(false, &pending));
-        assert!(take_pending_shortcut_search_focus(true, &pending));
-        assert!(!take_pending_shortcut_search_focus(true, &pending));
-    }
 
     #[test]
     fn build_window_bounds_preserves_monitor_origin_and_size() {

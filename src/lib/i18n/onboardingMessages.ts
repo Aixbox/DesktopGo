@@ -7,7 +7,7 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   '第 {current} 步，共 {total} 步': 'Step {current} of {total}',
   上一步: 'Back',
   下一步: 'Next',
-  随时呼出启动台: 'Open the launchpad anytime',
+  随时打开独立搜索框: 'Open standalone search anytime',
   '右键点击启动台空白处，即可打开设置。':
     'Right-click an empty area of the launchpad to open Settings.',
   设置你的启动台: 'Set up your launchpad',
@@ -48,8 +48,8 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   '启动台添加快捷入口，文件仍在桌面上。':
     'The launchpad adds a shortcut. The file stays on your desktop.',
   快捷键: 'Shortcut',
-  '录制或手动输入组合键，再选择打开启动台时先看图标还是直接搜索。':
-    'Record or type a shortcut, then choose whether to show icons or focus search when the launchpad opens.',
+  '录制或手动输入搜索快捷键。你还可以选择打开启动台时先看图标还是直接搜索。':
+    'Record or type a search shortcut. You can also choose whether to show icons or focus search when the launchpad opens.',
   '打开启动台后，可以直接输入关键词。': 'Start typing as soon as the launchpad opens.',
   '打开启动台后，点击顶部搜索栏开始搜索。':
     'Click the search box at the top of the launchpad to start searching.',

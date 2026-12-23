@@ -46,16 +46,22 @@ pub(super) fn build(app: &tauri::AppHandle, options: Options<'_>) -> Result<(), 
         .map_err(|error| format!("Failed to create {label} window: {error}"))?;
     crate::window_icon::install(&window)
         .map_err(|error| format!("Failed to install {label} window icon: {error}"))?;
+    apply_frame(&window);
+    Ok(())
+}
+
+pub(super) fn apply_frame(window: &tauri::WebviewWindow) {
     #[cfg(windows)]
     {
-        if let Err(error) = crate::window_style::disable_window_corner_preference(&window) {
+        if let Err(error) = crate::window_style::disable_window_corner_preference(window) {
             log::warn!("{error}");
         }
-        if let Err(error) = crate::window_style::remove_native_window_border(&window) {
+        if let Err(error) = crate::window_style::remove_native_window_border(window) {
             log::warn!("{error}");
         }
     }
-    Ok(())
+    #[cfg(not(windows))]
+    let _ = window;
 }
 
 pub(crate) fn create_ai_window(app: &tauri::AppHandle, title: &str) -> Result<(), String> {

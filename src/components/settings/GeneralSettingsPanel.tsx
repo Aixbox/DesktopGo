@@ -755,9 +755,9 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
 
           <SettingCard
             settingId="launchpad-shortcut"
-            label={translate('打开启动台快捷键')}
+            label={translate('启动台快捷键')}
             desc={translate(
-              '修改唤起启动台的全局快捷键。录制支持 Ctrl、Alt、Shift；像 Ctrl+Space 这种可能被系统或输入法拦截的组合，可以直接手动输入。'
+              '按下全局快捷键可打开独立搜索框。支持录制 Ctrl、Alt、Shift 组合键，也可手动输入 Ctrl+Space 等可能被系统或输入法拦截的组合。'
             )}
           >
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

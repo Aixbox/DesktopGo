@@ -21,7 +21,7 @@ interface ShortcutSearchResultsProps {
   onSelect: (index: number) => void
   onActivate: (item: BestMatchItem) => void
   openOnDoubleClick: boolean
-  mode: 'compact' | 'grid'
+  mode: 'compact' | 'grid' | 'standalone'
   /** 当前关键词，用于高亮命中字符。 */
   keyword?: string
   heading?: string
@@ -176,7 +176,7 @@ export function ShortcutSearchResults({
       () => onActivate(item)
     )
 
-  if (mode === 'compact') {
+  if (!isGridMode) {
     return (
       <section className="shrink-0 border-b border-border/70 pb-2">
         <SearchResultSectionHeader title={translate(heading ?? '最佳匹配')} count={items.length} />
@@ -189,6 +189,7 @@ export function ShortcutSearchResults({
               {items.map((item, index) => {
                 const row = (
                   <button
+                    key={item.key}
                     type="button"
                     aria-current={selectedIndex === index ? 'true' : undefined}
                     className={`flex h-12 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45 ${
@@ -212,6 +213,8 @@ export function ShortcutSearchResults({
                   </button>
                 )
 
+                // The library and shell menus are owned by the launchpad window.
+                if (mode === 'standalone') return row
                 return item.kind === 'shortcut' ? (
                   <IconContextMenu key={item.key} icon={item.icon} onOpen={() => onActivate(item)}>
                     {row}

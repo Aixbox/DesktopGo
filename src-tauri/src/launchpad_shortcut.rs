@@ -1,7 +1,7 @@
-use crate::{request_main_window_show_for_search, storage_profile};
+use crate::{storage_profile, window::search::SearchWindow};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 
 #[derive(Clone, Default, serde::Serialize)]
 pub(crate) struct ShortcutStatus {
@@ -54,13 +54,15 @@ fn normalize(shortcut: &str) -> Result<String, String> {
     Ok(parsed.into_string())
 }
 
+fn on_shortcut(app: &impl SearchWindow, _shortcut: &Shortcut, event: ShortcutEvent) {
+    if event.state == ShortcutState::Released {
+        app.request_search_window();
+    }
+}
+
 fn register_handler(app: &tauri::AppHandle, normalized: &str) -> Result<(), String> {
     app.global_shortcut()
-        .on_shortcut(normalized, |app, _shortcut, event| {
-            if event.state == ShortcutState::Released {
-                request_main_window_show_for_search(app);
-            }
-        })
+        .on_shortcut(normalized, on_shortcut)
         .map_err(|error| format!("无法注册启动台快捷键 {normalized}：{error}"))
 }
 
@@ -175,6 +177,31 @@ impl ShortcutStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_release_requests_only_the_standalone_search_window() {
+        #[derive(Default)]
+        struct Windows(std::cell::Cell<usize>);
+
+        impl SearchWindow for Windows {
+            fn request_search_window(&self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        for key in ["Ctrl+Space", "Ctrl+Shift+Space", "Ctrl+Alt+Space", "Alt+K"] {
+            let windows = Windows::default();
+            let shortcut: Shortcut = normalize(key).unwrap().parse().unwrap();
+            let event = |state| ShortcutEvent {
+                id: shortcut.id(),
+                state,
+            };
+            on_shortcut(&windows, &shortcut, event(ShortcutState::Pressed));
+            assert_eq!(windows.0.get(), 0);
+            on_shortcut(&windows, &shortcut, event(ShortcutState::Released));
+            assert_eq!(windows.0.get(), 1);
+        }
+    }
 
     #[test]
     fn installer_editions_have_distinct_valid_defaults() {
