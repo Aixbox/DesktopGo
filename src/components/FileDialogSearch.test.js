@@ -95,6 +95,32 @@ function render(overrides, response = 'navigated') {
   }
 }
 
+test('a mounted form reports its initial size for the current session without taking focus', () => {
+  for (const keyword of ['', 'report']) {
+    const effects = []
+    const calls = []
+    const session = { sessionId: 42, kind: 'open' }
+    const renderSession = load(
+      { keyword, selectedIndex: -1 },
+      async (command, args) => calls.push([command, args.sessionId, args.expanded]),
+      {
+        react: {
+          useState: initial => [initial ?? session, () => {}],
+          useEffect: effect => effects.push(effect),
+        },
+      }
+    )
+    const form = renderSession()
+    effects.length = 0
+    const [input] = collect(form, 'input')
+    assert.ok(!input.autoFocus)
+    input.ref.current = { value: keyword }
+    assert.deepEqual(calls, [])
+    for (const effect of effects) effect()
+    assert.deepEqual(calls, [['set_file_dialog_search_expanded', 42, Boolean(keyword)]])
+  }
+})
+
 test('manual Enter submits once and IME or repeated Enter never activates a result', () => {
   const form = render({ isKeywordCommitted: false })
   assert.equal(form.rows.length, 0)

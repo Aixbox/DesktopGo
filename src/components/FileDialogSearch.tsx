@@ -178,8 +178,13 @@ function DialogSearchForm({
   const expanded = Boolean(search.keyword.trim())
 
   useEffect(() => {
-    void invoke('set_file_dialog_search_expanded', { sessionId: session.sessionId, expanded })
-  }, [expanded, session.sessionId])
+    // The first layout also signals that the input is mounted. A repeated session
+    // event retries this acknowledgement if the initial IPC call failed.
+    void invoke('set_file_dialog_search_expanded', {
+      sessionId: session.sessionId,
+      expanded,
+    }).catch(error => console.error('Failed to update file dialog search layout:', error))
+  }, [expanded, session])
 
   useEffect(() => {
     list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })

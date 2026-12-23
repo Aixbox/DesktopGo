@@ -69,7 +69,9 @@ pub(super) fn candidate_pid(hwnd: HWND) -> Option<u32> {
             && !IsIconic(hwnd).as_bool()
             && !IsHungAppWindow(hwnd).as_bool()
     };
-    (available && pid != 0 && pid != std::process::id()).then_some(pid)
+    // The dialog plugin also hosts standard IFileDialogs in DesktopGo's process.
+    // Require the same shell view, control ancestry and UIA checks for both hosts.
+    (available && pid != 0).then_some(pid)
 }
 
 fn unelevated_process(pid: u32) -> windows_core::Result<bool> {
