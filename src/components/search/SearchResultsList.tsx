@@ -23,6 +23,7 @@ const ICON_PREFETCH_ROWS = 24
 
 interface SearchResultsListProps {
   visible: boolean
+  waitForViewport?: boolean
   loading: boolean
   loadingMore: boolean
   totalResults: number
@@ -39,6 +40,7 @@ interface SearchResultsListProps {
 
 export function SearchResultsList({
   visible,
+  waitForViewport = false,
   loading,
   loadingMore,
   totalResults,
@@ -170,8 +172,11 @@ export function SearchResultsList({
     return () => window.cancelAnimationFrame(frame)
   }, [syncViewportMetrics, visible])
 
+  // A companion can mount its cached results before the native window expands.
+  // Scrolling against a zero-height viewport would hide the selected row above it.
+  const canScrollToSelection = visible && (!waitForViewport || viewportHeight > 0)
   useEffect(() => {
-    if (!visible || selectedIndex < 0) return
+    if (!canScrollToSelection || selectedIndex < 0) return
 
     if (consumeSelectionScrollSkip()) return
 
@@ -194,10 +199,10 @@ export function SearchResultsList({
     }
   }, [
     beginProgrammaticScroll,
+    canScrollToSelection,
     consumeSelectionScrollSkip,
     selectedIndex,
     syncViewportMetrics,
-    visible,
   ])
 
   useEffect(() => {
