@@ -1,6 +1,7 @@
-use super::controls::{handle, parent, visible};
+use super::controls::{handle, is_shell_view, parent, visible};
 use super::{
-    foreground_matches, get_file_dialog_search_session, window_rect, DialogSession, COMPANION_LABEL,
+    bounds, foreground_matches, location, wake_watcher, window_rect, DialogSession,
+    COMPANION_LABEL, STATE,
 };
 use crate::window::COMPANION_HEIGHT;
 use crate::window_style::build_window_bootstrap_script;
@@ -14,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const COMPANION_URL: &str = "index.html?page=file-dialog-search";
 
-pub(super) fn prepare(app: &AppHandle) -> tauri::Result<()> {
+pub(super) fn prepare(app: &AppHandle) -> tauri::Result<HWND> {
     let window = match app.get_webview_window(COMPANION_LABEL) {
         Some(window) => window,
         None => WebviewWindowBuilder::new(
@@ -37,7 +38,8 @@ pub(super) fn prepare(app: &AppHandle) -> tauri::Result<()> {
         .build()?,
     };
     // Wake Wry's child HWND and controller while the top-level window is still hidden.
-    window.as_ref().show()
+    window.as_ref().show()?;
+    window.hwnd()
 }
 
 pub(super) fn hide(window: &WebviewWindow) {
@@ -61,26 +63,46 @@ pub(super) fn present(
     window: &WebviewWindow,
     hwnd: HWND,
     session: DialogSession,
-    bounds: RECT,
+    shell: HWND,
 ) -> tauri::Result<()> {
+    if !STATE
+        .lock()
+        .is_ok_and(|mut state| state.request_refresh(session))
+    {
+        return Ok(());
+    }
     let raw = hwnd.0 as isize;
-    window.with_webview(move |view| {
-        let hwnd = handle(raw);
-        if get_file_dialog_search_session() != Some(session)
-            || !foreground_matches(&session.target, hwnd, unsafe { GetForegroundWindow() })
-        {
+    let shell = shell.0 as isize;
+    let result = window.with_webview(move |view| {
+        // Read the latest form size and native coordinates at dispatch time.
+        // Events arriving while a refresh is queued need no extra callback.
+        let Some(expanded) = STATE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.take_refresh(session))
+        else {
             return;
-        }
-        if let Err(error) = show(&view, hwnd, bounds) {
+        };
+        let hwnd = handle(raw);
+        let shell = handle(shell);
+        if let Err(error) = show(&view, hwnd, session, shell, expanded) {
             log::warn!("Failed to show file dialog search: {error}");
         }
-    })
+    });
+    if result.is_err() {
+        if let Ok(mut state) = STATE.lock() {
+            state.cancel_refresh(session);
+        }
+    }
+    result
 }
 
 fn show(
     view: &tauri::webview::PlatformWebview,
     hwnd: HWND,
-    bounds: RECT,
+    session: DialogSession,
+    shell: HWND,
+    expanded: bool,
 ) -> windows_core::Result<()> {
     let controller = view.controller();
     let mut child = HWND::default();
@@ -90,19 +112,32 @@ fn show(
         if parent(child) != hwnd {
             return Ok(());
         }
-        controller.IsVisible(&mut rendering)?;
-        if !rendering.as_bool() {
-            controller.SetIsVisible(true)?;
+        let showing = !visible(hwnd);
+        let child_hidden = !visible(child);
+        if showing || child_hidden {
+            controller.IsVisible(&mut rendering)?;
+            if !rendering.as_bool() {
+                controller.SetIsVisible(true)?;
+            }
         }
-        if !visible(hwnd) || window_rect(hwnd) != Some(bounds) {
+        // COM may pump messages. Re-sample the layout and foreground after it.
+        let Some(bounds) = current_bounds(hwnd, session, shell, expanded) else {
+            return Ok(());
+        };
+        if showing || window_rect(hwnd) != Some(bounds) {
+            let (order, flags) = if showing {
+                (Some(HWND_TOPMOST), SWP_SHOWWINDOW)
+            } else {
+                (None, SWP_NOZORDER)
+            };
             SetWindowPos(
                 hwnd,
-                Some(HWND_TOPMOST),
+                order,
                 bounds.left,
                 bounds.top,
                 bounds.right - bounds.left,
                 bounds.bottom - bounds.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | flags,
             )?;
         }
         // IsWindowVisible on the parent alone misses a hidden WebView host.
@@ -119,4 +154,27 @@ fn show(
         }
     }
     Ok(())
+}
+
+fn current_bounds(hwnd: HWND, session: DialogSession, shell: HWND, expanded: bool) -> Option<RECT> {
+    let dialog = &session.target;
+    if !foreground_matches(dialog, hwnd, unsafe { GetForegroundWindow() })
+        || !dialog.valid()
+        || !visible(handle(dialog.filename))
+        || !dialog.owns(shell)
+        || !is_shell_view(shell)
+    {
+        return None;
+    }
+    location::track(session);
+    let bounds = bounds(dialog, shell, expanded);
+    let mut state = STATE.lock().ok()?;
+    if !state.layout_matches(session, expanded) {
+        return None;
+    }
+    if bounds.is_none() {
+        state.end_session();
+        wake_watcher();
+    }
+    bounds
 }

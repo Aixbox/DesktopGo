@@ -1,6 +1,7 @@
 mod address_bar;
 mod companion;
 mod controls;
+mod location;
 
 use crate::window::resolve_companion_bounds;
 use controls::{
@@ -18,7 +19,7 @@ use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect, IsWindow};
 
 const COMPANION_LABEL: &str = "file-dialog-search";
 const DIALOG_LABEL_EVENT: &str = "desktopgo:file-dialog-session";
@@ -37,6 +38,7 @@ struct WatchState {
     session: Option<DialogSession>,
     // The form reports its first layout after React has mounted the input.
     expanded: Option<bool>,
+    refresh_pending: bool,
 }
 
 impl WatchState {
@@ -45,6 +47,7 @@ impl WatchState {
             enabled: false,
             session: None,
             expanded: None,
+            refresh_pending: false,
         }
     }
 
@@ -58,6 +61,7 @@ impl WatchState {
     fn end_session(&mut self) {
         self.session = None;
         self.expanded = None;
+        self.refresh_pending = false;
     }
 
     fn set_expanded(&mut self, id: u32, expanded: bool) {
@@ -69,6 +73,32 @@ impl WatchState {
     fn session_for(&self, id: u32) -> Option<DialogSession> {
         self.session
             .filter(|session| self.enabled && session.session_id == id)
+    }
+
+    fn request_refresh(&mut self, session: DialogSession) -> bool {
+        if self.session != Some(session) || self.expanded.is_none() || self.refresh_pending {
+            return false;
+        }
+        self.refresh_pending = true;
+        true
+    }
+
+    fn take_refresh(&mut self, session: DialogSession) -> Option<bool> {
+        if self.session != Some(session) || !self.refresh_pending {
+            return None;
+        }
+        self.refresh_pending = false;
+        self.expanded
+    }
+
+    fn layout_matches(&self, session: DialogSession, expanded: bool) -> bool {
+        self.session == Some(session) && self.expanded == Some(expanded)
+    }
+
+    fn cancel_refresh(&mut self, session: DialogSession) {
+        if self.session == Some(session) {
+            self.refresh_pending = false;
+        }
     }
 }
 
@@ -228,6 +258,7 @@ fn watcher_loop(app: tauri::AppHandle) {
 struct Watcher {
     next_id: u32,
     last_notification: Option<Instant>,
+    companion: HWND,
     shell: HWND,
     retry: Option<(HWND, u32, Instant)>,
 }
@@ -252,10 +283,15 @@ impl Watcher {
         if unsafe { GetForegroundWindow() } != foreground {
             return;
         }
-        if let Err(error) = companion::prepare(app) {
-            log::warn!("Failed to prepare file dialog search: {error}");
-            return;
-        }
+        // WebviewWindow::hwnd() synchronously dispatches to the UI thread. Get
+        // it once per session instead of blocking on a round trip for every move.
+        let companion = match companion::prepare(app) {
+            Ok(hwnd) => hwnd,
+            Err(error) => {
+                log::warn!("Failed to prepare file dialog search: {error}");
+                return;
+            }
+        };
         self.next_id = self.next_id.wrapping_add(1);
         let session = DialogSession {
             session_id: self.next_id,
@@ -271,6 +307,7 @@ impl Watcher {
         if !state.enabled {
             return;
         }
+        self.companion = companion;
         state.session = Some(session);
         state.expanded = None;
         drop(state);
@@ -290,7 +327,9 @@ impl Watcher {
             state.end_session();
         }
         self.last_notification = None;
+        self.companion = HWND::default();
         self.shell = HWND::default();
+        let _ = app.run_on_main_thread(location::clear);
         if let Some(window) = app.get_webview_window(COMPANION_LABEL) {
             companion::hide(&window);
             let _ = app.emit_to(
@@ -310,20 +349,20 @@ impl Watcher {
         let Some(window) = app.get_webview_window(COMPANION_LABEL) else {
             return false;
         };
-        let Ok(companion) = window.hwnd() else {
+        if !unsafe { IsWindow(Some(self.companion)).as_bool() } {
             return false;
-        };
+        }
         let dialog = &session.target;
-        if !session_active(session, companion) {
+        if !session_active(session, self.companion) {
             return false;
         }
         // Navigating can briefly hide or reparent the save edit while replacing
         // the shell view. Keep only an existing bar on the same active host.
-        let navigating = visible(companion) && NAVIGATION.available_permits() == 0;
+        let navigating = visible(self.companion) && NAVIGATION.available_permits() == 0;
         if !dialog.valid() || !visible(handle(dialog.filename)) {
             return navigating && dialog.same_host();
         }
-        let Some(expanded) = expanded else {
+        if expanded.is_none() {
             // The first event can race listener registration during a cold WebView load.
             if self
                 .last_notification
@@ -332,39 +371,39 @@ impl Watcher {
                 self.notify(app, session);
             }
             return true;
-        };
-        let Some(bounds) = self.bounds(dialog, expanded) else {
-            return navigating && !is_shell_view(self.shell);
-        };
-        companion::present(&window, companion, session, bounds).is_ok()
-    }
-
-    fn bounds(&mut self, dialog: &DialogTarget, expanded: bool) -> Option<RECT> {
-        let hwnd = handle(dialog.hwnd);
-        let rect = visible_frame(hwnd).or_else(|| window_rect(hwnd))?;
-        let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let (mut dpi, mut vertical) = (0, 0);
-        unsafe {
-            GetMonitorInfoW(monitor, &mut info).ok().ok()?;
-            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical).ok()?;
         }
         if !dialog.owns(self.shell) || !is_shell_view(self.shell) {
-            self.shell = shell_view(hwnd)?;
-            if !dialog.owns(self.shell) {
-                return None;
+            let Some(shell) = shell_view(handle(dialog.hwnd)) else {
+                return navigating;
+            };
+            if !dialog.owns(shell) {
+                return false;
             }
+            self.shell = shell;
         }
-        let shell = safe_shell_view(
-            window_rect(self.shell)?,
-            window_rect(handle(dialog.filename))?,
-            window_rect(handle(dialog.ok))?,
-        );
-        resolve_companion_bounds(rect, info.rcWork, Some(shell), dpi, expanded)
+        companion::present(&window, self.companion, session, self.shell).is_ok()
     }
+}
+
+fn bounds(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<RECT> {
+    let hwnd = handle(dialog.hwnd);
+    let rect = visible_frame(hwnd).or_else(|| window_rect(hwnd))?;
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (mut dpi, mut vertical) = (0, 0);
+    unsafe {
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical).ok()?;
+    }
+    let shell = safe_shell_view(
+        window_rect(shell)?,
+        window_rect(handle(dialog.filename))?,
+        window_rect(handle(dialog.ok))?,
+    );
+    resolve_companion_bounds(rect, info.rcWork, Some(shell), dpi, expanded)
 }
 
 fn safe_shell_view(mut view: RECT, filename: RECT, ok: RECT) -> RECT {
@@ -491,11 +530,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn disabling_search_invalidates_the_session_and_delayed_requests() {
-        let mut state = WatchState::new();
-        assert!(!state.enabled);
-        state.set_enabled(true);
+    pub(super) fn session(session_id: u32) -> DialogSession {
         let target = DialogTarget {
             hwnd: 1,
             process_id: 2,
@@ -503,11 +538,46 @@ mod tests {
             filename: 3,
             ok: 4,
         };
-        state.session = Some(DialogSession {
-            session_id: 8,
+        DialogSession {
+            session_id,
             kind: target.kind,
             target,
-        });
+        }
+    }
+
+    #[test]
+    fn location_bursts_share_one_refresh_with_the_latest_form_size() {
+        let mut state = WatchState::new();
+        let active = session(8);
+        state.set_enabled(true);
+        state.session = Some(active);
+        assert!(!state.request_refresh(active));
+        state.set_expanded(8, false);
+        assert!(state.request_refresh(active));
+        state.set_expanded(8, true);
+        assert!(!state.request_refresh(active));
+        assert_eq!(state.take_refresh(active), Some(true));
+        assert_eq!(state.take_refresh(active), None);
+        assert!(state.request_refresh(active));
+        state.set_enabled(false);
+        assert_eq!(state.take_refresh(active), None);
+        assert!(!state.layout_matches(active, true));
+
+        state.set_enabled(true);
+        let next = session(9);
+        state.session = Some(next);
+        state.set_expanded(9, false);
+        assert!(state.request_refresh(next));
+        assert_eq!(state.take_refresh(active), None);
+        assert_eq!(state.take_refresh(next), Some(false));
+    }
+
+    #[test]
+    fn disabling_search_invalidates_the_session_and_delayed_requests() {
+        let mut state = WatchState::new();
+        assert!(!state.enabled);
+        state.set_enabled(true);
+        state.session = Some(session(8));
         assert_eq!(state.expanded, None);
         state.set_expanded(7, true);
         assert_eq!(state.expanded, None);
