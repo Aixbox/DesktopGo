@@ -393,7 +393,7 @@ impl Watcher {
     }
 }
 
-fn layout(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<CompanionLayout> {
+fn layout(dialog: &DialogTarget, expanded: bool) -> Option<CompanionLayout> {
     let hwnd = handle(dialog.hwnd);
     let rect = visible_frame(hwnd).or_else(|| window_rect(hwnd))?;
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -406,17 +406,7 @@ fn layout(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<Companio
         GetMonitorInfoW(monitor, &mut info).ok().ok()?;
         GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut vertical).ok()?;
     }
-    let shell = safe_shell_view(
-        window_rect(shell)?,
-        window_rect(handle(dialog.filename))?,
-        window_rect(handle(dialog.ok))?,
-    );
-    resolve_companion_layout(rect, info.rcWork, Some(shell), dpi, expanded)
-}
-
-fn safe_shell_view(mut view: RECT, filename: RECT, ok: RECT) -> RECT {
-    view.bottom = view.bottom.min(filename.top).min(ok.top);
-    view
+    resolve_companion_layout(rect, info.rcWork, dpi, expanded)
 }
 
 // GetWindowRect includes the invisible resize border below the painted dialog.
@@ -510,33 +500,6 @@ mod tests {
         assert_eq!(settled_foreground(|| windows.next().unwrap()), handle(3));
         assert_eq!(windows.next(), Some(handle(4)));
         assert_eq!(settled_foreground(HWND::default), HWND::default());
-    }
-
-    #[test]
-    fn search_stays_above_both_controls_when_the_shell_overlaps_them() {
-        let work = RECT {
-            right: 1280,
-            bottom: 900,
-            ..Default::default()
-        };
-        let filename = RECT {
-            top: 760,
-            ..Default::default()
-        };
-        let ok = RECT {
-            top: 740,
-            ..Default::default()
-        };
-        for (first, second) in [(filename, ok), (ok, filename)] {
-            let shell = safe_shell_view(work, first, second);
-            for (expanded, height) in [(false, 60), (true, 450)] {
-                let layout =
-                    resolve_companion_layout(work, work, Some(shell), 120, expanded).unwrap();
-                assert!(layout.opens_up);
-                assert_eq!(layout.bounds.bottom, 735);
-                assert_eq!(layout.bounds.bottom - layout.bounds.top, height);
-            }
-        }
     }
 
     pub(super) fn session(session_id: u32) -> DialogSession {

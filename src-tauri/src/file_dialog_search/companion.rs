@@ -172,7 +172,7 @@ fn current_bounds(
         return None;
     }
     location::track(session);
-    let layout = layout(dialog, shell, expanded);
+    let layout = layout(dialog, expanded);
     let mut state = STATE.lock().ok()?;
     if !state.layout_matches(session, expanded) {
         return None;
