@@ -156,18 +156,127 @@ const { SearchResultRow } = load(compile('./SearchResultRow.tsx'), {
   './searchResultClick': clickPolicy,
 })
 
-const { ShortcutSearchResults } = load(compile('./ShortcutSearchResults.tsx'), {
-  react: { useEffect() {}, useMemo: create => create(), useRef: current => ({ current }) },
+const shortcutModules = {
+  react: {
+    useEffect() {},
+    useMemo: create => create(),
+    useRef: current => ({ current }),
+    useState: create => [create()],
+  },
   'lucide-react': { AppWindow: 'app', Folder: 'folder' },
   '@/components/icons/IconContextMenu': { IconContextMenu: 'IconContextMenu' },
   '@/components/ui/native-scroll-area': { NativeScrollArea: 'NativeScrollArea' },
   '@/stores/iconStore': { useIconStore: () => ({ iconSize: 'medium', titleLineCount: 'one' }) },
   '@/lib/search/highlight': { buildFuzzyHighlightSegments: () => [] },
   '@/types': { ICON_SIZE_CONFIG: { medium: { containerWidth: 70, imgSize: 40 } } },
-  './useVisibleSearchIcons': { useVisibleSearchIcons: () => () => '' },
+  './useVisibleSearchIcons': {
+    useVisibleSearchIcons: () => () => ({ iconBase64: '', fallbackIconBase64: '' }),
+  },
   './useStableSearchEvent': { useStableSearchEvent: handler => handler },
   './shortcutGridLayout': { SHORTCUT_GRID_COLUMN_GAP: 8 },
   './searchResultClick': clickPolicy,
+}
+const shortcutModule = compile('./ShortcutSearchResults.tsx')
+const { ShortcutSearchResults } = load(shortcutModule, shortcutModules)
+
+const imageModule = compile('./SearchIcon.tsx')
+
+function imageRenderer() {
+  let state = []
+  let depth = 0
+  const { SearchIcon } = load(imageModule, {
+    react: {
+      useState(initial) {
+        const slot = state[depth]
+        slot.status ??= initial
+        return [slot.status, value => (slot.status = value)]
+      },
+    },
+  })
+  return props => {
+    depth = 0
+    let node = SearchIcon(props)
+    while (typeof node?.type === 'function') {
+      if (state[depth]?.key !== node.key) {
+        state = state.slice(0, depth)
+        state.push({ key: node.key })
+      }
+      node = node.type(node.props)
+      depth++
+    }
+    state.length = depth
+    return node
+  }
+}
+
+test('a file row falls back to the Shell type icon and drops failed images on reuse', () => {
+  const render = imageRenderer()
+  const row = SearchResultRow({ item: file.hit, iconBase64: 'broken', fallbackIconBase64: 'type' })
+  const { props } = [...descendants(row)].find(node => node.type === 'SearchIcon')
+  const exact = render(props)
+  assert.equal(exact.props.src, 'broken')
+  assert.match(exact.props.className, /invisible/)
+  exact.props.onError()
+  const type = render(props)
+  assert.equal(type.props.src, 'type')
+  type.props.onLoad()
+  assert.doesNotMatch(render(props).props.className, /invisible/)
+  type.props.onError()
+  assert.equal(render(props).type, 'span')
+  assert.equal(render(props).type, 'span')
+  const next = { ...props, src: 'new folder' }
+  assert.match(render(next).props.className, /invisible/)
+  render(next).props.onLoad()
+  assert.equal(render(next).props.src, 'new folder')
+  assert.doesNotMatch(render(next).props.className, /invisible/)
+})
+
+test('a late type icon preserves a loaded exact icon and can replace a failed one', () => {
+  const render = imageRenderer()
+  const exact = { src: 'exact', className: 'icon' }
+  render(exact).props.onLoad()
+  const both = { ...exact, fallbackSrc: 'type' }
+  assert.equal(render(both).props.className, 'icon')
+  render(exact).props.onError()
+  assert.equal(render(exact), null)
+  assert.equal(render({ ...exact, fallbackSrc: 'exact' }), null)
+  assert.equal(render(both).props.src, 'type')
+  assert.equal(render({ src: '' }), null)
+  assert.equal(render(exact).props.src, 'exact')
+})
+
+test('only missing and failed shortcut artwork requests Shell icons, including folders', () => {
+  let failed = new Map()
+  let requests
+  const { ShortcutSearchResults: render } = load(shortcutModule, {
+    ...shortcutModules,
+    react: {
+      ...shortcutModules.react,
+      useState: () => [failed, update => (failed = update(failed))],
+    },
+    './useVisibleSearchIcons': {
+      useVisibleSearchIcons(items) {
+        requests = items
+        return path => ({ iconBase64: 'exact ' + path, fallbackIconBase64: 'type' })
+      },
+    },
+  })
+  const icon = { ...shortcut.icon, target_path: 'editor.exe', icon_base64: 'thumbnail' }
+  const renderShortcut = (mode, icon) => {
+    const tree = render({ mode, items: [{ ...shortcut, icon }] })
+    return [...descendants(tree)].find(node => node.type === 'SearchIcon').props
+  }
+  const app = renderShortcut('standalone', icon)
+  assert.equal(requests.length, 0)
+  assert.equal(app.src, 'thumbnail')
+  app.onError()
+  assert.equal(renderShortcut('standalone', icon).fallback.props.src, 'exact editor.exe')
+  assert.equal(requests[0].path, 'editor.exe')
+  assert.equal(requests[0].isFolder, false)
+  assert.equal(renderShortcut('grid', { ...icon, icon_base64: 'new' }).src, 'new')
+  assert.equal(requests.length, 0)
+  assert.equal(renderShortcut('compact', { path: 'dir', item_type: 'folder' }).src, 'exact dir')
+  assert.equal(requests[0].isFolder, true)
 })
 
 for (const openOnDoubleClick of [false, true]) {

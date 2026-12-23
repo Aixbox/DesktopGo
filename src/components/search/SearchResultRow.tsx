@@ -3,6 +3,7 @@ import { parseEverythingHighlightedText } from '@/lib/search/highlight'
 import type { SearchHit } from '@/lib/search/types'
 import { HighlightedText } from './HighlightedText'
 import { searchResultClickHandlers } from './searchResultClick'
+import { SearchIcon } from './SearchIcon'
 
 function EverythingHighlightedText({
   highlightedText,
@@ -30,6 +31,7 @@ interface SearchResultRowProps {
   top: number
   height: number
   iconBase64: string
+  fallbackIconBase64: string
   selected: boolean
   openOnDoubleClick: boolean
   onSelect: (index: number) => void
@@ -43,12 +45,22 @@ export const SearchResultRow = memo(function SearchResultRow({
   top,
   height,
   iconBase64,
+  fallbackIconBase64,
   selected,
   openOnDoubleClick,
   onSelect,
   onHover,
   onActivate,
 }: SearchResultRowProps) {
+  const shellIcon = (
+    <SearchIcon
+      src={iconBase64}
+      fallbackSrc={fallbackIconBase64}
+      alt={item.name || item.path}
+      className="h-7 w-7 object-contain"
+      fallback={<span aria-hidden="true" className="h-7 w-7 rounded bg-muted/45" />}
+    />
+  )
   return (
     <div
       className="absolute left-0 right-0 py-1"
@@ -75,21 +87,15 @@ export const SearchResultRow = memo(function SearchResultRow({
           key={item.path}
           className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden"
         >
-          {/*
-            Rows only ever show a real shell icon: the file's own icon when it is
-            known, otherwise the icon its type resolved to. The empty box is the
-            state before any icon exists at all, so it must not look like one.
-          */}
-          {iconBase64 ? (
-            <img
-              key={item.path}
-              src={iconBase64}
+          {item.iconBase64 ? (
+            <SearchIcon
+              src={item.iconBase64}
               alt={item.name || item.path}
               className="h-7 w-7 object-contain"
-              draggable={false}
+              fallback={shellIcon}
             />
           ) : (
-            <span aria-hidden="true" className="h-7 w-7 rounded bg-muted/45" />
+            shellIcon
           )}
         </span>
 

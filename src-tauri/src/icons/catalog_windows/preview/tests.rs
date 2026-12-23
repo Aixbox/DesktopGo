@@ -3,11 +3,20 @@ use crate::imported_files::tests::TestDirectory;
 
 #[test]
 fn icon_consumers_can_read_but_not_modify_thumbnails() {
-    for label in ["main", "settings", "ai"] {
+    for label in ["main", "settings", "ai", "search"] {
         assert!(can_read_thumbnail(label, "GET"));
-        assert!(!can_read_thumbnail(label, "POST"));
+        for method in ["HEAD", "POST", "PUT", "DELETE"] {
+            assert!(!can_read_thumbnail(label, method));
+        }
     }
-    assert!(!can_read_thumbnail("wallpaper-viewer", "GET"));
+    for label in [
+        "file-dialog-search",
+        "wallpaper-viewer",
+        "search-preview",
+        "",
+    ] {
+        assert!(!can_read_thumbnail(label, "GET"));
+    }
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {

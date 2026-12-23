@@ -301,7 +301,7 @@ export function SearchResultsList({
                 item={item}
                 top={top}
                 height={ROW_HEIGHT}
-                iconBase64={item.iconBase64 || resolveSearchIcon(item.path, item.isFolder)}
+                {...resolveSearchIcon(item.path, item.isFolder)}
                 selected={selectedIndex === index}
                 openOnDoubleClick={openOnDoubleClick}
                 onSelect={handleResultSelect}

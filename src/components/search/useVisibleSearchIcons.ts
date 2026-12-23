@@ -36,6 +36,7 @@ const VISIBLE_ICON_MAX_ATTEMPTS = 3
  * collapses into one request per frame instead of one per render.
  */
 export function useVisibleSearchIcons(requests: SearchIconRequest[], enabled: boolean) {
+  const [retry, setRetry] = useState(0)
   const [iconsByPath, setIconsByPath] = useState(() => new Map<string, string>())
   const [typeIcons, setTypeIcons] = useState(() => new Map<string, string>())
   const iconsRef = useRef(iconsByPath)
@@ -140,6 +141,18 @@ export function useVisibleSearchIcons(requests: SearchIconRequest[], enabled: bo
       })
       .finally(() => {
         requestedKeys.forEach(key => pendingKeysRef.current.delete(key))
+        // An empty reply or rejected IPC leaves both maps unchanged. Schedule
+        // another pass even for a stationary viewport, within the per-row cap.
+        if (
+          requestedKeys.some(
+            key =>
+              !iconsRef.current.has(key) &&
+              (attemptsRef.current.get(key) ?? VISIBLE_ICON_MAX_ATTEMPTS) <
+                VISIBLE_ICON_MAX_ATTEMPTS
+          )
+        ) {
+          setRetry(current => current + 1)
+        }
       })
   }, [loadTypeIcons, storeIcons, visibleKeys])
 
@@ -153,16 +166,14 @@ export function useVisibleSearchIcons(requests: SearchIconRequest[], enabled: bo
         frameRef.current = null
       }
     }
-  }, [enabled, iconsByPath, loadNextBatch, signature, typeIcons])
+  }, [enabled, iconsByPath, loadNextBatch, retry, signature, typeIcons])
 
-  /**
-   * A row's own icon when it is known, otherwise the icon its type already
-   * resolved to. Both are real shell icons, so there is nothing to draw in
-   * between.
-   */
+  // Keep the type icon available if the WebView cannot decode an exact image.
   return useCallback(
-    (path: string, isFolder: boolean) =>
-      iconsByPath.get(toIconCacheKey(path)) ?? typeIcons.get(toIconTypeKey(path, isFolder)) ?? '',
+    (path: string, isFolder: boolean) => ({
+      iconBase64: iconsByPath.get(toIconCacheKey(path)) ?? '',
+      fallbackIconBase64: typeIcons.get(toIconTypeKey(path, isFolder)) ?? '',
+    }),
     [iconsByPath, typeIcons]
   )
 }
