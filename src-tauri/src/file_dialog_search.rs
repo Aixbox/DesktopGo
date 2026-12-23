@@ -3,7 +3,7 @@ mod companion;
 mod controls;
 mod location;
 
-use crate::window::resolve_companion_bounds;
+use crate::window::{resolve_companion_layout, CompanionLayout};
 use controls::{
     candidate_pid, handle, identify_dialog, is_shell_view, shell_view, visible, DialogTarget,
 };
@@ -38,6 +38,8 @@ struct WatchState {
     session: Option<DialogSession>,
     // The form reports its first layout after React has mounted the input.
     expanded: Option<bool>,
+    // Last direction published to this session, including the compact layout.
+    opens_up: Option<bool>,
     refresh_pending: bool,
 }
 
@@ -47,6 +49,7 @@ impl WatchState {
             enabled: false,
             session: None,
             expanded: None,
+            opens_up: None,
             refresh_pending: false,
         }
     }
@@ -61,11 +64,16 @@ impl WatchState {
     fn end_session(&mut self) {
         self.session = None;
         self.expanded = None;
+        self.opens_up = None;
         self.refresh_pending = false;
     }
 
     fn set_expanded(&mut self, id: u32, expanded: bool) {
         if self.session_for(id).is_some() {
+            // The form may have remounted in the same WebView.
+            if self.expanded == Some(expanded) {
+                self.opens_up = None;
+            }
             self.expanded = Some(expanded);
         }
     }
@@ -385,7 +393,7 @@ impl Watcher {
     }
 }
 
-fn bounds(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<RECT> {
+fn layout(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<CompanionLayout> {
     let hwnd = handle(dialog.hwnd);
     let rect = visible_frame(hwnd).or_else(|| window_rect(hwnd))?;
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -403,7 +411,7 @@ fn bounds(dialog: &DialogTarget, shell: HWND, expanded: bool) -> Option<RECT> {
         window_rect(handle(dialog.filename))?,
         window_rect(handle(dialog.ok))?,
     );
-    resolve_companion_bounds(rect, info.rcWork, Some(shell), dpi, expanded)
+    resolve_companion_layout(rect, info.rcWork, Some(shell), dpi, expanded)
 }
 
 fn safe_shell_view(mut view: RECT, filename: RECT, ok: RECT) -> RECT {
@@ -521,11 +529,12 @@ mod tests {
         };
         for (first, second) in [(filename, ok), (ok, filename)] {
             let shell = safe_shell_view(work, first, second);
-            for (expanded, height) in [(false, 60), (true, 280)] {
-                let bounds =
-                    resolve_companion_bounds(work, work, Some(shell), 120, expanded).unwrap();
-                assert_eq!(bounds.bottom, 735);
-                assert_eq!(bounds.bottom - bounds.top, height);
+            for (expanded, height) in [(false, 60), (true, 450)] {
+                let layout =
+                    resolve_companion_layout(work, work, Some(shell), 120, expanded).unwrap();
+                assert!(layout.opens_up);
+                assert_eq!(layout.bounds.bottom, 735);
+                assert_eq!(layout.bounds.bottom - layout.bounds.top, height);
             }
         }
     }
@@ -553,13 +562,16 @@ mod tests {
         state.session = Some(active);
         assert!(!state.request_refresh(active));
         state.set_expanded(8, false);
+        state.opens_up = Some(true);
         assert!(state.request_refresh(active));
         state.set_expanded(8, true);
+        assert_eq!(state.opens_up, Some(true));
         assert!(!state.request_refresh(active));
         assert_eq!(state.take_refresh(active), Some(true));
         assert_eq!(state.take_refresh(active), None);
         assert!(state.request_refresh(active));
         state.set_enabled(false);
+        assert_eq!(state.opens_up, None);
         assert_eq!(state.take_refresh(active), None);
         assert!(!state.layout_matches(active, true));
 

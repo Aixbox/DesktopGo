@@ -28,6 +28,7 @@ function load(search, invoke, effects = {}) {
   const exports = {}
   const modules = {
     'react/jsx-runtime': jsx,
+    'react-dom': { flushSync: callback => callback() },
     react: {
       useRef: current => ({ current }),
       useState: initial => [initial, () => {}],
@@ -56,7 +57,7 @@ function load(search, invoke, effects = {}) {
   return exports.FileDialogSearch
 }
 
-function render(overrides, response = 'navigated', kind = 'save') {
+function render(overrides, response = 'navigated', kind = 'save', opensUp = false, status = '') {
   const calls = []
   const copied = []
   let active = true
@@ -82,14 +83,20 @@ function render(overrides, response = 'navigated', kind = 'save') {
     },
     {
       copy: path => copied.push(path),
-      react: { useState: initial => [initial ?? session, () => {}] },
+      react: {
+        useState: initial => [
+          initial === null ? session : initial === '' ? status : initial,
+          () => {},
+        ],
+      },
     }
   )()
-  const tree = main.type({ ...main.props, isCurrent: () => active })
+  const tree = main.type({ ...main.props, opensUp, isCurrent: () => active })
   const [input] = collect(tree, 'input')
   input.ref.current = { value: search.keyword }
   const key = (key, opts) => input.onKeyDown({ key, nativeEvent: {}, preventDefault() {}, ...opts })
   return {
+    main: tree.props,
     header: collect(tree, 'header')[0],
     results: collect(tree, 'section')[0],
     list: collect(tree, 'list')[0],
@@ -103,13 +110,79 @@ function render(overrides, response = 'navigated', kind = 'save') {
   }
 }
 
-test('only the expanded results draw a divider below the input', () => {
-  for (const keyword of ['', '   ', 'report']) {
-    const { header, results } = render({ keyword })
-    assert.doesNotMatch(header.className, /\bborder-b\b/)
-    if (keyword.trim()) assert.match(results.className, /\bborder-t\b/)
-    else assert.equal(results, undefined)
+test('the input anchors to the same edge through expansion, status changes and clearing', () => {
+  for (const opensUp of [false, true]) {
+    for (const keyword of ['', '   ', 'report']) {
+      const { main, header, results, list } = render(
+        { keyword },
+        'navigated',
+        'save',
+        opensUp,
+        '切换中'
+      )
+      assert.equal(main.className.includes('flex-col-reverse'), opensUp)
+      assert.equal(main.children[0].type, 'header')
+      assert.match(header.className, /shrink-0/)
+      assert.doesNotMatch(header.className, /\bborder-[bt]\b/)
+      if (!keyword.trim()) {
+        assert.equal(results, undefined)
+        continue
+      }
+      assert.match(results.className, opensUp ? /\bborder-b\b/ : /\bborder-t\b/)
+      assert.doesNotMatch(results.className, /flex-col-reverse/)
+      assert.equal(collect(results.children, 'p')[0].role, 'status')
+      assert.equal(list.getItemAt(0).path, 'C:/work/0')
+    }
   }
+})
+
+test('direction changes are scoped to the mounted form and never replace a session', async () => {
+  let onEvent
+  let session = null
+  let direction = null
+  const current = { current: null }
+  const updates = []
+  const renderSession = load({}, async () => ({ sessionId: 7, kind: 'open' }), {
+    listen: async (_, handler) => {
+      onEvent = payload => handler({ payload })
+      return () => {}
+    },
+    react: {
+      useEffect: effect => {
+        if (!onEvent) effect()
+      },
+      useRef: () => current,
+      useState: initial => {
+        if (initial === null) return [session, next => (session = next)]
+        return [
+          direction,
+          next => {
+            direction = next
+            updates.push(next.opensUp)
+          },
+        ]
+      },
+    },
+  })
+  renderSession()
+  onEvent({ sessionId: 6, opensUp: true })
+  await new Promise(resolve => setImmediate(resolve))
+  const initial = renderSession()
+  assert.equal(initial.props.session.sessionId, 7)
+  for (const opensUp of [true, false, true]) {
+    onEvent({ sessionId: 7, opensUp })
+    const form = renderSession()
+    assert.equal(form.key, initial.key)
+    assert.equal(form.props.session, initial.props.session)
+    assert.equal(form.props.opensUp, opensUp)
+  }
+  onEvent({ sessionId: 8, kind: 'folder' })
+  onEvent({ sessionId: 7, opensUp: true })
+  assert.equal(renderSession().props.opensUp, false)
+  onEvent(null)
+  onEvent({ sessionId: 8, opensUp: true })
+  assert.equal(renderSession(), null)
+  assert.deepEqual(updates, [true, false, true])
 })
 
 test('a mounted form reports its initial size for the current session without taking focus', () => {
@@ -122,7 +195,7 @@ test('a mounted form reports its initial size for the current session without ta
       async (command, args) => calls.push([command, args.sessionId, args.expanded]),
       {
         react: {
-          useState: initial => [initial ?? session, () => {}],
+          useState: initial => [initial === null ? session : initial, () => {}],
           useEffect: effect => effects.push(effect),
         },
       }
@@ -182,6 +255,23 @@ test('the list and keyboard reach later pages without activating missing results
     hidden.key('Enter')
     assert.deepEqual(hidden.calls, [])
   }
+})
+
+test('clicking a result keeps input focus without interfering with the scrollbar', () => {
+  const { results } = render()
+  const mouseDown = button => {
+    let prevented = false
+    results.onMouseDown({
+      button: 0,
+      target: { closest: selector => button && selector === 'button' },
+      preventDefault: () => {
+        prevented = true
+      },
+    })
+    return prevented
+  }
+  assert.equal(mouseDown(true), true)
+  assert.equal(mouseDown(false), false)
 })
 
 test('all dialog kinds can navigate to a later file parent or a folder itself', () => {

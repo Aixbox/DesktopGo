@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Search } from 'lucide-react'
@@ -14,6 +15,11 @@ interface DialogSession {
   kind: 'open' | 'save' | 'folder'
 }
 
+interface DialogDirection {
+  sessionId: number
+  opensUp: boolean
+}
+
 const sessionEvent = 'desktopgo:file-dialog-session'
 const dialogLabels = { open: '打开', save: '另存为', folder: '选择文件夹' }
 
@@ -21,6 +27,7 @@ type SearchState = ReturnType<typeof useSearch>
 
 export function FileDialogSearch() {
   const [session, setSession] = useState<DialogSession | null>(null)
+  const [direction, setDirection] = useState<DialogDirection>()
   const current = useRef<number | null>(null)
 
   useEffect(() => {
@@ -31,12 +38,18 @@ export function FileDialogSearch() {
       current.current = next?.sessionId ?? null
       setSession(next)
     }
-    void listen<DialogSession | null>(
+    void listen<DialogSession | DialogDirection | null>(
       sessionEvent,
-      event => {
+      ({ payload }) => {
         if (disposed) return
+        if (payload && 'opensUp' in payload) {
+          // Apply a flip in the same turn as the native move. It must never
+          // mount a form or supersede a pending initial session read.
+          if (payload.sessionId === current.current) flushSync(() => setDirection(payload))
+          return
+        }
         receivedEvent = true
-        update(event.payload)
+        update(payload)
       },
       { target: 'file-dialog-search' }
     )
@@ -61,6 +74,7 @@ export function FileDialogSearch() {
       <DialogSearchForm
         key={session.sessionId}
         session={session}
+        opensUp={direction?.sessionId === session.sessionId && direction.opensUp}
         isCurrent={() => current.current === session.sessionId}
       />
     )
@@ -156,9 +170,11 @@ function handleSearchKey(
 
 function DialogSearchForm({
   session,
+  opensUp,
   isCurrent,
 }: {
   session: DialogSession
+  opensUp: boolean
   isCurrent: () => boolean
 }) {
   const { t } = useI18n()
@@ -182,7 +198,11 @@ function DialogSearchForm({
     void navigation.navigate(item)
   }
   return (
-    <main className="file-dialog-search flex h-full min-h-0 flex-col bg-background text-foreground">
+    <main
+      className={`file-dialog-search flex h-full min-h-0 bg-background text-foreground ${
+        opensUp ? 'flex-col-reverse' : 'flex-col'
+      }`}
+    >
       <header className="flex h-[44px] shrink-0 items-center gap-3 px-4">
         <Search aria-hidden="true" className="size-4 text-muted-foreground" />
         <Input
@@ -200,14 +220,25 @@ function DialogSearchForm({
         <span className="text-xs text-muted-foreground">{t(dialogLabels[session.kind])}</span>
       </header>
       {expanded && (
-        <section className="min-h-0 flex-1 border-t border-border px-2" aria-label={t('搜索结果')}>
-          <DialogResults search={search} count={count} activate={activate} />
+        <section
+          className={`flex min-h-0 flex-1 flex-col overflow-hidden border-border ${
+            opensUp ? 'border-b' : 'border-t'
+          }`}
+          aria-label={t('搜索结果')}
+          onMouseDown={event => {
+            if (event.button === 0 && (event.target as Element).closest('button'))
+              event.preventDefault()
+          }}
+        >
+          <div className="min-h-0 flex-1 overflow-hidden px-2">
+            <DialogResults search={search} count={count} activate={activate} />
+          </div>
+          {navigation.status && (
+            <p role="status" className="shrink-0 truncate px-3 text-xs text-muted-foreground">
+              {t(navigation.status)}
+            </p>
+          )}
         </section>
-      )}
-      {navigation.status && (
-        <p role="status" className="shrink-0 truncate px-3 text-xs text-muted-foreground">
-          {t(navigation.status)}
-        </p>
       )}
     </main>
   )

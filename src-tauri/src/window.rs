@@ -38,7 +38,9 @@ pub(crate) mod search;
 use crate::{DisplayLayout, MainWindowState};
 pub(crate) use activation::{flush_main_window_show, request_main_window_show, warm_main_window};
 #[cfg(windows)]
-pub(crate) use file_dialog_geometry::{resolve_companion_bounds, COMPANION_HEIGHT};
+pub(crate) use file_dialog_geometry::{
+    resolve_companion_layout, CompanionLayout, COMPANION_HEIGHT,
+};
 pub(crate) use panel::create_ai_window;
 
 const MAIN_WINDOW_FOCUS_RETRY_DELAY_MS: u64 = 40;

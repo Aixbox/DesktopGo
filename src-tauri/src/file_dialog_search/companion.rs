@@ -1,11 +1,11 @@
 use super::controls::{handle, is_shell_view, parent, visible};
 use super::{
-    bounds, foreground_matches, location, wake_watcher, window_rect, DialogSession,
-    COMPANION_LABEL, STATE,
+    foreground_matches, layout, location, wake_watcher, window_rect, DialogSession,
+    COMPANION_LABEL, DIALOG_LABEL_EVENT, STATE,
 };
 use crate::window::COMPANION_HEIGHT;
 use crate::window_style::build_window_bootstrap_script;
-use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -73,19 +73,9 @@ pub(super) fn present(
     }
     let raw = hwnd.0 as isize;
     let shell = shell.0 as isize;
+    let app = window.app_handle().clone();
     let result = window.with_webview(move |view| {
-        // Read the latest form size and native coordinates at dispatch time.
-        // Events arriving while a refresh is queued need no extra callback.
-        let Some(expanded) = STATE
-            .lock()
-            .ok()
-            .and_then(|mut state| state.take_refresh(session))
-        else {
-            return;
-        };
-        let hwnd = handle(raw);
-        let shell = handle(shell);
-        if let Err(error) = show(&view, hwnd, session, shell, expanded) {
+        if let Err(error) = show(&app, &view, handle(raw), session, handle(shell)) {
             log::warn!("Failed to show file dialog search: {error}");
         }
     });
@@ -98,12 +88,21 @@ pub(super) fn present(
 }
 
 fn show(
+    app: &AppHandle,
     view: &tauri::webview::PlatformWebview,
     hwnd: HWND,
     session: DialogSession,
     shell: HWND,
-    expanded: bool,
 ) -> windows_core::Result<()> {
+    // Read the latest form size and native coordinates at dispatch time.
+    // Events arriving while a refresh is queued need no extra callback.
+    let Some(expanded) = STATE
+        .lock()
+        .ok()
+        .and_then(|mut state| state.take_refresh(session))
+    else {
+        return Ok(());
+    };
     let controller = view.controller();
     let mut child = HWND::default();
     let mut rendering = BOOL::default();
@@ -121,7 +120,7 @@ fn show(
             }
         }
         // COM may pump messages. Re-sample the layout and foreground after it.
-        let Some(bounds) = current_bounds(hwnd, session, shell, expanded) else {
+        let Some(bounds) = current_bounds(app, hwnd, session, shell, expanded) else {
             return Ok(());
         };
         if showing || window_rect(hwnd) != Some(bounds) {
@@ -156,7 +155,13 @@ fn show(
     Ok(())
 }
 
-fn current_bounds(hwnd: HWND, session: DialogSession, shell: HWND, expanded: bool) -> Option<RECT> {
+fn current_bounds(
+    app: &AppHandle,
+    hwnd: HWND,
+    session: DialogSession,
+    shell: HWND,
+    expanded: bool,
+) -> Option<RECT> {
     let dialog = &session.target;
     if !foreground_matches(dialog, hwnd, unsafe { GetForegroundWindow() })
         || !dialog.valid()
@@ -167,14 +172,38 @@ fn current_bounds(hwnd: HWND, session: DialogSession, shell: HWND, expanded: boo
         return None;
     }
     location::track(session);
-    let bounds = bounds(dialog, shell, expanded);
+    let layout = layout(dialog, shell, expanded);
     let mut state = STATE.lock().ok()?;
     if !state.layout_matches(session, expanded) {
         return None;
     }
-    if bounds.is_none() {
+    let Some(layout) = layout else {
         state.end_session();
         wake_watcher();
+        return None;
+    };
+    if state.opens_up != Some(layout.opens_up) {
+        // Use the already-mounted session listener. Queue the direction before
+        // moving the HWND, including when only the compact input is visible.
+        state.opens_up = None;
+        drop(state);
+        let direction = serde_json::json!({
+            "sessionId": session.session_id,
+            "opensUp": layout.opens_up,
+        });
+        if let Err(error) = app.emit_to(COMPANION_LABEL, DIALOG_LABEL_EVENT, direction) {
+            log::warn!("Failed to publish file dialog search direction: {error}");
+            return None;
+        }
+        let mut state = STATE.lock().ok()?;
+        if !state.layout_matches(session, expanded) || state.opens_up.is_some() {
+            return None;
+        }
+        state.opens_up = Some(layout.opens_up);
+        drop(state);
+        if !foreground_matches(dialog, hwnd, unsafe { GetForegroundWindow() }) {
+            return None;
+        }
     }
-    bounds
+    Some(layout.bounds)
 }
