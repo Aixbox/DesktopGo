@@ -278,15 +278,30 @@ fn navigate(
         (initial == original || same_path(&initial, &original)).then_some((bar, edit, address))
     })
     .ok_or("match focused address edit")?;
-    if !unchanged() || bar.active_edit(dialog) != Some(edit) {
+    // The Shell can briefly hide either edit during a focus handoff. Wait
+    // for the very same controls, then recheck focus, user text and ownership.
+    let edits_visible = || {
+        wait_until(Duration::from_millis(250), valid, || {
+            (visible(edit) && visible(handle(dialog.filename))).then_some(())
+        })
+        .is_some()
+    };
+    if !edits_visible() || !unchanged() {
         return Err("check before editing address");
+    }
+    let initial = value(&address).ok_or("reread address")?;
+    if !(initial == original || same_path(&initial, &original)) {
+        return Err("address changed before editing");
+    }
+    if !valid() || bar.active_edit(dialog) != Some(edit) {
+        return Err("confirm address focus");
     }
     unsafe {
         address
             .SetValue(&BSTR::from(target))
             .map_err(|_| "set address")?;
     }
-    if value(&address).as_deref() != Some(target) || !unchanged() {
+    if !edits_visible() || value(&address).as_deref() != Some(target) || !unchanged() {
         return Err("verify address before commit");
     }
     bar.commit(dialog, edit).ok_or("commit address")?;
@@ -309,7 +324,22 @@ pub(super) fn navigate_directory(
     target: &str,
     current: impl Fn() -> bool,
 ) -> &'static str {
-    if !current() || identify_dialog(handle(dialog.hwnd)).as_ref() != Some(dialog) {
+    // Never resume a request once a different window or session has been seen.
+    let expired = std::cell::Cell::new(false);
+    let current = || {
+        if expired.get() || !current() {
+            expired.set(true);
+            return false;
+        }
+        true
+    };
+    let identified = wait_until(
+        Duration::from_millis(300),
+        || current() && dialog.valid(),
+        || identify_dialog(handle(dialog.hwnd)),
+    );
+    if identified.as_ref() != Some(dialog) {
+        log::info!("File dialog navigation stopped at revalidating active dialog");
         return "unavailable";
     }
     let verified = absolute_path(target)

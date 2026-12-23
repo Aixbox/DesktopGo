@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
+use tokio::sync::{oneshot, Semaphore};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
@@ -72,7 +73,7 @@ impl WatchState {
 }
 
 static STATE: Mutex<WatchState> = Mutex::new(WatchState::new());
-static NAVIGATION_LOCK: Mutex<()> = Mutex::new(());
+static NAVIGATION: Semaphore = Semaphore::const_new(1);
 static WATCHER: OnceLock<thread::Thread> = OnceLock::new();
 
 pub(crate) fn install(app: &tauri::AppHandle) {
@@ -126,32 +127,74 @@ pub(crate) async fn navigate_file_dialog_directory(
     if window.label() != COMPANION_LABEL {
         return Ok("unavailable");
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let Ok(_navigation) = NAVIGATION_LOCK.try_lock() else {
-            return "unavailable";
-        };
-        let Some(session) = STATE
-            .lock()
-            .ok()
-            .and_then(|state| state.session_for(session_id))
-        else {
-            return "unavailable";
-        };
+    let Some(session) = STATE
+        .lock()
+        .ok()
+        .and_then(|state| state.session_for(session_id))
+    else {
+        log::info!("File dialog navigation stopped at expired session");
+        return Ok("unavailable");
+    };
+    run_navigation(move || {
         let Ok(companion) = window.hwnd() else {
+            log::info!("File dialog navigation stopped at companion handle");
             return "unavailable";
         };
         address_bar::navigate_directory(&session.target, &target_directory, || {
-            get_file_dialog_search_session() == Some(session)
-                && foreground_matches(&session.target, companion)
+            let active = session_active(session, companion);
+            if !active {
+                log::info!("File dialog navigation lost foreground or session");
+            }
+            active
         })
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
-fn foreground_matches(target: &DialogTarget, companion: HWND) -> bool {
-    let foreground = unsafe { GetForegroundWindow() };
-    foreground == handle(target.hwnd) || (foreground == companion && visible(companion))
+// Icon extraction may have initialized a shared blocking-pool thread as STA.
+// UI Automation needs MTA. Admit one request before creating a fresh thread,
+// and keep its permit there even if the caller drops the response.
+async fn run_navigation(
+    navigate: impl FnOnce() -> &'static str + Send + 'static,
+) -> Result<&'static str, String> {
+    let Ok(permit) = NAVIGATION.try_acquire() else {
+        log::info!("File dialog navigation stopped at concurrent request");
+        return Ok("unavailable");
+    };
+    let (send, receive) = oneshot::channel();
+    thread::Builder::new()
+        .name("file-dialog-navigation".into())
+        .spawn(move || {
+            let result = navigate();
+            drop(permit);
+            let _ = send.send(result);
+        })
+        .map_err(|error| error.to_string())?;
+    receive.await.map_err(|error| error.to_string())
+}
+
+fn foreground_matches(target: &DialogTarget, companion: HWND, foreground: HWND) -> bool {
+    !foreground.0.is_null()
+        && (foreground == handle(target.hwnd) || (foreground == companion && visible(companion)))
+}
+
+// GetForegroundWindow can be NULL while focus transfers between windows.
+// Only worker threads wait. The first non-null HWND must still belong to this session.
+fn settled_foreground(mut read: impl FnMut() -> HWND) -> HWND {
+    let deadline = Instant::now() + Duration::from_millis(120);
+    loop {
+        let foreground = read();
+        if !foreground.0.is_null() || Instant::now() >= deadline {
+            return foreground;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn session_active(session: DialogSession, companion: HWND) -> bool {
+    let foreground = settled_foreground(|| unsafe { GetForegroundWindow() });
+    get_file_dialog_search_session() == Some(session)
+        && foreground_matches(&session.target, companion, foreground)
 }
 
 fn watcher_loop(app: tauri::AppHandle) {
@@ -271,12 +314,12 @@ impl Watcher {
             return false;
         };
         let dialog = &session.target;
-        if !foreground_matches(dialog, companion) {
+        if !session_active(session, companion) {
             return false;
         }
         // Navigating can briefly hide or reparent the save edit while replacing
         // the shell view. Keep only an existing bar on the same active host.
-        let navigating = visible(companion) && NAVIGATION_LOCK.try_lock().is_err();
+        let navigating = visible(companion) && NAVIGATION.available_permits() == 0;
         if !dialog.valid() || !visible(handle(dialog.filename)) {
             return navigating && dialog.same_host();
         }
@@ -355,6 +398,72 @@ fn window_rect(hwnd: HWND) -> Option<RECT> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_uses_a_fresh_mta_while_the_blocking_pool_is_sta() {
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
+        };
+
+        // Reproduce reusing an STA icon thread without affecting the test runner.
+        let pool = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        pool.block_on(async {
+            let sta = tokio::task::spawn_blocking(|| unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+                thread::current().id()
+            })
+            .await
+            .unwrap();
+            for _ in 0..3 {
+                let result = run_navigation(move || {
+                    assert_ne!(thread::current().id(), sta);
+                    controls::with_automation(|_| Some("ready")).unwrap()
+                })
+                .await
+                .unwrap();
+                assert_eq!(result, "ready");
+            }
+            tokio::task::spawn_blocking(move || unsafe {
+                assert_eq!(thread::current().id(), sta);
+                assert_eq!(
+                    CoInitializeEx(None, COINIT_MULTITHREADED),
+                    RPC_E_CHANGED_MODE
+                );
+                CoUninitialize();
+            })
+            .await
+            .unwrap();
+
+            let (started, running) = oneshot::channel();
+            let (release, wait) = oneshot::channel();
+            let first = tokio::spawn(run_navigation(move || {
+                started.send(()).unwrap();
+                wait.blocking_recv().unwrap();
+                "done"
+            }));
+            running.await.unwrap();
+            first.abort();
+            assert!(first.await.unwrap_err().is_cancelled());
+            let result = run_navigation(|| panic!("duplicate request"))
+                .await
+                .unwrap();
+            release.send(()).unwrap();
+            assert_eq!(result, "unavailable");
+            let _released = NAVIGATION.acquire().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_focus_handoff_waits_only_for_null_and_stops_at_the_first_real_window() {
+        let mut windows = [HWND::default(), handle(3), handle(4)].into_iter();
+        assert_eq!(settled_foreground(|| windows.next().unwrap()), handle(3));
+        assert_eq!(windows.next(), Some(handle(4)));
+        assert_eq!(settled_foreground(HWND::default), HWND::default());
+    }
 
     #[test]
     fn search_stays_above_both_controls_when_the_shell_overlaps_them() {

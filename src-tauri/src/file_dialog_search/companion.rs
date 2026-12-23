@@ -8,8 +8,8 @@ use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW,
+    GetForegroundWindow, SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
 const COMPANION_URL: &str = "index.html?page=file-dialog-search";
@@ -67,7 +67,7 @@ pub(super) fn present(
     window.with_webview(move |view| {
         let hwnd = handle(raw);
         if get_file_dialog_search_session() != Some(session)
-            || !foreground_matches(&session.target, hwnd)
+            || !foreground_matches(&session.target, hwnd, unsafe { GetForegroundWindow() })
         {
             return;
         }
