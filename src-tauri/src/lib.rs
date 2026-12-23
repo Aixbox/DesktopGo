@@ -378,6 +378,11 @@ fn build_app() -> tauri::App {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A menu helper must never initialize Tauri or contact the single-instance window.
+    #[cfg(windows)]
+    if shell_context_menu::run_helper() {
+        return;
+    }
     let app = build_app();
 
     app.run(|app_handle, event| match event {
