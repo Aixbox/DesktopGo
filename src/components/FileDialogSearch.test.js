@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { setImmediate as settle } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import * as jsx from 'react/jsx-runtime'
 import ts from 'typescript'
@@ -36,10 +37,22 @@ function load(search, invoke, effects = {}) {
       ...effects.react,
     },
     '@tauri-apps/api/core': { invoke },
-    '@tauri-apps/api/event': { listen: effects.listen },
-    'lucide-react': { Search: 'icon' },
+    '@tauri-apps/api/event': {
+      listen: effects.listen ?? (async () => () => {}),
+      TauriEvent: { WINDOW_BLUR: 'tauri://blur' },
+    },
+    '@tauri-apps/plugin-opener': { revealItemInDir: effects.reveal },
+    'lucide-react': { Search: 'icon', Copy: 'icon', FolderOpen: 'icon', X: 'icon' },
+    '@/components/ui/button': { Button: 'button' },
     '@/components/ui/input': { Input: 'input' },
+    '@/components/ui/menu': {
+      Menu: 'menu',
+      MenuAnchor: 'anchor',
+      MenuContent: 'content',
+      MenuItem: 'item',
+    },
     '@/components/search/SearchResultsList': { SearchResultsList: 'list' },
+    '@/components/search/useStableSearchEvent': { useStableSearchEvent: handler => handler },
     '@/lib/i18n': { useI18n: () => ({ t: label => label }) },
     '@/lib/search/useSearch': {
       useSearch: options => {
@@ -53,13 +66,34 @@ function load(search, invoke, effects = {}) {
     exports,
     require: name => modules[name],
     navigator: { clipboard: { writeText: effects.copy } },
+    window: effects.window ?? new EventTarget(),
+    document: effects.document ?? new EventTarget(),
+    DOMRect: class {
+      constructor(x, y) {
+        this.x = x
+        this.y = y
+      }
+    },
   })
   return exports.FileDialogSearch
 }
 
-function render(overrides, response = 'navigated', kind = 'save', opensUp = false, status = '') {
+function render(
+  overrides,
+  { response = 'navigated', kind = 'save', opensUp = false, status = '', copy, reveal } = {}
+) {
   const calls = []
   const copied = []
+  const revealed = []
+  const layouts = []
+  const listeners = {}
+  const effects = []
+  const events = {
+    addEventListener: (name, handler) => (listeners[name] = handler),
+    removeEventListener: name => delete listeners[name],
+  }
+  const state = []
+  let slot = 0
   let active = true
   const search = {
     keyword: 'report',
@@ -72,54 +106,107 @@ function render(overrides, response = 'navigated', kind = 'save', opensUp = fals
     getItemAt: index => ({ path: 'C:/work/' + index, parent: 'C:/work', isFolder: false }),
     setSelectedIndex: index => calls.push(index),
     submitSearch: () => calls.push('submit'),
+    clear: () => {
+      search.keyword = ''
+      search.resultKeyword = ''
+      search.totalResults = 0
+    },
+    setKeyword: value => (search.keyword = value),
     ...overrides,
   }
   const session = { sessionId: 8, kind }
   const main = load(
     search,
     async (name, args) => {
+      if (name === 'set_file_dialog_search_expanded') return layouts.push(args.expanded)
       calls.push([name, args.sessionId, args.targetDirectory])
       return response
     },
     {
-      copy: path => copied.push(path),
+      copy: copy ?? (path => copied.push(path)),
+      reveal: reveal ?? (path => revealed.push(path)),
+      window: events,
+      document: events,
+      listen: async (name, handler, { target }) => {
+        assert.equal(target.label, 'file-dialog-search')
+        events.addEventListener(name, handler)
+        return () => events.removeEventListener(name)
+      },
       react: {
-        useState: initial => [
-          initial === null ? session : initial === '' ? status : initial,
-          () => {},
-        ],
+        useRef: current => (state[slot++] ??= { current }),
+        useEffect(effect, deps) {
+          const index = slot++
+          if (!state[index] || deps.some((value, i) => value !== state[index][i]))
+            effects.push(effect)
+          state[index] = deps
+        },
+        useState(initial) {
+          if (initial === null) return [session, () => {}]
+          const index = slot++
+          if (!(index in state)) state[index] = initial === '' ? status : initial
+          return [state[index], next => (state[index] = next)]
+        },
       },
     }
   )()
-  const tree = main.type({ ...main.props, opensUp, isCurrent: () => active })
-  const [input] = collect(tree, 'input')
-  input.ref.current = { value: search.keyword }
-  const key = (key, opts) => input.onKeyDown({ key, nativeEvent: {}, preventDefault() {}, ...opts })
-  return {
-    main: tree.props,
-    header: collect(tree, 'header')[0],
-    results: collect(tree, 'section')[0],
-    list: collect(tree, 'list')[0],
-    input,
-    key,
+  state.length = 0
+  // Evaluate each component just once so repeated queries see the same hook state.
+  function resolve(node) {
+    if (Array.isArray(node)) return node.map(resolve)
+    if (!node?.props) return node
+    if (typeof node.type === 'function') return resolve(node.type(node.props))
+    return { ...node, props: { ...node.props, children: resolve(node.props.children) } }
+  }
+  const field = {
+    focus: () => (field.focused = true),
+    blur: () => (field.focused = false),
+  }
+  const form = {
     calls,
     copied,
+    revealed,
+    listeners,
+    layouts,
+    key(key, opts) {
+      form.input.onKeyDown({ key, nativeEvent: {}, preventDefault() {}, ...opts })
+    },
+    refresh() {
+      slot = 0
+      effects.length = 0
+      const tree = resolve(main.type({ ...main.props, opensUp, isCurrent: () => active }))
+      state.length = slot
+      form.main = tree.props
+      form.header = collect(tree, 'header')[0]
+      form.results = collect(tree, 'section')[0]
+      form.list = collect(tree, 'list')[0]
+      form.clear = collect(tree, 'button')[0]
+      form.input = collect(tree, 'input')[0]
+      form.input.ref.current = field
+      field.value = search.keyword
+      form.items = collect(tree, 'item')
+      form.popup = collect(tree, 'content')[0]
+      for (const effect of effects) effect()
+      return form
+    },
+    rightClick(index, row = { isConnected: true }) {
+      form.list.onContextMenu(
+        { clientX: 100, clientY: 30, currentTarget: row },
+        form.list.getItemAt(index)
+      )
+      return form.refresh()
+    },
     end: () => {
       active = false
     },
   }
+  form.refresh().input.onFocus()
+  return form.refresh()
 }
 
 test('the input anchors to the same edge through expansion, status changes and clearing', () => {
   for (const opensUp of [false, true]) {
     for (const keyword of ['', '   ', 'report']) {
-      const { main, header, results, list } = render(
-        { keyword },
-        'navigated',
-        'save',
-        opensUp,
-        '切换中'
-      )
+      const { main, header, results, list } = render({ keyword }, { opensUp, status: '切换中' })
       assert.equal(main.className.includes('flex-col-reverse'), opensUp)
       assert.equal(main.children[0].type, 'header')
       assert.match(header.className, /shrink-0/)
@@ -207,7 +294,7 @@ test('a mounted form reports its initial size for the current session without ta
     input.ref.current = { value: keyword }
     assert.deepEqual(calls, [])
     for (const effect of effects) effect()
-    assert.deepEqual(calls, [['set_file_dialog_search_expanded', 42, Boolean(keyword)]])
+    assert.deepEqual(calls, [['set_file_dialog_search_expanded', 42, false]])
   }
 })
 
@@ -257,26 +344,155 @@ test('the list and keyboard reach later pages without activating missing results
   }
 })
 
-test('clicking a result keeps input focus without interfering with the scrollbar', () => {
-  const { results } = render()
-  const mouseDown = button => {
+test('rows and overlay scrollbars keep input focus, while a blank click can dismiss', () => {
+  const { results, input } = render()
+  const mouseDown = control => {
     let prevented = false
     results.onMouseDown({
       button: 0,
-      target: { closest: selector => button && selector === 'button' },
+      target: { closest: selector => selector.includes(control) },
       preventDefault: () => {
         prevented = true
       },
     })
     return prevented
   }
-  assert.equal(mouseDown(true), true)
-  assert.equal(mouseDown(false), false)
+  assert.equal(mouseDown('section button'), true)
+  assert.equal(mouseDown('[data-orientation]'), true)
+  assert.equal(input.ref.current.focused, true)
+  assert.equal(mouseDown('blank'), false)
+})
+
+test('clear resets the form, keeps input focus and invalidates a pending navigation reply', async () => {
+  for (const opensUp of [false, true]) {
+    const form = render({}, { response: 'copy-path', opensUp, status: '切换中' })
+    assert.match(form.header.className, /h-\[44px\]/)
+    assert.equal(collect(form.header.children, 'span').length, 0)
+    assert.equal(form.clear['aria-label'], '清空搜索')
+    assert.equal(form.clear.disabled, false)
+    form.key('Enter')
+    form.clear.onClick()
+    await settle()
+    form.refresh()
+    assert.equal(form.clear.disabled, true)
+    assert.equal(form.input.value, '')
+    assert.equal(form.input.ref.current.focused, true)
+    assert.equal(form.results, undefined)
+    assert.equal(form.layouts.at(-1), false)
+    assert.deepEqual(form.copied, [])
+    form.input.onChange({ target: { value: 'new' } })
+    form.refresh()
+    assert.equal(form.list, undefined)
+    assert.equal(
+      collect(form.results.children, 'p').some(p => p.role === 'status'),
+      false
+    )
+  }
+})
+
+test('native, WebView and blank clicks dismiss the menu and results until explicit input focus', () => {
+  for (const event of ['blur', 'tauri://blur', 'pointerdown']) {
+    const form = render().rightClick(20)
+    assert.equal(form.items.length, 2)
+    form.listeners[event]({ target: { closest: () => null } })
+    form.refresh()
+    assert.equal(form.input.ref.current.focused, false)
+    assert.equal(form.input.value, 'report')
+    assert.equal(form.results, undefined)
+    assert.equal(form.popup, undefined)
+    assert.equal(form.layouts.at(-1), false)
+    assert.equal(form.listeners.focus, undefined)
+    form.input.onFocus()
+    form.refresh()
+    assert.equal(form.list.totalResults, 50)
+    assert.equal(form.popup, undefined)
+    assert.equal(form.list.waitForViewport, true)
+    assert.deepEqual(form.layouts, [false, true, false, true])
+  }
+})
+
+test('focus transfers to the menu, buttons and scrollbar stay inside the search', () => {
+  const form = render()
+  for (const selector of [
+    'header button',
+    'section button',
+    '[data-orientation]',
+    '[data-dialog-result-menu]',
+  ]) {
+    const target = { closest: controls => controls.includes(selector) }
+    form.listeners.pointerdown({ target })
+    form.main.onBlur({ relatedTarget: target })
+    assert.ok(form.refresh().list)
+  }
+  form.main.onBlur({ relatedTarget: null })
+  assert.equal(form.refresh().list, undefined)
+})
+
+test('the two actions use the clicked file or folder path, independent of selection and navigation', () => {
+  for (const isFolder of [false, true]) {
+    const form = render({
+      getItemAt: index => ({ path: 'C:/work/项目 ' + index, parent: 'C:/work', isFolder }),
+    })
+    form.rightClick(45)
+    assert.deepEqual(
+      form.items.map(item => item.children[1]),
+      ['打开所在文件夹', '复制路径']
+    )
+    form.items[0].onSelect()
+    form.rightClick(39)
+    form.items[1].onSelect()
+    assert.deepEqual(form.revealed, ['C:/work/项目 45'])
+    assert.deepEqual(form.copied, ['C:/work/项目 39'])
+    assert.deepEqual(form.calls, [])
+    form.input.ref.current.focused = false
+    form.popup.onEscapeKeyDown()
+    assert.equal(form.input.ref.current.focused, true)
+    let prevented = false
+    form.popup.onCloseAutoFocus({ preventDefault: () => (prevented = true) })
+    assert.equal(prevented, true)
+  }
+})
+
+test('unmounted virtual rows, stale keywords and expired sessions cannot run menu actions', () => {
+  for (const invalidate of ['row', 'query', 'session']) {
+    const row = { isConnected: true }
+    const form = render().rightClick(30, row)
+    if (invalidate === 'row') row.isConnected = false
+    if (invalidate === 'query') form.input.ref.current.value = 'different'
+    if (invalidate === 'session') form.end()
+    for (const item of form.items) item.onSelect()
+    assert.deepEqual(form.revealed, [])
+    assert.deepEqual(form.copied, [])
+    assert.deepEqual(form.calls, [])
+  }
+  const empty = render({ getItemAt: () => ({ path: '  ' }) })
+  assert.equal(empty.rightClick(0).popup, undefined)
+})
+
+test('action failures report a status only for the current query', async () => {
+  const fail = async () => {
+    throw new Error('unavailable')
+  }
+  const form = render({}, { copy: fail, reveal: fail })
+  for (const [index, label] of ['打开所在文件夹失败', '复制路径失败'].entries()) {
+    form.rightClick(8).items[index].onSelect()
+    await settle()
+    const status = collect(form.refresh().results.children, 'p').find(p => p.role === 'status')
+    assert.equal(status.children, label)
+  }
+  form.rightClick(8).items[1].onSelect()
+  form.input.onChange({ target: { value: 'next' } })
+  await settle()
+  assert.equal(
+    collect(form.refresh().results.children, 'p').some(p => p.role === 'status'),
+    false
+  )
+  assert.equal(form.popup, undefined)
 })
 
 test('all dialog kinds can navigate to a later file parent or a folder itself', () => {
   for (const kind of ['folder', 'open', 'save']) {
-    const form = render({ selectedIndex: 45 }, 'navigated', kind)
+    const form = render({ selectedIndex: 45 }, { kind })
     assert.equal(form.list.openOnDoubleClick, false)
     form.list.onActivate(form.list.getItemAt(45))
     assert.deepEqual(form.calls, [['navigate_file_dialog_directory', 8, 'C:\\work']])
@@ -285,8 +501,7 @@ test('all dialog kinds can navigate to a later file parent or a folder itself', 
         selectedIndex: 42,
         getItemAt: index => ({ path: 'C:/work/' + index, parent: 'C:/work', isFolder: true }),
       },
-      'navigated',
-      kind
+      { kind }
     )
     folder.key('Enter')
     assert.deepEqual(folder.calls, [['navigate_file_dialog_directory', 8, 'C:\\work\\42']])
@@ -294,14 +509,14 @@ test('all dialog kinds can navigate to a later file parent or a folder itself', 
 })
 
 test('click and Enter share one in-flight navigation and ignore replies for expired sessions', async () => {
-  const form = render({}, 'copy-path')
+  const form = render({}, { response: 'copy-path' })
   form.list.onActivate(form.list.getItemAt(0))
   form.key('Enter')
   form.end()
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(form.calls, [['navigate_file_dialog_directory', 8, 'C:\\work']])
   assert.deepEqual(form.copied, [])
-  const fallback = render({}, 'copy-path')
+  const fallback = render({}, { response: 'copy-path' })
   fallback.key('Enter')
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(fallback.copied, ['C:\\work'])

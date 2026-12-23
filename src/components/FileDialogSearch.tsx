@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import { Search } from 'lucide-react'
+import { listen, TauriEvent } from '@tauri-apps/api/event'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { Copy, FolderOpen, Search, X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Menu, MenuAnchor, MenuContent, MenuItem } from '@/components/ui/menu'
 import { SearchResultsList } from '@/components/search/SearchResultsList'
+import type { SearchResultMenu } from '@/components/search/searchResultClick'
+import { useStableSearchEvent } from '@/components/search/useStableSearchEvent'
 import { useI18n } from '@/lib/i18n'
 import { useSearch } from '@/lib/search/useSearch'
 import type { SearchHit } from '@/lib/search/types'
@@ -21,9 +26,12 @@ interface DialogDirection {
 }
 
 const sessionEvent = 'desktopgo:file-dialog-session'
-const dialogLabels = { open: '打开', save: '另存为', folder: '选择文件夹' }
+const windowLabel = 'file-dialog-search'
+const resultControls = 'section button, section [data-orientation]'
+const searchControls = `header input, header button, ${resultControls}, [data-dialog-result-menu]`
 
 type SearchState = ReturnType<typeof useSearch>
+type ResultAction = 'reveal' | 'copy'
 
 export function FileDialogSearch() {
   const [session, setSession] = useState<DialogSession | null>(null)
@@ -51,7 +59,7 @@ export function FileDialogSearch() {
         receivedEvent = true
         update(payload)
       },
-      { target: 'file-dialog-search' }
+      { target: windowLabel }
     )
       .then(async stop => {
         if (disposed) return stop()
@@ -81,7 +89,7 @@ export function FileDialogSearch() {
   )
 }
 
-function useDialogNavigation(session: DialogSession, isCurrent: () => boolean) {
+function useDialogActions(session: DialogSession, isCurrent: () => boolean) {
   const [status, setStatus] = useState('')
   const inFlight = useRef(false)
   const generation = useRef(0)
@@ -93,6 +101,7 @@ function useDialogNavigation(session: DialogSession, isCurrent: () => boolean) {
   const navigate = async (item: SearchHit) => {
     if (inFlight.current || !isCurrent()) return
     const targetDirectory = mapSearchResultToDialogDirectory(item.path, item.isFolder, item.parent)
+    reset()
     if (!targetDirectory) return setStatus('无法确定目标文件夹')
     const request = generation.current
     const current = () => isCurrent() && request === generation.current
@@ -122,7 +131,47 @@ function useDialogNavigation(session: DialogSession, isCurrent: () => boolean) {
       inFlight.current = false
     }
   }
-  return { status, reset, navigate }
+  const run = async (action: ResultAction, path: string) => {
+    if (!isCurrent()) return
+    reset()
+    const request = generation.current
+    try {
+      if (action === 'reveal') await revealItemInDir(path)
+      else await navigator.clipboard.writeText(path)
+    } catch {
+      if (isCurrent() && generation.current === request) {
+        setStatus(action === 'reveal' ? '打开所在文件夹失败' : '复制路径失败')
+      }
+    }
+  }
+  return { status, reset, navigate, run }
+}
+
+function useDialogFocus() {
+  const input = useRef<HTMLInputElement>(null)
+  const [active, setActive] = useState(false)
+  useEffect(() => {
+    const dismiss = () => {
+      // WebView2 can retain its active element when Win32 gives the dialog focus.
+      input.current?.blur()
+      setActive(false)
+    }
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Element
+      if (!target.closest(searchControls)) dismiss()
+    }
+    window.addEventListener('blur', dismiss)
+    document.addEventListener('pointerdown', outside, true)
+    const stop = listen(TauriEvent.WINDOW_BLUR, dismiss, {
+      target: { kind: 'Window', label: windowLabel },
+    }).catch(error => console.error('Failed to listen for file dialog search blur:', error))
+    return () => {
+      window.removeEventListener('blur', dismiss)
+      document.removeEventListener('pointerdown', outside, true)
+      void stop.then(unlisten => unlisten?.())
+    }
+  }, [])
+  return { input, active, setActive }
 }
 
 function currentResultCount(search: SearchState) {
@@ -179,10 +228,10 @@ function DialogSearchForm({
 }) {
   const { t } = useI18n()
   const search = useSearch({ fileDialog: true })
-  const navigation = useDialogNavigation(session, isCurrent)
-  const input = useRef<HTMLInputElement>(null)
+  const actions = useDialogActions(session, isCurrent)
+  const { input, active, setActive } = useDialogFocus()
   const count = currentResultCount(search)
-  const expanded = Boolean(search.keyword.trim())
+  const expanded = active && Boolean(search.keyword.trim())
 
   useEffect(() => {
     // The first layout also signals that the input is mounted. A repeated session
@@ -193,23 +242,30 @@ function DialogSearchForm({
     }).catch(error => console.error('Failed to update file dialog search layout:', error))
   }, [expanded, session])
 
+  const currentResults = () =>
+    isCurrent() && expanded && count > 0 && input.current?.value.trim() === search.resultKeyword
   const activate = (item: SearchHit) => {
-    if (!count || input.current?.value.trim() !== search.resultKeyword) return
-    void navigation.navigate(item)
+    if (currentResults()) void actions.navigate(item)
   }
+  const focusInput = () => input.current?.focus({ preventScroll: true })
   return (
     <main
       className={`file-dialog-search flex h-full min-h-0 bg-background text-foreground ${
         opensUp ? 'flex-col-reverse' : 'flex-col'
       }`}
+      onBlur={event => {
+        // The menu is portalled to #root, outside the form's DOM subtree.
+        if (!event.relatedTarget?.closest?.(searchControls)) setActive(false)
+      }}
     >
       <header className="flex h-[44px] shrink-0 items-center gap-3 px-4">
         <Search aria-hidden="true" className="size-4 text-muted-foreground" />
         <Input
           ref={input}
           value={search.keyword}
+          onFocus={() => setActive(true)}
           onChange={event => {
-            navigation.reset()
+            actions.reset()
             search.setKeyword(event.target.value)
           }}
           onKeyDown={event => handleSearchKey(event, search, count, activate)}
@@ -217,7 +273,23 @@ function DialogSearchForm({
           placeholder={t('搜索文件、文件夹和应用...')}
           className="h-8 min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
         />
-        <span className="text-xs text-muted-foreground">{t(dialogLabels[session.kind])}</span>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground"
+          aria-label={t('清空搜索')}
+          title={t('清空搜索')}
+          disabled={!search.keyword}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => {
+            actions.reset()
+            search.clear()
+            focusInput()
+          }}
+        >
+          <X aria-hidden="true" />
+        </Button>
       </header>
       {expanded && (
         <section
@@ -226,16 +298,25 @@ function DialogSearchForm({
           }`}
           aria-label={t('搜索结果')}
           onMouseDown={event => {
-            if (event.button === 0 && (event.target as Element).closest('button'))
-              event.preventDefault()
+            if (!(event.target as Element).closest(resultControls)) return
+            event.preventDefault()
+            focusInput()
           }}
         >
           <div className="min-h-0 flex-1 overflow-hidden px-2">
-            <DialogResults search={search} count={count} activate={activate} />
+            <DialogResults
+              key={search.keyword}
+              search={search}
+              count={count}
+              activate={activate}
+              currentResults={currentResults}
+              focusInput={focusInput}
+              run={actions.run}
+            />
           </div>
-          {navigation.status && (
+          {actions.status && (
             <p role="status" className="shrink-0 truncate px-3 text-xs text-muted-foreground">
-              {t(navigation.status)}
+              {t(actions.status)}
             </p>
           )}
         </section>
@@ -244,15 +325,17 @@ function DialogSearchForm({
   )
 }
 
-function DialogResults({
-  search,
-  count,
-  activate,
-}: {
+interface DialogResultsProps {
   search: SearchState
   count: number
   activate: (item: SearchHit) => void
-}) {
+  currentResults: () => boolean
+  focusInput: () => void
+  run: (action: ResultAction, path: string) => void
+}
+
+function DialogResults(props: DialogResultsProps) {
+  const { search, count } = props
   const { t } = useI18n()
   if (!search.isKeywordCommitted) return <p className="p-3 text-sm">{t('按 Enter 搜索')}</p>
   if (search.searchPending || search.loading) return <p className="p-3 text-sm">{t('搜索中...')}</p>
@@ -263,21 +346,83 @@ function DialogResults({
       </p>
     )
   if (!count) return <p className="p-3 text-sm">{t('没有匹配结果')}</p>
+  return <DialogResultList {...props} />
+}
+
+interface MenuTarget {
+  path: string
+  row: Element
+  getBoundingClientRect: () => DOMRect
+}
+
+function DialogResultList({
+  search,
+  count,
+  activate,
+  currentResults,
+  focusInput,
+  run,
+}: DialogResultsProps) {
+  const { t } = useI18n()
+  const [menu, setMenu] = useState<MenuTarget>()
+  const openMenu: SearchResultMenu = useStableSearchEvent((event, item) => {
+    if ('kind' in item || !item.path.trim() || !currentResults()) return
+    const point = new DOMRect(event.clientX, event.clientY)
+    setMenu({ path: item.path, row: event.currentTarget, getBoundingClientRect: () => point })
+  })
+  const select = (action: ResultAction) => {
+    // Virtualization replaces the keyed button when a different hit takes its place.
+    if (!menu?.row.isConnected || !currentResults()) return
+    focusInput()
+    run(action, menu.path)
+  }
   return (
-    <SearchResultsList
-      key={search.resultKeyword}
-      visible
-      loading={search.loading}
-      loadingMore={search.loadingMore}
-      totalResults={count}
-      loadedCount={search.loadedCount}
-      pageSize={search.settings.maxResultsPerPage}
-      getItemAt={search.getItemAt}
-      selectedIndex={search.selectedIndex}
-      onVisibleRangeChange={search.setVisibleRange}
-      onSelect={search.setSelectedIndex}
-      openOnDoubleClick={false}
-      onActivate={activate}
-    />
+    <>
+      <SearchResultsList
+        visible
+        waitForViewport
+        loading={search.loading}
+        loadingMore={search.loadingMore}
+        totalResults={count}
+        loadedCount={search.loadedCount}
+        pageSize={search.settings.maxResultsPerPage}
+        getItemAt={search.getItemAt}
+        selectedIndex={search.selectedIndex}
+        onVisibleRangeChange={search.setVisibleRange}
+        onSelect={search.setSelectedIndex}
+        openOnDoubleClick={false}
+        onActivate={activate}
+        onContextMenu={openMenu}
+      />
+      {menu && (
+        <Menu
+          open
+          modal={false}
+          onOpenChange={open => {
+            if (!open) setMenu(undefined)
+          }}
+        >
+          <MenuAnchor virtualRef={{ current: menu }} />
+          <MenuContent
+            data-dialog-result-menu=""
+            aria-label={t('搜索结果')}
+            align="start"
+            collisionPadding={10}
+            className="max-h-[var(--radix-popper-available-height)] w-52"
+            onEscapeKeyDown={focusInput}
+            onCloseAutoFocus={event => event.preventDefault()}
+          >
+            <MenuItem className="gap-2" onSelect={() => select('reveal')}>
+              <FolderOpen className="size-4 text-muted-foreground" aria-hidden="true" />
+              {t('打开所在文件夹')}
+            </MenuItem>
+            <MenuItem className="gap-2" onSelect={() => select('copy')}>
+              <Copy className="size-4 text-muted-foreground" aria-hidden="true" />
+              {t('复制路径')}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      )}
+    </>
   )
 }
