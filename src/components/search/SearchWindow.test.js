@@ -59,7 +59,9 @@ function createMocks() {
   const currentWindow = {
     async listen(name, handler) {
       events.set(name, handler)
-      return () => events.delete(name)
+      return () => {
+        if (events.get(name) === handler) events.delete(name)
+      }
     },
     async hide() {
       calls.push('hide search')
@@ -87,6 +89,7 @@ function createRenderer() {
   let sessionKey
   const state = []
   const effects = []
+  const cleanups = []
   const react = {
     useRef: initial => (state[slot++] ??= { current: initial }),
     useState(initial) {
@@ -100,18 +103,25 @@ function createRenderer() {
       ]
     },
     useMemo: create => create(),
+    useCallback: callback => (state[slot++] ??= callback),
     useEffect(run, deps) {
       const index = slot++
-      if (!state[index] || deps.some((value, i) => value !== state[index][i])) effects.push(run)
+      if (!state[index] || deps.some((value, i) => value !== state[index][i])) {
+        effects.push(() => {
+          cleanups[index]?.()
+          cleanups[index] = run()
+        })
+      }
       state[index] = deps
     },
-    useLayoutEffect() {},
+    useLayoutEffect: run => run(),
   }
   function renderSession(SearchWindow, search) {
     slot = 0
     const session = SearchWindow()
     if (sessionKey !== session?.key) {
       sessionKey = session?.key
+      cleanups.splice(slot).forEach(cleanup => cleanup?.())
       state.length = slot
       search.keyword = ''
       search.resultKeyword = ''
@@ -121,7 +131,7 @@ function createRenderer() {
   return { react, renderSession, effects }
 }
 
-async function mount(showMenu = () => null) {
+async function mount(showMenu = () => null, checkFocus = () => true, onShow) {
   const { currentWindow, events, calls, search, matches } = createMocks()
   const { react, renderSession, effects } = createRenderer()
   const modules = {
@@ -129,7 +139,9 @@ async function mount(showMenu = () => null) {
     '@tauri-apps/api/core': {
       invoke: async (name, args) => {
         if (name === 'show_shell_context_menu') return showMenu(args)
+        if (name === 'check_search_window_focus') return checkFocus(args.restoreInput)
         calls.push([name, args?.path ?? args?.expanded])
+        if (name === 'show_search_window') await onShow?.(events)
       },
     },
     '@tauri-apps/api/window': { getCurrentWindow: () => currentWindow },
@@ -148,10 +160,10 @@ async function mount(showMenu = () => null) {
     '@/lib/search/api': { recordSearchResultRun: async path => calls.push(['run', path]) },
     '@/stores/iconStore': { useIconStore: read => read({ invalidIcons: {}, fetchIcons() {} }) },
     './searchNavigation': navigation,
-    './useStableSearchEvent': { useStableSearchEvent: handler => handler },
     './SearchResultsList': { SearchResultsList: 'files' },
     './ShortcutSearchResults': { ShortcutSearchResults: 'matches' },
   }
+  modules['./useStableSearchEvent'] = load('./useStableSearchEvent.ts', modules)
   modules['./useSearchResultLaunch'] = load('./useSearchResultLaunch.ts', modules)
   modules['./useSearchWindowResults'] = load('./useSearchWindowResults.ts', modules)
   const { default: SearchWindow } = load('./SearchWindow.tsx', modules, {
@@ -231,6 +243,104 @@ test('pressing the shortcut while visible resets the query and restores focus', 
   assert.equal(render().input.value, '')
   await settle()
   assert.deepEqual(calls, [['show_search_window', undefined], 'focus'])
+})
+
+test('a transient deactivation during initial show is checked after activation completes', async () => {
+  let activated = false
+  const checks = []
+  const { render } = await mount(
+    undefined,
+    () => {
+      checks.push(activated)
+      return activated
+    },
+    events => {
+      events.get('search:deactivated')()
+      activated = true
+    }
+  )
+  assert.deepEqual(checks, [true])
+  assert.ok(render().files.visible)
+})
+
+test('only confirmed window deactivation dismisses each search state once and removes its listener', async () => {
+  for (const status of ['collapsed', 'results', 'loading', 'empty']) {
+    let active = true
+    const { render, calls, events, search } = await mount(undefined, () => active)
+    if (status === 'collapsed') render().input.onChange({ target: { value: '' } })
+    if (status === 'loading') search.loading = true
+    if (status === 'empty') search.totalResults = search.loadedCount = 0
+    const { input } = render()
+    calls.length = 0
+    const deactivate = events.get('search:deactivated')
+    deactivate()
+    await settle()
+    assert.equal(render().input.value, input.value)
+    active = false
+    deactivate()
+    deactivate()
+    await settle()
+    assert.deepEqual(calls.splice(0), ['hide search'])
+    assert.equal(render().input, undefined)
+    assert.equal(events.has('search:deactivated'), false)
+    active = true
+    events.get('search:open')()
+    assert.equal(render().input.value, '')
+    await settle()
+    assert.deepEqual(calls, [['show_search_window', undefined], 'focus'])
+  }
+})
+
+test('deactivation during a native menu waits for cancellation and never refocuses another window', async () => {
+  for (const active of [true, false]) {
+    const menu = Promise.withResolvers()
+    const checks = []
+    const { render, calls, events } = await mount(
+      () => menu.promise,
+      restore => {
+        checks.push(restore)
+        return active
+      }
+    )
+    const { files, key } = render()
+    const request = files.onContextMenu({ clientX: 10, clientY: 50 }, files.getItemAt(1))
+    events.get('search:deactivated')()
+    key('Escape')
+    await settle()
+    assert.deepEqual(checks, [])
+    assert.deepEqual(calls, [])
+    menu.resolve(null)
+    await request
+    await settle()
+    assert.deepEqual(checks, [true])
+    assert.deepEqual(calls, [active ? 'focus' : 'hide search'])
+    assert.equal(render().input?.value, active ? 'editor' : undefined)
+  }
+})
+
+test('old focus checks and menu completions cannot dismiss or refocus a reopened session', async () => {
+  for (const verb of [null, 'open']) {
+    const menu = Promise.withResolvers()
+    const focus = Promise.withResolvers()
+    const { render, calls, events } = await mount(
+      () => menu.promise,
+      () => focus.promise
+    )
+    const { files } = render()
+    events.get('search:deactivated')()
+    const request = files.onContextMenu({ clientX: 10, clientY: 50 }, files.getItemAt(1))
+    events.get('search:open')()
+    render().input.onChange({ target: { value: 'editor' } })
+    render()
+    await settle()
+    calls.length = 0
+    focus.resolve(false)
+    menu.resolve(verb)
+    await request
+    await settle()
+    assert.equal(render().input.value, 'editor')
+    assert.deepEqual(calls, [])
+  }
 })
 
 test('arrow navigation keeps the selected file when more app matches arrive before Enter', async () => {

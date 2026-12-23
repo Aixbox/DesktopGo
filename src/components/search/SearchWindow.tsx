@@ -23,11 +23,15 @@ function shellMenuEntry(item: SearchHit | BestMatchItem) {
 
 export default function SearchWindow() {
   const [session, setSession] = useState<number | null>(null)
+  const generation = useRef(0)
+  const closing = useRef(false)
   useEffect(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
     const open = () => {
-      if (!disposed) setSession(current => (current ?? 0) + 1)
+      if (disposed) return
+      closing.current = false
+      setSession(++generation.current)
     }
     void getCurrentWindow()
       .listen('search:open', open)
@@ -44,10 +48,15 @@ export default function SearchWindow() {
   }, [])
 
   function dismiss() {
+    if (generation.current !== session || closing.current) return
+    closing.current = true
     void getCurrentWindow()
       .hide()
       .then(() => setSession(current => (current === session ? null : current)))
-      .catch(error => console.error('Failed to hide search:', error))
+      .catch(error => {
+        if (generation.current === session) closing.current = false
+        console.error('Failed to hide search:', error)
+      })
   }
 
   return session === null ? null : <SearchSession key={session} dismiss={dismiss} />
@@ -59,10 +68,24 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
   const results = useSearchWindowResults(dismiss)
   const expanded = Boolean(results.search.keyword.trim())
   const wasExpanded = useRef(false)
+  const shown = useRef(false)
+  const menuOpen = useRef(false)
+
+  const checkFocus = useStableSearchEvent(async (restoreInput: boolean) => {
+    if (!shown.current || menuOpen.current) return
+    try {
+      const active = await invoke<boolean>('check_search_window_focus', { restoreInput })
+      if (!shown.current || menuOpen.current) return
+      if (!active) dismiss()
+      else if (restoreInput) input.current?.focus({ preventScroll: true })
+    } catch (error) {
+      console.error('Failed to check search window focus:', error)
+    }
+  })
 
   const openMenu: SearchResultMenu = useStableSearchEvent(async (event, item) => {
     const entry = shellMenuEntry(item)
-    if (!entry?.path.trim()) return
+    if (!entry?.path.trim() || menuOpen.current) return
     const keyword = results.search.keyword
 
     // Capture the client point before validation, including WebView zoom and monitor DPI.
@@ -70,29 +93,45 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
       x: Math.round(event.clientX * window.devicePixelRatio),
       y: Math.round(event.clientY * window.devicePixelRatio),
     }
+    menuOpen.current = true
+    let executed = false
     try {
       const verb = await invoke<string | null>('show_shell_context_menu', { ...entry, anchor })
-      if (verb !== null) {
-        if (input.current?.value === keyword) dismiss()
-        return
-      }
+      executed = verb !== null
     } catch (error) {
       console.error('Failed to show search result menu:', error)
+    } finally {
+      menuOpen.current = false
     }
-    input.current?.focus({ preventScroll: true })
+    if (executed && input.current?.value === keyword) dismiss()
+    else await checkFocus(!executed)
   })
 
   useEffect(() => {
     let disposed = false
-    void invoke('show_search_window')
-      .then(() => {
-        if (!disposed) input.current?.focus({ preventScroll: true })
+    let unlisten: (() => void) | undefined
+    let deactivated = false
+    void getCurrentWindow()
+      .listen('search:deactivated', () => {
+        deactivated = true
+        checkFocus(false)
+      })
+      .then(async stop => {
+        if (disposed) return stop()
+        unlisten = stop
+        await invoke('show_search_window')
+        if (disposed) return
+        shown.current = true
+        if (deactivated) checkFocus(true)
+        else input.current?.focus({ preventScroll: true })
       })
       .catch(error => console.error('Failed to show search:', error))
     return () => {
       disposed = true
+      shown.current = false
+      unlisten?.()
     }
-  }, [])
+  }, [checkFocus])
 
   useEffect(() => {
     if (wasExpanded.current === expanded) return
@@ -103,7 +142,7 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
   }, [expanded])
 
   function handleKey(event: KeyboardEvent<HTMLElement>) {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (menuOpen.current || event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       dismiss()

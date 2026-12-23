@@ -11,6 +11,7 @@ use crate::window_geometry::{center_position_in_layout, resolve_display_layout};
 use crate::DisplayLayout;
 
 const LABEL: &str = "search";
+const DEACTIVATED: &str = "search:deactivated";
 const WIDTH: f64 = 640.0;
 const INPUT_HEIGHT: f64 = 52.0;
 const EXPANDED_HEIGHT: f64 = 576.0;
@@ -59,6 +60,15 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     .visible(false)
     .build()?;
     super::panel::apply_frame(&window);
+    #[cfg(not(windows))]
+    {
+        let app = app.clone();
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Focused(false)) {
+                let _ = app.emit_to(LABEL, DEACTIVATED, ());
+            }
+        });
+    }
     Ok(())
 }
 
@@ -127,6 +137,8 @@ pub(crate) fn set_search_window_expanded(
 #[tauri::command]
 pub(crate) fn show_search_window(window: WebviewWindow) -> Result<(), String> {
     place(&window, Placement::Show)?;
+    #[cfg(windows)]
+    activation::watch(&window)?;
     window.show().map_err(|error| error.to_string())?;
     activate_webview_window(&window)?;
     // Focus the WebView2 child, without invoking tao's native window focus fallback.
@@ -134,6 +146,100 @@ pub(crate) fn show_search_window(window: WebviewWindow) -> Result<(), String> {
         .as_ref()
         .set_focus()
         .map_err(|error| error.to_string())
+}
+
+// WebView2 can lose focus to a child control and then miss the next top-level deactivation.
+#[cfg(windows)]
+mod activation {
+    use super::*;
+    use std::cell::RefCell;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetForegroundWindow, GA_ROOTOWNER, WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY,
+    };
+
+    thread_local! {
+        static OWNER: RefCell<Option<AppHandle>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn watch(window: &WebviewWindow) -> Result<(), String> {
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        // The same procedure and ID update the existing subclass on a shortcut reopen.
+        if !unsafe { SetWindowSubclass(hwnd, Some(on_message), 1, 0) }.as_bool() {
+            return Err("Failed to watch search window activation".into());
+        }
+        OWNER.replace(Some(window.app_handle().clone()));
+        Ok(())
+    }
+
+    unsafe extern "system" fn on_message(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        match message {
+            WM_ACTIVATE if wparam.0 as u16 as u32 == WA_INACTIVE => {
+                if let Some(app) = OWNER.with_borrow(Clone::clone) {
+                    let _ = app.emit_to(LABEL, DEACTIVATED, ());
+                }
+            }
+            WM_NCDESTROY => {
+                OWNER.take();
+                let _ = RemoveWindowSubclass(hwnd, Some(on_message), id);
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    pub(super) fn check(window: &WebviewWindow, restore_input: bool) -> Result<bool, String> {
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        if !window.is_visible().map_err(|error| error.to_string())? {
+            return Ok(false);
+        }
+        let mut active = unsafe { GetForegroundWindow() };
+        if active.is_invalid() {
+            active = unsafe { GetActiveWindow() };
+        }
+        if active != hwnd {
+            // Owned popups belong to search, but must retain their keyboard focus.
+            return Ok(unsafe { GetAncestor(active, GA_ROOTOWNER) } == hwnd);
+        }
+        if restore_input {
+            window
+                .as_ref()
+                .set_focus()
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn active(window: &WebviewWindow) -> bool {
+    activation::check(window, false).unwrap_or(false)
+}
+
+#[tauri::command]
+pub(crate) fn check_search_window_focus(
+    window: WebviewWindow,
+    restore_input: bool,
+) -> Result<bool, String> {
+    if window.label() != LABEL {
+        return Err("Expected the standalone search window".into());
+    }
+    #[cfg(windows)]
+    return activation::check(&window, restore_input);
+    #[cfg(not(windows))]
+    {
+        let _ = restore_input;
+        window.is_focused().map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]

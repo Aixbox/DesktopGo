@@ -363,9 +363,11 @@ fn track_shell_popup(
 
     if window.label() == "main" {
         let _ = window.set_always_on_top(false);
-    }
-    unsafe {
-        let _ = SetForegroundWindow(hwnd);
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    } else if !crate::window::search::active(window) {
+        return Ok((0, cursor));
     }
 
     let selected_command = unsafe {
@@ -450,9 +452,8 @@ fn menu_flags(label: &str) -> Result<u32, String> {
 enum MenuCompletion {
     RestoreMain,
     HideMain,
-    RefocusSearch,
-    // React dismisses the originating search session if it is still current.
-    SearchCommandExecuted,
+    // The search session checks focus after the native menu loop returns.
+    Search,
 }
 
 #[cfg(windows)]
@@ -462,8 +463,7 @@ fn menu_completion(label: &str, result: &Result<Option<String>, String>) -> Menu
             MenuCompletion::HideMain
         }
         ("main", _) => MenuCompletion::RestoreMain,
-        (_, Ok(Some(_))) => MenuCompletion::SearchCommandExecuted,
-        _ => MenuCompletion::RefocusSearch,
+        _ => MenuCompletion::Search,
     }
 }
 
@@ -478,7 +478,7 @@ fn show_shell_context_menu_on_main_thread(
     }
 
     let flags = menu_flags(window.label())?;
-    if window.label() == "search" && !window.is_visible().unwrap_or(false) {
+    if window.label() == "search" && !crate::window::search::active(window) {
         return Ok(None);
     }
     let hwnd = window
@@ -496,10 +496,7 @@ fn show_shell_context_menu_on_main_thread(
             app,
             app.state::<crate::MainWindowState>().inner(),
         ),
-        MenuCompletion::RefocusSearch if window.is_visible().unwrap_or(false) => {
-            let _ = window.as_ref().set_focus();
-        }
-        _ => {}
+        MenuCompletion::Search => {}
     }
     result
 }
@@ -551,7 +548,7 @@ mod tests {
     fn cancellation_failure_and_execution_affect_only_the_menu_owner() {
         use MenuCompletion::*;
         for result in [Ok(None), Err("failed".into())] {
-            assert_eq!(menu_completion("search", &result), RefocusSearch);
+            assert_eq!(menu_completion("search", &result), Search);
             assert_eq!(menu_completion("main", &result), RestoreMain);
         }
         let rename = Ok(Some("Rename".into()));
@@ -559,7 +556,7 @@ mod tests {
         for verb in ["properties", ""] {
             let executed = Ok(Some(verb.into()));
             assert_eq!(menu_completion("main", &executed), HideMain);
-            assert_eq!(menu_completion("search", &executed), SearchCommandExecuted);
+            assert_eq!(menu_completion("search", &executed), Search);
         }
     }
 }
