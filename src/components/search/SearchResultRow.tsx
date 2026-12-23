@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { parseEverythingHighlightedText } from '@/lib/search/highlight'
 import type { SearchHit } from '@/lib/search/types'
+import { FileResultContextMenu } from './FileResultContextMenu'
 import { HighlightedText } from './HighlightedText'
 import { searchResultClickHandlers, type SearchResultMenu } from './searchResultClick'
 import { SearchIcon } from './SearchIcon'
@@ -63,6 +64,53 @@ export const SearchResultRow = memo(function SearchResultRow({
       fallback={<span aria-hidden="true" className="h-7 w-7 rounded bg-muted/45" />}
     />
   )
+  const button = (
+    <button
+      type="button"
+      aria-current={selected ? 'true' : undefined}
+      className={`relative z-10 flex h-full w-full items-center gap-3 rounded-lg py-2 pl-4 pr-5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45 ${
+        selected ? '' : 'hover:bg-accent/55'
+      }`}
+      onMouseEnter={() => onHover(index)}
+      {...searchResultClickHandlers(
+        openOnDoubleClick,
+        () => onSelect(index),
+        () => onActivate(item),
+        onContextMenu && (event => onContextMenu(event, item))
+      )}
+    >
+      <span
+        key={item.path}
+        className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden"
+      >
+        {item.iconBase64 ? (
+          <SearchIcon
+            src={item.iconBase64}
+            alt={item.name || item.path}
+            className="h-7 w-7 object-contain"
+            fallback={shellIcon}
+          />
+        ) : (
+          shellIcon
+        )}
+      </span>
+
+      <span className="min-w-0 flex-1">
+        <EverythingHighlightedText
+          highlightedText={item.highlightedName}
+          fallbackText={item.name || item.path}
+          className="block truncate text-sm text-foreground"
+          highlightClassName="accent-foreground font-medium"
+        />
+        <EverythingHighlightedText
+          highlightedText={item.highlightedPath}
+          fallbackText={item.parent}
+          className="block truncate text-xs text-muted-foreground"
+          highlightClassName="font-medium text-foreground/85"
+        />
+      </span>
+    </button>
+  )
   return (
     <div
       className="absolute left-0 right-0 py-1"
@@ -72,51 +120,13 @@ export const SearchResultRow = memo(function SearchResultRow({
         contain: 'layout paint style',
       }}
     >
-      <button
-        type="button"
-        aria-current={selected ? 'true' : undefined}
-        className={`relative z-10 flex h-full w-full items-center gap-3 rounded-lg py-2 pl-4 pr-5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/45 ${
-          selected ? '' : 'hover:bg-accent/55'
-        }`}
-        onMouseEnter={() => onHover(index)}
-        {...searchResultClickHandlers(
-          openOnDoubleClick,
-          () => onSelect(index),
-          () => onActivate(item),
-          onContextMenu && (event => onContextMenu(event, item))
-        )}
-      >
-        <span
-          key={item.path}
-          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden"
-        >
-          {item.iconBase64 ? (
-            <SearchIcon
-              src={item.iconBase64}
-              alt={item.name || item.path}
-              className="h-7 w-7 object-contain"
-              fallback={shellIcon}
-            />
-          ) : (
-            shellIcon
-          )}
-        </span>
-
-        <span className="min-w-0 flex-1">
-          <EverythingHighlightedText
-            highlightedText={item.highlightedName}
-            fallbackText={item.name || item.path}
-            className="block truncate text-sm text-foreground"
-            highlightClassName="accent-foreground font-medium"
-          />
-          <EverythingHighlightedText
-            highlightedText={item.highlightedPath}
-            fallbackText={item.parent}
-            className="block truncate text-xs text-muted-foreground"
-            highlightClassName="font-medium text-foreground/85"
-          />
-        </span>
-      </button>
+      {onContextMenu ? (
+        button
+      ) : (
+        <FileResultContextMenu item={item} onOpen={() => onActivate(item)}>
+          {button}
+        </FileResultContextMenu>
+      )}
     </div>
   )
 })

@@ -11,6 +11,9 @@ export function searchResultClickHandlers(
   openMenu?: (event: MouseEvent) => void
 ) {
   return {
+    // Launchpad menu triggers handle the gesture themselves, including native
+    // menus that stop propagation during capture. Select without activating.
+    onContextMenuCapture: openMenu ? undefined : select,
     onContextMenu:
       openMenu &&
       ((event: MouseEvent) => {

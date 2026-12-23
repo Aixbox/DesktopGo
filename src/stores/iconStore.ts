@@ -98,7 +98,7 @@ interface IconStore {
   hideIcon: (icon: DesktopIcon) => Promise<void>
   deleteIcon: (icon: DesktopIcon) => Promise<void>
   deleteSelectedIcons: () => Promise<void>
-  showShellContextMenu: (icon: DesktopIcon) => Promise<void>
+  showShellContextMenu: (icon: DesktopIcon, revealLabel?: string) => Promise<void>
   applyWindowMode: (mode: WindowMode, preservePosition?: boolean) => Promise<void>
   hydrateSettings: () => Promise<void>
   setCustomName: (path: string, name: string) => void
@@ -412,11 +412,12 @@ export const useIconStore = create<IconStore>((set, get) => ({
     }
   },
 
-  showShellContextMenu: async (icon: DesktopIcon) => {
+  showShellContextMenu: async (icon, revealLabel) => {
     try {
       const selectedVerb = await invoke<string | null>('show_shell_context_menu', {
         path: icon.shell_path || icon.path,
         iconId: icon.id,
+        revealLabel,
       })
       if (selectedVerb === null) {
         return

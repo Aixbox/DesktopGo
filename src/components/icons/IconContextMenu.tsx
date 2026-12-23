@@ -19,6 +19,7 @@ interface IconContextMenuProps {
   children: ReactElement
   disabled?: boolean
   onOpen?: () => void
+  variant?: 'icon' | 'search'
   resize?: { size: TileSize; onResize: (size: TileSize) => void }
 }
 
@@ -27,18 +28,21 @@ export function IconContextMenu({
   children,
   disabled = false,
   onOpen,
+  variant = 'icon',
   resize,
 }: IconContextMenuProps) {
+  const revealLabel = variant === 'search' ? translate('打开所在文件夹') : undefined
   const handleContextMenuCapture = (event: ReactMouseEvent<HTMLElement>) => {
     const state = useIconStore.getState()
     if (!disabled) {
       if (icon.hiddenEntry) return
+      if (variant === 'search' && icon.item_type === 'website') return
       if (state.invalidIcons[icon.id]) return
       if (shouldOpenCustomIconContextMenu(state.iconContextMenuMode, event)) return
     }
     event.preventDefault()
     event.stopPropagation()
-    if (!disabled) void state.showShellContextMenu(icon)
+    if (!disabled) void state.showShellContextMenu(icon, revealLabel)
   }
 
   return (
@@ -52,7 +56,7 @@ export function IconContextMenu({
       {icon.hiddenEntry ? (
         <HiddenEntryActions icon={icon} onOpen={onOpen} resize={resize} />
       ) : (
-        <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} />
+        <IconMenuActions icon={icon} onOpen={onOpen} resize={resize} revealLabel={revealLabel} />
       )}
     </FocusedItemMenu>
   )
@@ -103,7 +107,8 @@ function IconMenuActions({
   icon,
   onOpen,
   resize,
-}: Pick<IconContextMenuProps, 'icon' | 'onOpen' | 'resize'>) {
+  revealLabel,
+}: Pick<IconContextMenuProps, 'icon' | 'onOpen' | 'resize'> & { revealLabel?: string }) {
   const {
     iconContextMenuMode,
     invalidIcons,
@@ -139,7 +144,7 @@ function IconMenuActions({
 
   const openSystemMenu = () => {
     if (isInvalid) return
-    void showShellContextMenu(icon)
+    void showShellContextMenu(icon, revealLabel)
   }
 
   const handleFileAction = async (action: 'copy' | 'reveal') => {
@@ -186,7 +191,7 @@ function IconMenuActions({
         disabled={fileActionsDisabled}
       >
         <FolderOpen className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <span>{translate('打开图标所在位置')}</span>
+        <span>{revealLabel ?? translate('打开图标所在位置')}</span>
       </MenuItem>
       <MenuItem
         className="gap-2 px-2.5 py-2"

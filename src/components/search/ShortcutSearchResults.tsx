@@ -231,13 +231,18 @@ export function ShortcutSearchResults({
                 // Standalone results open the native menu directly on the search window.
                 if (mode === 'standalone') return row
                 return item.kind === 'shortcut' ? (
-                  <IconContextMenu key={item.key} icon={item.icon} onOpen={() => onActivate(item)}>
+                  <IconContextMenu
+                    key={item.key}
+                    icon={item.icon}
+                    variant="search"
+                    onOpen={() => onActivate(item)}
+                  >
                     {row}
                   </IconContextMenu>
                 ) : (
                   <FileResultContextMenu
                     key={item.key}
-                    path={item.hit.path}
+                    item={item.hit}
                     onOpen={() => onActivate(item)}
                   >
                     {row}
@@ -264,7 +269,12 @@ export function ShortcutSearchResults({
         >
           {items.map((item, index) =>
             item.kind !== 'shortcut' ? null : (
-              <IconContextMenu key={item.key} icon={item.icon} onOpen={() => onActivate(item)}>
+              <IconContextMenu
+                key={item.key}
+                icon={item.icon}
+                variant="search"
+                onOpen={() => onActivate(item)}
+              >
                 <button
                   type="button"
                   data-shortcut-index={index}

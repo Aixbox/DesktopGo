@@ -289,6 +289,7 @@ test('right-click targets the current row or standalone best match without launc
   }
   const buttons = tree => [...descendants(tree)].filter(node => node.type === 'button')
   const row = SearchResultRow({ ...props, index: 301, item: file.hit })
+  assert.ok(![...descendants(row)].some(node => node.type === 'FileResultContextMenu'))
   const items = [shortcut, file]
   const best = ShortcutSearchResults({ ...props, mode: 'standalone', items })
   for (const { props: button } of [...buttons(row), ...buttons(best)]) {
@@ -309,6 +310,41 @@ test('right-click targets the current row or standalone best match without launc
   }
   assert.equal(buttons(SearchResultRow({ item: file.hit }))[0].props.onContextMenu, undefined)
   assert.equal(SearchResultPlaceholder({ top: 0, height: 60 }).props.onContextMenu, undefined)
+})
+
+test('launchpad rows, compact matches and shortcut tiles target their own context menu', () => {
+  const folder = { path: 'C:/notes', parent: 'C:/', isFolder: true }
+  for (const [layout, result, expectedMenu] of [
+    ['grid', shortcut, 'IconContextMenu'],
+    ['compact', shortcut, 'IconContextMenu'],
+    ['compact', file, 'FileResultContextMenu'],
+    ['list', file.hit, 'FileResultContextMenu'],
+    ['list', folder, 'FileResultContextMenu'],
+  ]) {
+    const selected = []
+    const activated = []
+    const props = {
+      onSelect: index => selected.push(index),
+      onActivate: item => activated.push(item),
+      openOnDoubleClick: false,
+    }
+    const tree =
+      layout === 'list'
+        ? SearchResultRow({ ...props, index: 301, item: result })
+        : ShortcutSearchResults({ ...props, mode: layout, items: [result] })
+    const menu = [...descendants(tree)].find(node => node.type === expectedMenu).props
+    if (result === shortcut) {
+      assert.equal(menu.icon, shortcut.icon)
+      assert.equal(menu.variant, 'search')
+    } else {
+      assert.equal(menu.item, result.hit ?? result)
+    }
+    menu.children.props.onContextMenuCapture()
+    assert.deepEqual(selected, [layout === 'list' ? 301 : 0])
+    assert.deepEqual(activated, [])
+    menu.onOpen()
+    assert.deepEqual(activated, [result])
+  }
 })
 
 for (const openOnDoubleClick of [false, true]) {

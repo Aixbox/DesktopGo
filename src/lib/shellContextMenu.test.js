@@ -8,6 +8,7 @@ function assert(condition, message) {
 
 assert(normalizeShellMenuVerb('  Open  ') === 'open', '命令动词应按小写去首尾空白标准化')
 assert(shouldRefreshAfterShellMenuVerb('open') === false, '打开命令不应触发图标快照全量刷新')
+assert(shouldRefreshAfterShellMenuVerb('reveal') === false, '定位文件不应触发图标快照全量刷新')
 assert(shouldRefreshAfterShellMenuVerb('properties') === false, '属性命令不应触发图标快照全量刷新')
 assert(shouldRefreshAfterShellMenuVerb('rename') === true, '重命名命令应触发图标快照全量刷新')
 assert(shouldRefreshAfterShellMenuVerb('Delete') === true, '删除命令应触发图标快照全量刷新')

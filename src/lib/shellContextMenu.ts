@@ -5,6 +5,7 @@ const NON_REFRESHING_SHELL_VERBS = new Set([
   'properties',
   'runas',
   'find',
+  'reveal',
   'copy',
   'cut',
 ])

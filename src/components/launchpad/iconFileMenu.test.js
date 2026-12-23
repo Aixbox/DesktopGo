@@ -34,7 +34,7 @@ function setup() {
     icons: [{ id: 'old' }],
     iconContextMenuMode: 'custom',
     invalidIcons: {},
-    showShellContextMenu: icon => calls.push(['native', icon.id]),
+    showShellContextMenu: (icon, label) => calls.push(['native', icon.id, label]),
   }
   const useIconStore = () => state
   useIconStore.getState = () => state
@@ -46,6 +46,12 @@ function setup() {
     },
     '@/lib/settingsStore': { getSetting: () => assert.fail('must not read move settings') },
     '@/stores/iconStore': { useIconStore, buildIconSelectionKey: icon => icon.id },
+    '@tauri-apps/plugin-opener': {
+      revealItemInDir: async path => {
+        calls.push(['reveal', path])
+        if (state.failure) throw state.failure
+      },
+    },
     '@/components/ui/menu': menu,
     '@/components/ui/context-menu': menu,
     '@/components/ui/toast': {
@@ -78,8 +84,9 @@ test('both menu triggers stop native events exactly once and leave custom events
   const { FileResultContextMenu } = load('../search/FileResultContextMenu.tsx', modules)
   for (const mode of ['custom', 'system']) {
     state.iconContextMenuMode = mode
-    const file = FileResultContextMenu({ path: icon.shell_path }).props.children[0]
-    for (const trigger of [file, IconContextMenu({ icon })]) {
+    const file = FileResultContextMenu({ item: { path: icon.shell_path } }).props.children[0]
+    const search = IconContextMenu({ icon, variant: 'search' })
+    for (const trigger of [file, search, IconContextMenu({ icon })]) {
       for (const key of ['ctrlKey', 'shiftKey', 'altKey', null]) {
         calls.length = 0
         const native = key ? mode === 'custom' : mode === 'system'
@@ -92,12 +99,69 @@ test('both menu triggers stop native events exactly once and leave custom events
         })
         const expected =
           trigger === file
-            ? ['show_shell_context_menu', { path: icon.shell_path }]
-            : ['native', icon.id]
+            ? ['show_shell_context_menu', { path: icon.shell_path, revealLabel: '打开所在文件夹' }]
+            : ['native', icon.id, trigger === search ? '打开所在文件夹' : undefined]
         assert.deepEqual(calls, native ? ['prevent', 'stop', expected] : [])
       }
     }
   }
+})
+
+test('file and folder menus reveal the hit itself, never the parent or the selected row', async () => {
+  const { calls, notices, modules, state } = setup()
+  const { FileResultContextMenu } = load('../search/FileResultContextMenu.tsx', modules)
+  const reveal = item => {
+    const [trigger, content] = FileResultContextMenu({
+      item,
+      onOpen: () => assert.fail('reveal must not launch the item'),
+    }).props.children
+    trigger.props.onContextMenu({ stopPropagation: () => calls.push('stop') })
+    assert.equal(content.props['data-search-floating-menu'], 'true')
+    const actions = content.props.children
+    return actions
+      .type(actions.props)
+      .props.children.find(child => child.props.children?.[1]?.props.children === '打开所在文件夹')
+      .props
+  }
+  for (const item of [
+    { path: 'C:/docs/笔记.txt', parent: 'C:/docs' },
+    { path: 'C:/docs', parent: 'C:/', isFolder: true },
+  ]) {
+    const action = reveal(item)
+    assert.equal(action.disabled, false)
+    action.onSelect()
+    assert.deepEqual(calls.splice(0), ['stop', ['reveal', item.path]])
+  }
+  for (const path of ['C:/', 'shell:AppsFolder\\test']) {
+    const action = reveal({ path, parent: '' })
+    assert.equal(action.disabled, true)
+    action.onSelect()
+    assert.deepEqual(calls.splice(0), ['stop'])
+  }
+  state.failure = 'missing'
+  reveal({ path: 'D:/removed', parent: 'D:/' }).onSelect()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(notices, [['error', '打开所在文件夹失败']])
+})
+
+test('launchpad search shortcuts retain icon actions and reveal the validated entry by ID', () => {
+  const { state, calls, modules } = setup()
+  const { IconContextMenu } = load('../icons/IconContextMenu.tsx', modules)
+  const actions = entry => {
+    const menu = IconContextMenu({ icon: entry, variant: 'search' })
+    const content = menu.props.children
+    return content.type(content.props).props.children
+  }
+  const [open, reveal, copy] = actions(icon)
+  assert.equal(open.props.children[1].props.children, '打开')
+  assert.equal(copy.props.children[1].props.children, '复制')
+  assert.equal(reveal.props.children[1].props.children, '打开所在文件夹')
+  reveal.props.onSelect()
+  assert.deepEqual(calls, [['icon_file_action', { id: icon.id, action: 'reveal' }]])
+  state.iconContextMenuMode = 'system'
+  const website = { ...icon, item_type: 'website' }
+  IconContextMenu({ icon: website, variant: 'search' }).props.onContextMenuCapture({})
+  assert.equal(actions(website)[1].props.disabled, true)
 })
 
 test('hidden entry always uses the local edit and reversible removal actions', async () => {

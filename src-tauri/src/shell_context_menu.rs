@@ -345,7 +345,7 @@ fn create_shell_context_menu(
 #[cfg(windows)]
 pub(crate) fn can_reveal(owner: &str, path: &str) -> bool {
     let path = std::path::Path::new(path);
-    owner == "search"
+    matches!(owner, "main" | "search")
         && path.is_absolute()
         && path.file_name().is_some()
         && path
@@ -501,9 +501,10 @@ enum MenuCompletion {
 }
 
 #[cfg(windows)]
-fn menu_completion(label: &str, result: &Result<Option<String>, String>) -> MenuCompletion {
+fn menu_completion(label: &str, result: &Result<MenuSelection, String>) -> MenuCompletion {
     match (label, result) {
-        ("main", Ok(Some(verb))) if !verb.eq_ignore_ascii_case("rename") => {
+        ("main", Ok(MenuSelection::Reveal(_))) => MenuCompletion::HideMain,
+        ("main", Ok(MenuSelection::Shell(Some(verb)))) if !verb.eq_ignore_ascii_case("rename") => {
             MenuCompletion::HideMain
         }
         ("main", _) => MenuCompletion::RestoreMain,
@@ -542,10 +543,12 @@ fn show_shell_context_menu_on_main_thread(
     }
     let _hook_guard = unsafe { install_context_menu_hook(hwnd, &shell_menu.context_menu)? };
     let (command, cursor) = track_shell_popup(window, hwnd, &shell_menu.popup_menu, anchor)?;
-    if command == REVEAL_ID && reveal_label.is_some() {
-        return Ok(MenuSelection::Reveal(path));
-    }
-    let result = invoke_shell_command(hwnd, &shell_menu.context_menu, cursor, command);
+    let result = if command == REVEAL_ID && reveal_label.is_some() {
+        Ok(MenuSelection::Reveal(path))
+    } else {
+        invoke_shell_command(hwnd, &shell_menu.context_menu, cursor, command)
+            .map(MenuSelection::Shell)
+    };
     let app = window.app_handle();
     match menu_completion(window.label(), &result) {
         MenuCompletion::HideMain => crate::hide_main_window(app),
@@ -555,7 +558,7 @@ fn show_shell_context_menu_on_main_thread(
         ),
         MenuCompletion::Search => {}
     }
-    result.map(MenuSelection::Shell)
+    result
 }
 
 #[cfg(windows)]
@@ -607,9 +610,11 @@ mod tests {
     fn reveal_requires_a_search_result_with_a_real_entry_and_parent() {
         let file = std::env::current_exe().unwrap();
         let folder = file.parent().unwrap();
-        assert!(can_reveal("search", file.to_str().unwrap()));
-        assert!(can_reveal("search", folder.to_str().unwrap()));
-        for owner in ["main", "file-dialog-search", "settings"] {
+        for owner in ["main", "search"] {
+            assert!(can_reveal(owner, file.to_str().unwrap()));
+            assert!(can_reveal(owner, folder.to_str().unwrap()));
+        }
+        for owner in ["file-dialog-search", "settings"] {
             assert!(!can_reveal(owner, file.to_str().unwrap()));
         }
         let missing = folder.join(uuid::Uuid::new_v4().to_string());
@@ -619,6 +624,7 @@ mod tests {
             "relative.lnk",
             missing.to_str().unwrap(),
         ] {
+            assert!(!can_reveal("main", path));
             assert!(!can_reveal("search", path));
         }
     }
@@ -674,14 +680,17 @@ mod tests {
     #[test]
     fn cancellation_failure_and_execution_affect_only_the_menu_owner() {
         use MenuCompletion::*;
-        for result in [Ok(None), Err("failed".into())] {
+        for result in [Ok(MenuSelection::Shell(None)), Err("failed".into())] {
             assert_eq!(menu_completion("search", &result), Search);
             assert_eq!(menu_completion("main", &result), RestoreMain);
         }
-        let rename = Ok(Some("Rename".into()));
+        let rename = Ok(MenuSelection::Shell(Some("Rename".into())));
         assert_eq!(menu_completion("main", &rename), RestoreMain);
-        for verb in ["properties", ""] {
-            let executed = Ok(Some(verb.into()));
+        for executed in [
+            Ok(MenuSelection::Shell(Some("properties".into()))),
+            Ok(MenuSelection::Shell(Some(String::new()))),
+            Ok(MenuSelection::Reveal(r"C:\docs\report.pdf".into())),
+        ] {
             assert_eq!(menu_completion("main", &executed), HideMain);
             assert_eq!(menu_completion("search", &executed), Search);
         }
