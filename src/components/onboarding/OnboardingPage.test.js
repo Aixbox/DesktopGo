@@ -10,10 +10,13 @@ import { guideSteps } from './guideSteps.ts'
 
 const initial = {
   defaultDirectory: 'D:/Imported Files',
+  fileDialogSearchSupported: true,
   originalAppearance: { themeMode: 'system' },
   preferences: {
     appearance: { themeMode: 'system' },
     launchpadShortcut: 'Alt + Space',
+    searchShortcut: 'Ctrl+Alt+F',
+    fileDialogSearchEnabled: false,
     launchOnStartup: false,
     desktopTileEnabled: false,
     moveDroppedFiles: false,
@@ -21,6 +24,7 @@ const initial = {
     launchpadGridViewMode: 'paged',
     iconSize: 'medium',
     dockEnabled: true,
+    drawerModeEnabled: true,
     launchpadOpenFocusTarget: 'launchpad',
   },
 }
@@ -56,7 +60,7 @@ function visit(node, elements) {
   return text
 }
 
-function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
+function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space', setup = initial) {
   const states = []
   let slot = 0
   const saves = []
@@ -73,7 +77,10 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
     '@/lib/appearance': { applyAppearance() {} },
     '@/lib/theme': { applyTheme() {} },
     '@/lib/importedFilesDirectory': { chooseImportedFilesDirectory: async () => 'D:/Shortcuts' },
-    '@/lib/settingsStore': { DEFAULT_LAUNCHPAD_SHORTCUT: defaultShortcut },
+    '@/lib/settingsStore': {
+      DEFAULT_LAUNCHPAD_SHORTCUT: defaultShortcut,
+      DEFAULT_SEARCH_SHORTCUT: 'Alt+Shift+Space',
+    },
     '@/components/settings/AppearancePresetPicker': {
       AppearancePresetPicker: 'presets',
       AppearanceBackdrop: 'wallpaper',
@@ -106,7 +113,7 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
     '@/lib/onboarding': {
       finishOnboarding(before, draft, importAfterSave) {
         commands.push(['finish', importAfterSave])
-        assert.equal(before, initial.preferences)
+        assert.equal(before, setup.preferences)
         saves.push(draft)
         return finish()
       },
@@ -126,7 +133,7 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
   function render() {
     slot = 0
     const elements = []
-    visit(Page({ initial, onComplete: value => completed.push(value) }), elements)
+    visit(Page({ initial: setup, onComplete: value => completed.push(value) }), elements)
     return elements
   }
   function button(label) {
@@ -141,9 +148,9 @@ function mountGuide(finish = async () => {}, defaultShortcut = 'Ctrl+Space') {
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-test('six setup topics lead from appearance to quick import with optional AI actions', async () => {
+test('seven setup topics lead from appearance to quick import with optional AI actions', async () => {
   const { render, click, commands, saves } = mountGuide()
-  const topics = ['外观', '布局', '图标', '快捷键', 'AI 整理', '导入']
+  const topics = ['外观', '布局', '图标', '快捷键', '搜索', 'AI 整理', '导入']
   for (const [index, label] of topics.entries()) {
     if (index) click('下一步')
     const page = render()
@@ -197,6 +204,9 @@ test('all preferences survive navigation and are passed to the final import acti
   click('大')
   toggles()[0].onClick()
   toggles()[1].onClick()
+  assert.ok(render().some(item => item.className === 'preview-drawer'))
+  toggles()[2].onClick()
+  assert.ok(!render().some(item => item.className === 'preview-drawer'))
   click('下一步')
   toggles()[0].onClick()
   click('更改导入目录')
@@ -211,7 +221,7 @@ test('all preferences survive navigation and are passed to the final import acti
   assert.equal(button('大')['aria-checked'], true)
   assert.deepEqual(
     toggles().map(item => item['aria-checked']),
-    [true, false]
+    [true, false, false]
   )
   click('快捷键')
   click('聚焦搜索栏')
@@ -219,6 +229,31 @@ test('all preferences survive navigation and are passed to the final import acti
   render()
     .find(item => item.type === 'input')
     .onChange({ target: { value: 'Ctrl+Alt+K' } })
+  click('下一步')
+  assert.ok(render().some(item => item.text === '独立搜索框预览'))
+  assert.equal(render().find(item => item.type === 'input').value, 'Ctrl+Alt+F')
+  click('录制快捷键')
+  render()
+    .find(item => item.type === 'input')
+    .onKeyDown({
+      key: 'j',
+      code: 'KeyJ',
+      altKey: true,
+      preventDefault() {},
+      stopPropagation() {},
+    })
+  assert.deepEqual(
+    render()
+      .filter(item => item.type === 'kbd')
+      .map(item => item.text),
+    ['Alt', 'J']
+  )
+  toggles()[0].onClick()
+  assert.ok(render().some(item => item.text === '伴随搜索预览'))
+  click('快捷键')
+  assert.equal(render().find(item => item.type === 'input').value, 'Ctrl+Alt+K')
+  click('搜索')
+  assert.equal(toggles()[0]['aria-checked'], true)
   click('导入')
   assert.deepEqual(saves, [])
   click('保存并选择应用')
@@ -233,9 +268,12 @@ test('all preferences survive navigation and are passed to the final import acti
       desktopTileEnabled: true,
       iconSize: 'large',
       dockEnabled: false,
+      drawerModeEnabled: false,
       moveDroppedFiles: true,
       importedFilesDirectory: 'D:/Shortcuts',
       launchpadShortcut: 'Ctrl+Alt+K',
+      searchShortcut: 'Alt+KeyJ',
+      fileDialogSearchEnabled: true,
       launchOnStartup: true,
       launchpadOpenFocusTarget: 'search',
     }
@@ -245,14 +283,42 @@ test('all preferences survive navigation and are passed to the final import acti
 })
 
 test('skipping a partially edited guide keeps the original settings', async () => {
-  const { click, saves, completed } = mountGuide()
+  const { click, saves, completed, render } = mountGuide()
   click('布局')
   click('小')
-  click('快捷键')
+  click('搜索')
+  render()
+    .find(item => item.role === 'switch')
+    .onClick()
+  click('恢复默认')
   click('跳过引导')
   await settle()
   assert.deepEqual(saves, [undefined])
   assert.deepEqual(completed, [false])
+})
+
+test('the standalone shortcut uses the edition default even without file dialog support', () => {
+  const { click, render } = mountGuide(undefined, undefined, {
+    ...initial,
+    fileDialogSearchSupported: false,
+  })
+  click('搜索')
+  assert.ok(!render().some(item => item.role === 'switch'))
+  click('恢复默认')
+  assert.equal(render().find(item => item.type === 'input').value, 'Alt+Shift+Space')
+})
+
+test('conflicting shortcuts are identified while typing, including normalized key names', () => {
+  const { click, render } = mountGuide()
+  const input = () => render().find(item => item.type === 'input')
+  click('搜索')
+  input().onChange({ target: { value: 'alt+Space' } })
+  assert.equal(input()['aria-invalid'], true)
+  assert.ok(
+    render().some(item => item.role === 'alert' && item.text.includes('不能使用同一个快捷键'))
+  )
+  input().onChange({ target: { value: 'Alt+K' } })
+  assert.equal(input()['aria-invalid'], false)
 })
 
 test('save and open retries from the current page without losing the draft', async () => {
@@ -302,15 +368,28 @@ function setupStore(failAt) {
   const calls = []
   let persisted = { ...settings }
   let registered = settings.launchpadShortcut
+  let search = settings.searchShortcut
+  let companion = settings.fileDialogSearchEnabled
   const record = name => {
     calls.push(name)
     if (name === failAt) throw new Error(name)
   }
-  const service = load('../../lib/onboarding.ts', {
+  const modules = {
     '@tauri-apps/api/core': {
       async invoke(command, args) {
         record(command)
         switch (command) {
+          case 'is_file_dialog_search_supported':
+            return true
+          case 'set_file_dialog_search_enabled':
+            companion = args.enabled
+            return companion
+          case 'update_search_shortcut':
+            if (args.shortcut === registered) throw new Error('shortcut conflict')
+            search = args.shortcut
+            settings.searchShortcut = search
+            persisted.searchShortcut = search
+            return search
           case 'update_launchpad_shortcut':
             registered = args.shortcut
             settings.launchpadShortcut = registered
@@ -346,6 +425,8 @@ function setupStore(failAt) {
       setDesktopTileEnabled: async (enabled, openImport) => {
         assert.equal(persisted.onboardingPending, false)
         assert.equal(persisted.launchpadShortcut, registered)
+        assert.equal(persisted.searchShortcut, search)
+        assert.equal(persisted.fileDialogSearchEnabled, companion)
         record('tile')
         calls.push({ enabled, openImport })
       },
@@ -358,14 +439,27 @@ function setupStore(failAt) {
         settings.appearance = appearance
       },
     },
-  })
-  return { service, settings, calls, persisted: () => persisted, registered: () => registered }
+  }
+  modules['./launchpadShortcut'] = load('../../lib/launchpadShortcut.ts', modules)
+  const service = load('../../lib/onboarding.ts', modules)
+  return {
+    service,
+    settings,
+    calls,
+    persisted: () => persisted,
+    registered: () => registered,
+    search: () => search,
+    companion: () => companion,
+  }
 }
 
 const edited = {
   ...initial.preferences,
   appearance: { themeMode: 'dark' },
   launchpadShortcut: 'Ctrl+Alt+T',
+  searchShortcut: 'Alt+Shift+K',
+  drawerModeEnabled: false,
+  fileDialogSearchEnabled: true,
   launchOnStartup: true,
   importedFilesDirectory: 'D:/Imports',
   desktopTileEnabled: true,
@@ -377,15 +471,20 @@ test('saves before replacing the webview and retains concurrent updates to untou
   const { service, calls, settings, persisted } = setupStore()
   const state = await service.loadOnboarding()
   assert.deepEqual({ ...state.preferences }, initial.preferences)
+  assert.equal(state.fileDialogSearchSupported, true)
   settings.dockEnabled = false
   await service.finishOnboarding(state.preferences, edited, true)
-  assert.deepEqual(calls.slice(-4), [
+  assert.deepEqual(calls.slice(-5), [
     'save',
     'update_launchpad_shortcut',
+    'update_search_shortcut',
     'tile',
     { enabled: true, openImport: true },
   ])
   assert.equal(persisted().dockEnabled, false)
+  assert.equal(persisted().drawerModeEnabled, false)
+  assert.equal(persisted().fileDialogSearchEnabled, true)
+  assert.equal(persisted().searchShortcut, edited.searchShortcut)
   assert.equal(persisted().moveDroppedFiles, true)
   assert.equal(persisted().launchOnStartup, true)
   assert.equal(persisted().appearance.themeMode, 'dark')
@@ -394,19 +493,39 @@ test('saves before replacing the webview and retains concurrent updates to untou
 
 for (const failure of [
   'update_launchpad_shortcut',
+  'update_search_shortcut',
+  'set_file_dialog_search_enabled',
   'set_imported_files_directory',
   'save',
   'tile',
 ]) {
   test('restores native registration and preferences after failure at ' + failure, async () => {
-    const { service, settings, registered, persisted, calls } = setupStore(failure)
+    const { service, settings, registered, persisted, calls, search, companion } =
+      setupStore(failure)
     await assert.rejects(service.finishOnboarding(initial.preferences, edited), new RegExp(failure))
     if (failure === 'save') assert.ok(!calls.includes('update_launchpad_shortcut'))
     assert.deepEqual(settings, { ...initial.preferences, onboardingPending: true })
     assert.equal(registered(), initial.preferences.launchpadShortcut)
+    assert.equal(search(), initial.preferences.searchShortcut)
+    assert.equal(companion(), initial.preferences.fileDialogSearchEnabled)
     assert.deepEqual(persisted(), settings)
   })
 }
+
+test('a shortcut collision rolls back both the companion and the launchpad registration', async () => {
+  const { service, persisted, registered, search, companion } = setupStore()
+  await assert.rejects(
+    service.finishOnboarding(initial.preferences, {
+      ...edited,
+      searchShortcut: edited.launchpadShortcut,
+    }),
+    /shortcut conflict/
+  )
+  assert.equal(registered(), initial.preferences.launchpadShortcut)
+  assert.equal(search(), initial.preferences.searchShortcut)
+  assert.equal(companion(), false)
+  assert.deepEqual(persisted(), { ...initial.preferences, onboardingPending: true })
+})
 
 test('skip completes first run without changing preferences or invoking native actions', async () => {
   const { service, calls, persisted } = setupStore()

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import {
+  Archive,
   ArrowRight,
   BriefcaseBusiness,
   Check,
@@ -12,6 +13,7 @@ import {
   FolderOpen,
   Star,
   Link2,
+  X,
 } from 'lucide-react'
 import { formatShortcutForDisplay } from '@/components/settings/shortcut'
 import { SegmentedControl } from '@/components/ui/setting-components'
@@ -143,7 +145,12 @@ function GridPreview({ preferences, grouped }: GridPreviewProps) {
           </span>
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col items-center py-[3cqw]">
+      <div className="relative flex min-w-0 flex-1 flex-col items-center py-[3cqw]">
+        {preferences.drawerModeEnabled && (
+          <span className="preview-drawer">
+            <Archive />
+          </span>
+        )}
         <div
           className="preview-search"
           data-focused={preferences.launchpadOpenFocusTarget === 'search'}
@@ -175,22 +182,30 @@ function GridPreview({ preferences, grouped }: GridPreviewProps) {
   )
 }
 
-function SearchExample() {
+function SearchExample({ standalone = false }: { standalone?: boolean }) {
   const { t } = useI18n()
   return (
     <div className="m-auto flex w-[78cqw] flex-col gap-[2cqw]">
       <div className="preview-search w-full!" data-focused="true">
         <Search />
         <span className="flex-1">vscode</span>
-        {t('全部类型')}
-        <ChevronDown />
+        {standalone ? (
+          <X />
+        ) : (
+          <>
+            {t('全部类型')}
+            <ChevronDown />
+          </>
+        )}
       </div>
       <div className="preview-panel">
-        <div className="font-medium text-muted-foreground">
-          <span className="accent-foreground">{t('全部')}</span>
-          {t('快捷入口')}
-          <span>{t('文件')}</span>
-        </div>
+        {!standalone && (
+          <div className="font-medium text-muted-foreground">
+            <span className="accent-foreground">{t('全部')}</span>
+            {t('快捷入口')}
+            <span>{t('文件')}</span>
+          </div>
+        )}
         <div className="accent-tonal font-medium">
           <img src={vscode} alt="" />
           Visual Studio Code
@@ -204,6 +219,41 @@ function SearchExample() {
           <FileText />
           vscode-settings.json
         </div>
+      </div>
+    </div>
+  )
+}
+
+function DialogSearchExample() {
+  const { t } = useI18n()
+  return (
+    <div className="preview-dialog m-auto flex w-[80cqw] flex-col items-center">
+      <div className="preview-panel w-full">
+        <div className="justify-between font-semibold">
+          {t('打开')}
+          <X />
+        </div>
+        <div className="accent-tonal">
+          <FolderOpen />
+          {t('文档')}
+        </div>
+        <div>
+          <Folder />
+          DesktopGo
+        </div>
+        <div>
+          <FileText />
+          notes.txt
+        </div>
+        <div className="justify-end border-t border-border">
+          <span className="accent-tonal rounded-md px-[2cqw] py-[0.8cqw]">{t('打开')}</span>
+          {t('取消')}
+        </div>
+      </div>
+      <div className="preview-search" data-focused="true">
+        <Search />
+        <span className="flex-1">DesktopGo</span>
+        <X />
       </div>
     </div>
   )
@@ -227,8 +277,7 @@ function ImportExample() {
   )
 }
 
-function ShortcutHint({ shortcut }: { shortcut: string }) {
-  const { t } = useI18n()
+function ShortcutHint({ shortcut, label }: { shortcut: string; label: string }) {
   return (
     <div className="flex flex-wrap items-center justify-center gap-3 font-medium">
       <span className="inline-flex max-w-full flex-wrap justify-center gap-1.5">
@@ -241,7 +290,7 @@ function ShortcutHint({ shortcut }: { shortcut: string }) {
             </span>
           ))}
       </span>
-      {t('随时呼出启动台')}
+      {label}
     </div>
   )
 }
@@ -269,12 +318,19 @@ const previewLabels: Record<GuideStep['id'], string> = {
   layout: '布局预览',
   icons: '拖入文件示例',
   shortcuts: '打开启动台时',
+  search: '独立搜索框预览',
   ai: 'AI 整理示例',
   import: '快捷导入示例',
 }
 
 function Scene({ topic, preferences, after }: PreviewProps & { after: boolean }) {
   if (topic === 'icons') return <FileExample move={preferences.moveDroppedFiles} />
+  if (topic === 'search')
+    return preferences.fileDialogSearchEnabled ? (
+      <DialogSearchExample />
+    ) : (
+      <SearchExample standalone />
+    )
   if (topic === 'import') return <ImportExample />
   if (topic === 'shortcuts' && preferences.launchpadOpenFocusTarget === 'search')
     return <SearchExample />
@@ -284,7 +340,8 @@ function Scene({ topic, preferences, after }: PreviewProps & { after: boolean })
 export function LaunchpadPreview({ preferences, topic }: PreviewProps) {
   const { t } = useI18n()
   const [comparison, setComparison] = useState<'before' | 'after'>('after')
-  const { appearance, iconSize, launchpadGridViewMode, launchpadOpenFocusTarget } = preferences
+  const { appearance, iconSize, launchpadGridViewMode } = preferences
+  const companion = topic === 'search' && preferences.fileDialogSearchEnabled
   const previewStyle = {
     '--preview-accent': appearance.accentColor || 'var(--primary)',
     '--preview-label': appearance.backgroundImage
@@ -298,7 +355,9 @@ export function LaunchpadPreview({ preferences, topic }: PreviewProps) {
     <figure className="onboarding-demo">
       <div className="onboarding-preview">
         <div className="mb-3 flex items-baseline justify-between gap-2 text-muted-foreground">
-          <span className="shrink-0 text-sm font-medium">{t(previewLabels[topic])}</span>
+          <span className="shrink-0 text-sm font-medium">
+            {companion ? t('伴随搜索预览') : t(previewLabels[topic])}
+          </span>
           {topic === 'layout' && (
             <span className="text-right text-xs" aria-live="polite">
               {launchpadGridViewMode === 'scroll'
@@ -320,58 +379,89 @@ export function LaunchpadPreview({ preferences, topic }: PreviewProps) {
           <Scene topic={topic} preferences={preferences} after={comparison === 'after'} />
         </div>
       </div>
-      <figcaption className="flex flex-col items-center gap-2.5 text-center text-sm">
-        {topic === 'appearance' && (
-          <p className="text-muted-foreground">{t('右键点击启动台空白处，即可打开设置。')}</p>
-        )}
-        {topic === 'layout' && (
-          <p aria-live="polite">
-            {preferences.desktopTileEnabled
-              ? t('磁贴模式下，启动台会保留在桌面层。')
-              : t('长按图标拖动排序，拖到另一个图标上即可创建文件夹。')}
-          </p>
-        )}
-        {topic === 'icons' && (
-          <p aria-live="polite">
-            {preferences.moveDroppedFiles
-              ? t('确认导入后，文件会从桌面移到导入文件夹。')
-              : t('启动台添加快捷入口，文件仍在桌面上。')}
-          </p>
-        )}
-        {topic === 'shortcuts' && (
-          <>
-            <ShortcutHint shortcut={preferences.launchpadShortcut} />
-            <p aria-live="polite" className="text-muted-foreground">
-              {launchpadOpenFocusTarget === 'search'
-                ? t('打开启动台后，可以直接输入关键词。')
-                : t('打开启动台后，点击顶部搜索栏开始搜索。')}
-            </p>
-          </>
-        )}
-        {topic === 'ai' && (
-          <>
-            <SegmentedControl
-              ariaLabel={t('对比整理效果')}
-              value={comparison}
-              onChange={setComparison}
-              options={[
-                { value: 'before', label: t('整理前') },
-                { value: 'after', label: t('整理后') },
-              ]}
-            />
-            <p className="text-muted-foreground" aria-live="polite">
-              {comparison === 'before'
-                ? t('每个图标在网格中单独显示。')
-                : t('网格里的图标已按用途归入文件夹。')}
-            </p>
-          </>
-        )}
-        {topic === 'import' && (
-          <p className="text-muted-foreground">
-            {t('在设置首页点击「重新打开引导页」，可以随时回看。')}
-          </p>
-        )}
-      </figcaption>
+      <PreviewCaption
+        topic={topic}
+        preferences={preferences}
+        comparison={comparison}
+        setComparison={setComparison}
+      />
     </figure>
+  )
+}
+
+function PreviewCaption({
+  topic,
+  preferences,
+  comparison,
+  setComparison,
+}: PreviewProps & {
+  comparison: 'before' | 'after'
+  setComparison: (value: 'before' | 'after') => void
+}) {
+  const { t } = useI18n()
+  const { launchpadOpenFocusTarget, fileDialogSearchEnabled } = preferences
+  return (
+    <figcaption className="flex flex-col items-center gap-2.5 text-center text-sm">
+      {topic === 'appearance' && (
+        <p className="text-muted-foreground">{t('右键点击启动台空白处，即可打开设置。')}</p>
+      )}
+      {topic === 'layout' && (
+        <p aria-live="polite">
+          {preferences.desktopTileEnabled
+            ? t('磁贴模式下，启动台会保留在桌面层。')
+            : t('长按图标拖动排序，拖到另一个图标上即可创建文件夹。')}
+        </p>
+      )}
+      {topic === 'icons' && (
+        <p aria-live="polite">
+          {preferences.moveDroppedFiles
+            ? t('确认导入后，文件会从桌面移到导入文件夹。')
+            : t('启动台添加快捷入口，文件仍在桌面上。')}
+        </p>
+      )}
+      {topic === 'shortcuts' && (
+        <>
+          <ShortcutHint shortcut={preferences.launchpadShortcut} label={t('随时呼出启动台')} />
+          <p aria-live="polite" className="text-muted-foreground">
+            {launchpadOpenFocusTarget === 'search'
+              ? t('打开启动台后，可以直接输入关键词。')
+              : t('打开启动台后，点击顶部搜索栏开始搜索。')}
+          </p>
+        </>
+      )}
+      {topic === 'search' && (
+        <>
+          <ShortcutHint shortcut={preferences.searchShortcut} label={t('打开独立搜索框')} />
+          {fileDialogSearchEnabled && (
+            <p className="text-muted-foreground" aria-live="polite">
+              {t('在对话框下方搜索，选择结果即可切换到对应文件夹。')}
+            </p>
+          )}
+        </>
+      )}
+      {topic === 'ai' && (
+        <>
+          <SegmentedControl
+            ariaLabel={t('对比整理效果')}
+            value={comparison}
+            onChange={setComparison}
+            options={[
+              { value: 'before', label: t('整理前') },
+              { value: 'after', label: t('整理后') },
+            ]}
+          />
+          <p className="text-muted-foreground" aria-live="polite">
+            {comparison === 'before'
+              ? t('每个图标在网格中单独显示。')
+              : t('网格里的图标已按用途归入文件夹。')}
+          </p>
+        </>
+      )}
+      {topic === 'import' && (
+        <p className="text-muted-foreground">
+          {t('在设置首页点击「重新打开引导页」，可以随时回看。')}
+        </p>
+      )}
+    </figcaption>
   )
 }

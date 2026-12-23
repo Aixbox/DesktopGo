@@ -202,7 +202,7 @@ const DEFAULT_SETTINGS: SettingValueMap = {
   windowStyle: 'default',
   language: 'zh',
   dockEnabled: true,
-  drawerModeEnabled: false,
+  drawerModeEnabled: true,
   windowPersistent: true,
   desktopTileEnabled: false,
   launchOnStartup: true,

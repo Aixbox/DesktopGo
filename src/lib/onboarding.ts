@@ -7,6 +7,7 @@ import {
 } from './appearancePresetStore'
 import { matchesAppearance, type AppearanceProfile } from './appearancePresets'
 import { getDesktopTileEnabled, setDesktopTileEnabled } from './desktopTile'
+import { updateShortcut, type ShortcutKey } from './launchpadShortcut'
 import { getSetting, saveSettings, setSetting } from './settingsStore'
 
 export interface OnboardingPreferences {
@@ -15,9 +16,12 @@ export interface OnboardingPreferences {
   desktopTileEnabled: boolean
   iconSize: IconSize
   dockEnabled: boolean
+  drawerModeEnabled: boolean
   moveDroppedFiles: boolean
   importedFilesDirectory: string
   launchpadShortcut: string
+  searchShortcut: string
+  fileDialogSearchEnabled: boolean
   launchOnStartup: boolean
   launchpadOpenFocusTarget: LaunchpadOpenFocusTarget
 }
@@ -26,6 +30,7 @@ export interface OnboardingState {
   preferences: OnboardingPreferences
   originalAppearance: AppearanceProfile
   defaultDirectory: string
+  fileDialogSearchSupported: boolean
 }
 
 export async function readOnboardingState(): Promise<OnboardingState> {
@@ -35,10 +40,14 @@ export async function readOnboardingState(): Promise<OnboardingState> {
     desktopTileEnabled,
     iconSize,
     dockEnabled,
+    drawerModeEnabled,
     moveDroppedFiles,
     importedFilesDirectory,
     defaultDirectory,
     launchpadShortcut,
+    searchShortcut,
+    fileDialogSearchEnabled,
+    fileDialogSearchSupported,
     launchOnStartup,
     launchpadOpenFocusTarget,
   ] = await Promise.all([
@@ -47,10 +56,14 @@ export async function readOnboardingState(): Promise<OnboardingState> {
     getDesktopTileEnabled().catch(() => getSetting('desktopTileEnabled')),
     getSetting('iconSize'),
     getSetting('dockEnabled'),
+    getSetting('drawerModeEnabled'),
     getSetting('moveDroppedFiles'),
     getSetting('importedFilesDirectory'),
     invoke<string>('get_default_imported_files_directory').catch(() => ''),
     getSetting('launchpadShortcut'),
+    getSetting('searchShortcut'),
+    getSetting('fileDialogSearchEnabled'),
+    invoke<boolean>('is_file_dialog_search_supported').catch(() => false),
     invoke<boolean>('get_launch_on_startup_enabled').catch(() => getSetting('launchOnStartup')),
     getSetting('launchpadOpenFocusTarget'),
   ])
@@ -61,14 +74,18 @@ export async function readOnboardingState(): Promise<OnboardingState> {
       desktopTileEnabled,
       iconSize,
       dockEnabled,
+      drawerModeEnabled,
       moveDroppedFiles,
       importedFilesDirectory,
       launchpadShortcut,
+      searchShortcut,
+      fileDialogSearchEnabled: fileDialogSearchSupported && fileDialogSearchEnabled,
       launchOnStartup,
       launchpadOpenFocusTarget,
     },
     originalAppearance: await getOriginalAppearance(appearance).catch(() => appearance),
     defaultDirectory,
+    fileDialogSearchSupported,
   }
 }
 
@@ -80,6 +97,8 @@ const simpleKeys = [
   'launchpadGridViewMode',
   'iconSize',
   'dockEnabled',
+  'drawerModeEnabled',
+  'fileDialogSearchEnabled',
   'moveDroppedFiles',
   'launchpadOpenFocusTarget',
 ] as const
@@ -113,8 +132,27 @@ async function savePreferences(
   for (const key of simpleKeys) {
     if (initial[key] === draft[key]) continue
     const previous = await getSetting(key)
+    if (previous === draft[key]) continue
+    if (key === 'fileDialogSearchEnabled') {
+      await invoke('set_file_dialog_search_enabled', { enabled: draft[key] })
+      undo.push(() => invoke('set_file_dialog_search_enabled', { enabled: previous }))
+    }
     await setSetting(key, draft[key])
     undo.push(() => setSetting(key, previous))
+  }
+}
+
+async function saveShortcuts(
+  initial: OnboardingPreferences,
+  draft: OnboardingPreferences,
+  undo: Undo[]
+) {
+  const keys: ShortcutKey[] = ['launchpadShortcut', 'searchShortcut']
+  for (const key of keys) {
+    if (initial[key] === draft[key]) continue
+    const previous = await getSetting(key)
+    await updateShortcut(key, draft[key].trim())
+    undo.push(() => updateShortcut(key, previous))
   }
 }
 
@@ -132,11 +170,7 @@ export async function finishOnboarding(
     }
     if (undo.length > 0) await saveSettings()
     // 其他设置写盘成功后再换键。原生命令会同时注册和保存，避免前端重复写入。
-    if (draft && draft.launchpadShortcut !== initial.launchpadShortcut) {
-      const previous = await getSetting('launchpadShortcut')
-      await invoke('update_launchpad_shortcut', { shortcut: draft.launchpadShortcut.trim() })
-      undo.push(() => invoke('update_launchpad_shortcut', { shortcut: previous }))
-    }
+    if (draft) await saveShortcuts(initial, draft, undo)
     // 成功切换会销毁当前 WebView。先持久化设置，交给替换窗口继续快捷导入。
     if (draft && draft.desktopTileEnabled !== initial.desktopTileEnabled) {
       await setDesktopTileEnabled(draft.desktopTileEnabled, openQuickImport)

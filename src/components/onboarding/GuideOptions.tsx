@@ -14,8 +14,35 @@ import { SegmentedControl, SwitchButton } from '@/components/ui/setting-componen
 import { isAiConfigReady } from '@/lib/aiConfigStore'
 import { useI18n } from '@/lib/i18n'
 import { chooseImportedFilesDirectory } from '@/lib/importedFilesDirectory'
-import { DEFAULT_LAUNCHPAD_SHORTCUT } from '@/lib/settingsStore'
+import type { ShortcutKey } from '@/lib/launchpadShortcut'
+import { DEFAULT_LAUNCHPAD_SHORTCUT, DEFAULT_SEARCH_SHORTCUT } from '@/lib/settingsStore'
 import type { PreferencesProps } from './guideSteps'
+
+export function GuideToggle({
+  label,
+  description,
+  checked,
+  onChange,
+}: {
+  label: string
+  description?: string
+  checked: boolean
+  onChange: (enabled: boolean) => void
+}) {
+  return (
+    <label className="onboarding-row cursor-pointer">
+      <span>
+        {label}
+        {description && (
+          <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">
+            {description}
+          </span>
+        )}
+      </span>
+      <SwitchButton checked={checked} onChange={onChange} />
+    </label>
+  )
+}
 
 export function FileOptions({
   draft,
@@ -41,13 +68,11 @@ export function FileOptions({
   }
   return (
     <>
-      <label className="onboarding-row cursor-pointer">
-        <span>{t('拖入时移动源文件')}</span>
-        <SwitchButton
-          checked={draft.moveDroppedFiles}
-          onChange={moveDroppedFiles => setDraft({ ...draft, moveDroppedFiles })}
-        />
-      </label>
+      <GuideToggle
+        label={t('拖入时移动源文件')}
+        checked={draft.moveDroppedFiles}
+        onChange={moveDroppedFiles => setDraft({ ...draft, moveDroppedFiles })}
+      />
       <div className="onboarding-row">
         <div className="min-w-0 space-y-3">
           <h2>{t('选择导入文件夹')}</h2>
@@ -81,15 +106,26 @@ export function FileOptions({
   )
 }
 
-function ShortcutInput({ draft, setDraft }: PreferencesProps) {
+interface GuideShortcutProps extends PreferencesProps {
+  shortcutKey: ShortcutKey
+}
+
+function useGuideShortcut({ draft, setDraft, shortcutKey }: GuideShortcutProps) {
   const { t } = useI18n()
+  const value = draft[shortcutKey]
+  const other = shortcutKey === 'searchShortcut' ? draft.launchpadShortcut : draft.searchShortcut
+  const duplicate =
+    Boolean(value.trim()) &&
+    formatShortcutForInput(value).toLowerCase() === formatShortcutForInput(other).toLowerCase()
   const input = useRef<HTMLInputElement>(null)
   const [recording, setRecording] = useState(false)
   const [error, setError] = useState('')
-  const update = (launchpadShortcut: string) => {
+  const message =
+    error || (duplicate && !recording ? t('启动台与独立搜索框不能使用同一个快捷键。') : '')
+  const update = (shortcut: string) => {
     setError('')
     setRecording(false)
-    setDraft({ ...draft, launchpadShortcut })
+    setDraft(current => ({ ...current, [shortcutKey]: shortcut }))
   }
   const record = (event: KeyboardEvent<HTMLInputElement>) => {
     if (!recording) return
@@ -106,36 +142,45 @@ function ShortcutInput({ draft, setDraft }: PreferencesProps) {
     if (result.shortcut) update(result.shortcut)
     else setError(result.error ?? t('未能识别该快捷键。'))
   }
+  const stop = () => {
+    setRecording(false)
+    const shortcut = normalizeShortcutDraftText(value)
+    if (shortcut !== value) update(shortcut)
+  }
+  const toggle = () => {
+    setError('')
+    setRecording(!recording)
+    input.current?.focus()
+  }
+  return { input, recording, message, value, record, update, stop, toggle }
+}
+
+function ShortcutInput(props: GuideShortcutProps) {
+  const { t } = useI18n()
+  const search = props.shortcutKey === 'searchShortcut'
+  const defaultKey = search ? DEFAULT_SEARCH_SHORTCUT : DEFAULT_LAUNCHPAD_SHORTCUT
+  const { input, recording, message, value, record, update, stop, toggle } = useGuideShortcut(props)
   return (
     <div className="onboarding-row">
       <div className="w-full space-y-2">
-        <label htmlFor="guide-shortcut">{t('启动台快捷键')}</label>
+        <label htmlFor="guide-shortcut">{search ? t('独立搜索框快捷键') : t('启动台快捷键')}</label>
         <div className="flex items-center gap-2">
           <Input
             ref={input}
             id="guide-shortcut"
+            aria-invalid={!!message}
+            aria-describedby={message ? 'guide-shortcut-error' : undefined}
             spellCheck={false}
-            placeholder={t('可手动输入，例如 Ctrl+Space')}
-            value={recording ? t('请按下新的组合键') : draft.launchpadShortcut}
+            placeholder={formatShortcutForInput(defaultKey)}
+            readOnly={recording}
+            value={recording ? t('请按下新的组合键') : value}
             onChange={event => {
               if (!recording) update(event.target.value)
             }}
             onKeyDown={record}
-            onBlur={() => {
-              setRecording(false)
-              const shortcut = normalizeShortcutDraftText(draft.launchpadShortcut)
-              if (shortcut !== draft.launchpadShortcut) update(shortcut)
-            }}
+            onBlur={stop}
           />
-          <Button
-            variant="outline"
-            onMouseDown={event => event.preventDefault()}
-            onClick={() => {
-              setError('')
-              setRecording(!recording)
-              input.current?.focus()
-            }}
-          >
+          <Button variant="outline" onMouseDown={event => event.preventDefault()} onClick={toggle}>
             {recording ? t('取消录制') : t('录制快捷键')}
           </Button>
           <Button
@@ -144,14 +189,14 @@ function ShortcutInput({ draft, setDraft }: PreferencesProps) {
             className="shrink-0"
             aria-label={t('恢复默认')}
             title={t('恢复默认')}
-            onClick={() => update(formatShortcutForInput(DEFAULT_LAUNCHPAD_SHORTCUT))}
+            onClick={() => update(formatShortcutForInput(defaultKey))}
           >
             <RotateCcw />
           </Button>
         </div>
-        {error && (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
+        {message && (
+          <p id="guide-shortcut-error" role="alert" className="text-xs text-destructive">
+            {message}
           </p>
         )}
       </div>
@@ -163,14 +208,12 @@ export function ShortcutOptions({ draft, setDraft }: PreferencesProps) {
   const { t } = useI18n()
   return (
     <>
-      <ShortcutInput draft={draft} setDraft={setDraft} />
-      <label className="onboarding-row cursor-pointer">
-        <span>{t('开机自启')}</span>
-        <SwitchButton
-          checked={draft.launchOnStartup}
-          onChange={launchOnStartup => setDraft({ ...draft, launchOnStartup })}
-        />
-      </label>
+      <ShortcutInput draft={draft} setDraft={setDraft} shortcutKey="launchpadShortcut" />
+      <GuideToggle
+        label={t('开机自启')}
+        checked={draft.launchOnStartup}
+        onChange={launchOnStartup => setDraft({ ...draft, launchOnStartup })}
+      />
       <div className="onboarding-row">
         {t('打开启动台时默认焦点')}
         <SegmentedControl
@@ -183,6 +226,29 @@ export function ShortcutOptions({ draft, setDraft }: PreferencesProps) {
           ]}
         />
       </div>
+    </>
+  )
+}
+
+export function SearchOptions({
+  draft,
+  setDraft,
+  fileDialogSearchSupported,
+}: PreferencesProps & { fileDialogSearchSupported: boolean }) {
+  const { t } = useI18n()
+  return (
+    <>
+      <ShortcutInput draft={draft} setDraft={setDraft} shortcutKey="searchShortcut" />
+      {fileDialogSearchSupported && (
+        <GuideToggle
+          label={t('标准文件对话框伴随搜索')}
+          description={t(
+            '在 Windows 的「打开」「另存为」和「选择文件夹」窗口下方显示搜索框，快速切换文件夹。'
+          )}
+          checked={draft.fileDialogSearchEnabled}
+          onChange={fileDialogSearchEnabled => setDraft({ ...draft, fileDialogSearchEnabled })}
+        />
+      )}
     </>
   )
 }

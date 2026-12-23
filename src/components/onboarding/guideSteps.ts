@@ -33,6 +33,12 @@ export const guideSteps = [
     introduction: '录制或手动输入组合键，再选择打开启动台时先看图标还是直接搜索。',
   },
   {
+    id: 'search',
+    label: '搜索',
+    title: '随时搜索应用和文件',
+    introduction: '为独立搜索框设置快捷键，不用先打开启动台就能搜索。',
+  },
+  {
     id: 'ai',
     label: 'AI 整理',
     title: '让 AI 帮你整理图标',

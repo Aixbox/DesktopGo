@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef } from 'react'
 import { FilePlus, Files, Grid2X2, Import, PanelLeft } from 'lucide-react'
 import { AppearancePresetPicker } from '@/components/settings/AppearancePresetPicker'
-import { AiSetup, FileOptions, ShortcutOptions } from './GuideOptions'
-import { SegmentedControl, SwitchButton } from '@/components/ui/setting-components'
+import { AiSetup, FileOptions, GuideToggle, SearchOptions, ShortcutOptions } from './GuideOptions'
+import { SegmentedControl } from '@/components/ui/setting-components'
 import { useI18n } from '@/lib/i18n'
 import type { OnboardingState } from '@/lib/onboarding'
 import { guideSteps, type PreferencesProps } from './guideSteps'
@@ -23,18 +23,12 @@ function LayoutOptions({ draft, setDraft }: PreferencesProps) {
           ]}
         />
       </div>
-      <label className="onboarding-row cursor-pointer">
-        <span>
-          {t('磁贴模式')}
-          <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">
-            {t('把启动台贴在桌面上，显示桌面时仍然可见。')}
-          </span>
-        </span>
-        <SwitchButton
-          checked={draft.desktopTileEnabled}
-          onChange={desktopTileEnabled => setDraft({ ...draft, desktopTileEnabled })}
-        />
-      </label>
+      <GuideToggle
+        label={t('磁贴模式')}
+        description={t('把启动台贴在桌面上，显示桌面时仍然可见。')}
+        checked={draft.desktopTileEnabled}
+        onChange={desktopTileEnabled => setDraft({ ...draft, desktopTileEnabled })}
+      />
       <div className="onboarding-row">
         {t('图标大小')}
         <SegmentedControl
@@ -48,18 +42,18 @@ function LayoutOptions({ draft, setDraft }: PreferencesProps) {
           ]}
         />
       </div>
-      <label className="onboarding-row cursor-pointer">
-        <span>
-          {t('显示 Dock 栏')}
-          <span className="mt-1 block text-xs font-normal leading-5 text-muted-foreground">
-            {t('把常用图标拖到底部，切换页面时也能看到。')}
-          </span>
-        </span>
-        <SwitchButton
-          checked={draft.dockEnabled}
-          onChange={dockEnabled => setDraft({ ...draft, dockEnabled })}
-        />
-      </label>
+      <GuideToggle
+        label={t('显示 Dock 栏')}
+        description={t('把常用图标拖到底部，切换页面时也能看到。')}
+        checked={draft.dockEnabled}
+        onChange={dockEnabled => setDraft({ ...draft, dockEnabled })}
+      />
+      <GuideToggle
+        label={t('抽屉模式')}
+        description={t('点击启动台右上角的抽屉图标，按字母顺序浏览所有可见图标。')}
+        checked={draft.drawerModeEnabled}
+        onChange={drawerModeEnabled => setDraft({ ...draft, drawerModeEnabled })}
+      />
     </>
   )
 }
@@ -131,6 +125,14 @@ function StepOptions({ index, saving, initial, draft, setDraft }: GuideContentPr
       )
     case 'shortcuts':
       return <ShortcutOptions draft={draft} setDraft={setDraft} />
+    case 'search':
+      return (
+        <SearchOptions
+          draft={draft}
+          setDraft={setDraft}
+          fileDialogSearchSupported={initial.fileDialogSearchSupported}
+        />
+      )
     case 'ai':
       return <AiSetup />
     case 'import':

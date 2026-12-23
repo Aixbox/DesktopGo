@@ -58,6 +58,10 @@
 }
 
 .onboarding-demo {
+  /* Keep the preview stage neutral even when the wallpaper supplies a vivid accent. */
+  --demo-surface: oklch(0.93 0.012 250);
+  --demo-highlight: var(--muted);
+  --demo-shadow: oklch(0.26 0.035 255 / 17%);
   grid-area: 1 / 1 / -1 / 2;
   display: flex;
   flex-direction: column;
@@ -66,11 +70,14 @@
   overflow-y: auto;
   gap: clamp(1.5rem, 6vh, 3rem);
   padding: 2rem 7%;
-  background: linear-gradient(
-    145deg,
-    color-mix(in oklch, var(--primary) 6%, var(--background)),
-    color-mix(in oklch, var(--primary) 15%, var(--background))
-  );
+  background: radial-gradient(ellipse at 50% 36%, var(--demo-highlight), var(--demo-surface) 86%);
+  border-inline-end: 1px solid var(--border);
+}
+
+.dark .onboarding-demo {
+  --demo-surface: var(--muted);
+  --demo-highlight: oklch(0.245 0.016 255);
+  --demo-shadow: oklch(0.055 0.012 255 / 42%);
 }
 
 .onboarding-demo kbd {
@@ -163,8 +170,9 @@
   border-radius: 3.5cqw;
   background: var(--muted);
   box-shadow:
-    0 3cqw 7cqw -2cqw rgb(19 58 87 / 24%),
-    0 0.6cqw 1.4cqw rgb(19 58 87 / 10%);
+    0 3cqw 7cqw -2cqw var(--demo-shadow),
+    0 0.6cqw 1.4cqw -0.6cqw var(--demo-shadow),
+    0 0 0 1px var(--border);
   font-size: 1.9cqw;
   line-height: 1.2;
 }
@@ -338,6 +346,30 @@
   padding-inline-start: 0.5cqw;
 }
 
+.preview-drawer {
+  position: absolute;
+  inset: 3cqw 3cqw auto auto;
+  display: grid;
+  place-items: center;
+  width: 5.4cqw;
+  height: 5.4cqw;
+  border-radius: 1.4cqw;
+  background: var(--card);
+  box-shadow: 0 0 0 0.35cqw var(--preview-accent);
+}
+
+.preview-drawer svg {
+  width: 3cqw;
+  height: 3cqw;
+}
+
+.preview-dialog .preview-search {
+  width: 76%;
+  border-radius: 1.4cqw;
+  margin-top: 0.4cqw;
+  font-size: 2.4cqw;
+}
+
 .preview-dock {
   gap: 3cqw;
   padding: 1.4cqw 2.5cqw;
@@ -369,7 +401,7 @@
   }
 }
 
-@media (max-width: 56rem) {
+@media (max-width: 64rem) {
   .onboarding-header {
     flex-wrap: wrap;
     padding: 0.5rem 0.75rem 0;
@@ -393,6 +425,8 @@
   }
   .onboarding-demo {
     padding: 1.5rem;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
   }
   .onboarding-preview {
     max-width: 22rem;

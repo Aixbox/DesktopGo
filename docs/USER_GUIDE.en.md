@@ -20,16 +20,17 @@ Install steps:
 3. If Everything is not installed on your machine yet, keep the "Install Everything" option enabled.
 4. After installation, press `Ctrl+Space` to open DesktopGo.
 
-On first launch, use the tabs at the top to jump between six steps.
+On first launch, use the tabs at the top to jump between seven steps.
 
 1. **Appearance** — Choose a preset and preview its colors and wallpaper.
-2. **Layout** — Set the grid mode, tile mode, icon size, and Dock visibility.
+2. **Layout** — Set the grid mode, tile mode, icon size, Dock visibility, and drawer mode. Click the drawer icon in the upper right to browse all visible icons alphabetically.
 3. **Icons** — Choose whether to move files when you drop them into the launchpad and select the destination folder. By default, DesktopGo adds shortcuts and leaves the files in place.
 4. **Shortcut** — Record or type a shortcut, set launch on startup, and choose what gets focus when the launchpad opens.
-5. **AI organize** — Compare example layouts. Select **Configure model** for the built-in assistant, save in Settings, and close Settings to continue. For an external agent, install DesktopGo CLI. Both actions are optional and take effect immediately.
-6. **Import** — Select **Save and choose apps** to open Quick import and pick the apps to add.
+5. **Search** — Set a shortcut for standalone search that differs from the launchpad shortcut. You can also enable search below standard Windows Open, Save As and Select Folder dialogs to switch folders quickly.
+6. **AI organize** — Compare example layouts. Select **Configure model** for the built-in assistant, save in Settings, and close Settings to continue. For an external agent, install DesktopGo CLI. Both actions are optional and take effect immediately.
+7. **Import** — Select **Save and choose apps** to open Quick import and pick the apps to add.
 
-Choices on the first four pages carry over between steps. Select **Save and open** at any time to apply them or **Skip setup** to discard unsaved choices.
+Unsaved choices carry over between steps. Select **Save and open** at any time to apply them or **Skip setup** to discard unsaved choices.
 
 To run setup again, right-click an empty area of the launchpad, open **Settings**, and select **Reopen setup guide** at the top right of the first page.
 
@@ -41,8 +42,11 @@ Default values on first launch:
 - 🪟 Window mode: Medium window
 - 🏷️ Title lines: Two lines
 - 📌 Dock: Enabled
+- Drawer mode: Enabled
 - ⚡ Launch on startup: Enabled
 - ⌨️ Launchpad shortcut: `Ctrl+Space`
+- Standalone search shortcut: `Alt+Space`
+- Search in standard file dialogs: Disabled
 - 🗂️ Icon library view: List
 
 Notes:

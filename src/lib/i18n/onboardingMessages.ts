@@ -18,6 +18,8 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   聚焦搜索栏: 'Focus search',
   '把常用图标拖到底部，切换页面时也能看到。':
     'Drag favorites to the bottom to keep them on every page.',
+  '点击启动台右上角的抽屉图标，按字母顺序浏览所有可见图标。':
+    'Click the drawer icon in the upper right to browse all visible icons alphabetically.',
   仅本次跳过: 'Skip for now',
   保存并进入: 'Save and open',
   保存并选择应用: 'Save and choose apps',
@@ -53,6 +55,17 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   '打开启动台后，可以直接输入关键词。': 'Start typing as soon as the launchpad opens.',
   '打开启动台后，点击顶部搜索栏开始搜索。':
     'Click the search box at the top of the launchpad to start searching.',
+  随时搜索应用和文件: 'Find apps and files anytime',
+  '为独立搜索框设置快捷键，不用先打开启动台就能搜索。':
+    'Set a shortcut to search without opening the launchpad first.',
+  独立搜索框预览: 'Standalone search preview',
+  打开独立搜索框: 'Open standalone search',
+  伴随搜索预览: 'File dialog search preview',
+  标准文件对话框伴随搜索: 'Search in standard file dialogs',
+  '在 Windows 的「打开」「另存为」和「选择文件夹」窗口下方显示搜索框，快速切换文件夹。':
+    'Add a search box below the Windows Open, Save As and Select Folder dialogs to switch folders quickly.',
+  '在对话框下方搜索，选择结果即可切换到对应文件夹。':
+    'Search below the dialog and select a result to switch to its folder.',
   娱乐: 'Fun',
   常用: 'Favorites',
   对比整理效果: 'Compare layouts',
