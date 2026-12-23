@@ -61,7 +61,7 @@ function tabTarget(tab: string | null) {
   if (tab === HIDDEN_ICON_MANAGER_TAB) {
     return { navKey: 'iconManager' as const, setting: { id: tab } }
   }
-  if (tab === 'launchpad-shortcut') {
+  if (tab === 'launchpad-shortcut' || tab === 'search-shortcut') {
     return { navKey: 'settings' as const, setting: { id: tab } }
   }
   return tab === 'ai' ? ({ navKey: tab, setting: { id: 'ai-model-connection' } } as const) : null

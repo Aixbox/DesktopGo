@@ -241,7 +241,7 @@ function ShortcutHint({ shortcut }: { shortcut: string }) {
             </span>
           ))}
       </span>
-      {t('随时打开独立搜索框')}
+      {t('随时呼出启动台')}
     </div>
   )
 }

@@ -152,15 +152,13 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'launchpad-shortcut',
         label: '启动台快捷键',
         englishLabel: 'Launchpad shortcut',
-        keywords: [
-          '独立搜索框',
-          '热键',
-          '快捷方式',
-          'ctrl space',
-          '唤起',
-          'hotkey',
-          'search window',
-        ],
+        keywords: ['热键', '快捷方式', 'ctrl space', '唤起', 'hotkey'],
+      },
+      {
+        id: 'search-shortcut',
+        label: '独立搜索框快捷键',
+        englishLabel: 'Standalone search shortcut',
+        keywords: ['搜索快捷键', '热键', 'alt space', 'search window', 'hotkey'],
       },
       {
         id: 'launchpad-open-focus',

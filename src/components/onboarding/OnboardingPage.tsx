@@ -114,7 +114,7 @@ function GuideActions({
             role="alert"
             className="mb-3 max-h-24 overflow-auto break-words text-sm text-destructive"
           >
-            {t('设置保存失败，请稍后重试。')} {saveError}
+            {t('设置保存失败，请稍后重试。')} {t(saveError)}
             <button className="ml-2 underline" onClick={onSkipOnce}>
               {t('仅本次跳过')}
             </button>

@@ -77,6 +77,7 @@ function setup(status, english = false) {
         error: (message, options) => alerts.push({ message, ...options }),
         dismissToast: id => dismissed.push(id),
         success() {},
+        info() {},
       }),
     },
   }
@@ -241,8 +242,14 @@ function hookState() {
 function renderSettings(modules) {
   const hooks = hookState()
   const toast = modules['@/components/ui/toast'].useToast()
+  const settings = modules['@/lib/settingsStore']
   Object.assign(modules, {
     react: hooks.react,
+    '@/lib/settingsStore': {
+      ...settings,
+      getSetting: async key =>
+        key === 'launchpadOpenFocusTarget' ? 'launchpad' : settings.getSetting(key),
+    },
     '@/components/ui/toast': { useToast: () => toast },
     '@/components/hidden-icons/useLaunchpadEntries': {
       useDrawerMode: () => ({ value: false, setValue() {} }),
@@ -255,21 +262,31 @@ function renderSettings(modules) {
     '@/components/ui/button': { Button: 'button' },
     '@/components/ui/input': { Input: 'input' },
   })
+  modules['./ShortcutSettingCard'] = load('../settings/ShortcutSettingCard.tsx', modules)
   const { GeneralSettingsPanel } = load('../settings/GeneralSettingsPanel.tsx', modules)
-  function render() {
+  function render(id = 'launchpad-shortcut') {
     const controls = []
     function visit(node) {
       if (Array.isArray(node)) return node.map(visit).join('')
       if (!node?.props) return typeof node === 'string' ? node : ''
+      if (node.props.settingId && node.props.settingId !== id && typeof node.type !== 'function')
+        return ''
+      if (typeof node.type === 'function') return visit(node.type(node.props))
       const text = visit(node.props.children)
       controls.push({ ...node.props, type: node.type, text })
       return text
     }
-    const text = visit(hooks.render(() => GeneralSettingsPanel({})))
+    const text = hooks.render(() => visit(GeneralSettingsPanel({})))
+    const button = label => controls.find(item => item.type === 'button' && item.text === label)
+    const card = controls.find(item => item.settingId === id)
     return {
       text,
-      input: controls.find(item => item['aria-label'] === '启动台快捷键'),
-      save: controls.find(item => item.type === 'button' && item.text === '保存快捷键'),
+      label: card.label,
+      description: card.desc,
+      input: controls.find(item => item.type === 'input'),
+      save: button('保存快捷键'),
+      reset: button('恢复默认'),
+      record: button('录制快捷键') ?? button('取消录制'),
     }
   }
   render()
@@ -281,16 +298,18 @@ test('settings keeps the unavailable draft, retries it and then permits replacin
   const writes = []
   modules['@/lib/settingsStore'] = {
     DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Space',
-    getSetting: async key => (key === 'launchpadShortcut' ? 'alt+KeyK' : 'launchpad'),
-    setSetting: async (...args) => writes.push(args),
+    DEFAULT_SEARCH_SHORTCUT: 'Alt+Space',
+    getSetting: async key => (key === 'launchpadShortcut' ? 'alt+KeyK' : 'alt+Space'),
   }
   const core = modules['@tauri-apps/api/core']
   const invoke = core.invoke
   let occupied = true
   core.invoke = async (command, args) => {
+    if (command === 'get_search_shortcut_status') return { active: 'alt+Space', unavailable: [] }
     if (command !== 'update_launchpad_shortcut') return invoke(command, args)
     if (occupied) throw new Error('Already registered')
-    return args.shortcut === 'Alt+K' ? 'alt+KeyK' : 'alt+KeyP'
+    writes.push([command, args.shortcut])
+    return args.shortcut === 'alt+KeyK' ? 'alt+KeyK' : 'alt+KeyP'
   }
   const render = renderSettings(modules)
   await settle()
@@ -312,7 +331,99 @@ test('settings keeps the unavailable draft, retries it and then permits replacin
   await settle()
   assert.match(render().text, /当前生效：Alt \+ P/)
   assert.deepEqual(writes, [
-    ['launchpadShortcut', 'alt+KeyK'],
-    ['launchpadShortcut', 'alt+KeyP'],
+    ['update_launchpad_shortcut', 'alt+KeyK'],
+    ['update_launchpad_shortcut', 'Alt+P'],
   ])
+})
+
+test('shortcut editors record one at a time, reset independently and save to their own commands', async () => {
+  const { modules } = setup({ active: 'control+KeyK', unavailable: [] })
+  modules['@/lib/settingsStore'] = {
+    DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Shift+Space',
+    DEFAULT_SEARCH_SHORTCUT: 'Alt+Shift+Space',
+    getSetting: async key => (key === 'launchpadShortcut' ? 'control+KeyK' : 'alt+KeyS'),
+  }
+  const core = modules['@tauri-apps/api/core']
+  const invoke = core.invoke
+  const writes = []
+  core.invoke = async (command, args) => {
+    if (command === 'get_search_shortcut_status') return { active: 'alt+KeyS', unavailable: [] }
+    if (command === 'update_search_shortcut' || command === 'update_launchpad_shortcut') {
+      writes.push([command, args.shortcut])
+      return command === 'update_search_shortcut' ? 'shift+alt+Space' : 'shift+control+Space'
+    }
+    return invoke(command, args)
+  }
+  const main = renderSettings(modules)
+  const search = () => main('search-shortcut')
+  await settle()
+  assert.equal(main().label, '启动台快捷键')
+  assert.equal(search().label, '独立搜索框快捷键')
+  assert.equal(main().input.value, 'Ctrl+K')
+  assert.equal(search().input.value, 'Alt+S')
+  main().record.onClick()
+  assert.equal(main().input.readOnly, true)
+  search().record.onClick()
+  assert.equal(main().input.readOnly, false)
+  assert.equal(search().input.readOnly, true)
+  search().input.onKeyDown({
+    ctrlKey: true,
+    altKey: true,
+    code: 'KeyX',
+    key: 'x',
+    preventDefault() {},
+    stopPropagation() {},
+  })
+  assert.equal(search().input.value, 'Ctrl+Alt+KeyX')
+  assert.equal(search().input.readOnly, false)
+  search().reset.onClick()
+  assert.equal(search().input.value, 'Alt+Shift+Space')
+  assert.equal(main().input.value, 'Ctrl+K')
+  search().save.onClick()
+  await settle()
+  assert.match(search().text, /当前生效：Alt \+ Shift \+ Space/)
+  assert.equal(search().save.disabled, true)
+  main().reset.onClick()
+  main().save.onClick()
+  await settle()
+  assert.match(main().text, /当前生效：Ctrl \+ Shift \+ Space/)
+  assert.equal(search().input.value, 'Alt+Shift+Space')
+  assert.deepEqual(writes, [
+    ['update_search_shortcut', 'Alt+Shift+Space'],
+    ['update_launchpad_shortcut', 'Ctrl+Shift+Space'],
+  ])
+})
+
+test('a conflicting search draft can be corrected while the launchpad key stays active', async () => {
+  const { modules, alerts } = setup({ active: 'alt+Space', unavailable: [] })
+  modules['@/lib/settingsStore'] = {
+    DEFAULT_LAUNCHPAD_SHORTCUT: 'Ctrl+Space',
+    DEFAULT_SEARCH_SHORTCUT: 'Alt+Space',
+    getSetting: async () => 'alt+Space',
+  }
+  const core = modules['@tauri-apps/api/core']
+  const invoke = core.invoke
+  core.invoke = async (command, args) => {
+    if (command === 'get_search_shortcut_status')
+      return { active: null, unavailable: ['alt+Space'] }
+    if (command !== 'update_search_shortcut') return invoke(command, args)
+    if (args.shortcut !== 'Alt+P') throw '启动台与独立搜索框不能使用同一个快捷键。'
+    return 'alt+KeyP'
+  }
+  const main = renderSettings(modules)
+  const search = () => main('search-shortcut')
+  await settle()
+  assert.match(main().text, /当前生效：Alt \+ Space/)
+  assert.match(search().text, /未生效：Alt \+ Space/)
+  assert.match(search().text, /与启动台快捷键或其他应用冲突/)
+  search().save.onClick()
+  await settle()
+  assert.match(alerts[0].message, /同一个快捷键/)
+  assert.equal(alerts[0].title, '独立搜索框快捷键')
+  assert.equal(search().save.disabled, false)
+  search().input.onChange({ target: { value: 'Alt + P' } })
+  search().save.onClick()
+  await settle()
+  assert.match(search().text, /当前生效：Alt \+ P/)
+  assert.match(main().text, /当前生效：Alt \+ Space/)
 })

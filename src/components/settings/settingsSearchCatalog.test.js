@@ -44,6 +44,9 @@ const readSource = relativePath =>
 test('settings search returns localized labels, owning pages, and stable targets', async () => {
   assert.equal(findSettingsSearchResults('引导', 'zh')[0]?.setting.id, 'reopen-onboarding')
   assert.equal(findSettingsSearchResults('onboarding', 'en')[0]?.setting.id, 'reopen-onboarding')
+  assert.equal(findSettingsSearchResults('启动台快捷键', 'zh')[0]?.setting.id, 'launchpad-shortcut')
+  assert.equal(findSettingsSearchResults('独立搜索框', 'zh')[0]?.setting.id, 'search-shortcut')
+  assert.equal(findSettingsSearchResults('search window', 'en')[0]?.setting.id, 'search-shortcut')
   const chineseMatch = findSettingsSearchResults('圆角', 'zh')
   assert.equal(chineseMatch[0]?.setting.id, 'icon-corner-radius')
   assert.equal(chineseMatch[0]?.navKey, 'settings')

@@ -92,15 +92,6 @@ async function savePreferences(
   undo: Undo[]
 ) {
   // 设置窗口也可能在运行。仅写入引导里改过的项，用提交前的最新值回滚。
-  if (draft.launchpadShortcut !== initial.launchpadShortcut) {
-    const previous = await getSetting('launchpadShortcut')
-    const shortcut = await invoke<string>('update_launchpad_shortcut', {
-      shortcut: draft.launchpadShortcut.trim(),
-    })
-    undo.push(() => invoke('update_launchpad_shortcut', { shortcut: previous }))
-    await setSetting('launchpadShortcut', shortcut)
-    undo.push(() => setSetting('launchpadShortcut', previous))
-  }
   if (draft.importedFilesDirectory !== initial.importedFilesDirectory) {
     const path = await getSetting('importedFilesDirectory')
     await invoke('set_imported_files_directory', { path: draft.importedFilesDirectory })
@@ -140,6 +131,12 @@ export async function finishOnboarding(
       undo.push(() => setSetting('onboardingPending', true))
     }
     if (undo.length > 0) await saveSettings()
+    // 其他设置写盘成功后再换键。原生命令会同时注册和保存，避免前端重复写入。
+    if (draft && draft.launchpadShortcut !== initial.launchpadShortcut) {
+      const previous = await getSetting('launchpadShortcut')
+      await invoke('update_launchpad_shortcut', { shortcut: draft.launchpadShortcut.trim() })
+      undo.push(() => invoke('update_launchpad_shortcut', { shortcut: previous }))
+    }
     // 成功切换会销毁当前 WebView。先持久化设置，交给替换窗口继续快捷导入。
     if (draft && draft.desktopTileEnabled !== initial.desktopTileEnabled) {
       await setDesktopTileEnabled(draft.desktopTileEnabled, openQuickImport)

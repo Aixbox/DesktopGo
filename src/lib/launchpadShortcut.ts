@@ -1,12 +1,28 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export type LaunchpadShortcutStatus = {
+export type ShortcutKey = 'launchpadShortcut' | 'searchShortcut'
+
+export type ShortcutStatus = {
   active: string | null
   unavailable: string[]
 }
 
+export type LaunchpadShortcutStatus = ShortcutStatus
+
 export function getLaunchpadShortcutStatus() {
   return invoke<LaunchpadShortcutStatus>('get_launchpad_shortcut_status')
+}
+
+export function getShortcutStatus(key: ShortcutKey) {
+  return key === 'launchpadShortcut'
+    ? getLaunchpadShortcutStatus()
+    : invoke<ShortcutStatus>('get_search_shortcut_status')
+}
+
+export function updateShortcut(key: ShortcutKey, shortcut: string) {
+  const command =
+    key === 'launchpadShortcut' ? 'update_launchpad_shortcut' : 'update_search_shortcut'
+  return invoke<string>(command, { shortcut })
 }
 
 export function takeLaunchpadShortcutNotice() {

@@ -12,6 +12,7 @@ pub(crate) fn configure_context(context: &mut tauri::Context<tauri::Wry>) {
 
 pub(crate) struct Edition {
     pub shortcut: &'static str,
+    pub search_shortcut: &'static str,
     pub cli: &'static str,
 }
 
@@ -19,14 +20,17 @@ pub(crate) fn for_product(product: &str) -> Edition {
     match product {
         DEV_PRODUCT => Edition {
             shortcut: "Ctrl+Shift+Space",
+            search_shortcut: "Alt+Shift+Space",
             cli: "desktopgo-dev-cli",
         },
         "DesktopGo Test" => Edition {
             shortcut: "Ctrl+Alt+Space",
+            search_shortcut: "Ctrl+Alt+Shift+Space",
             cli: "desktopgo-test-cli",
         },
         _ => Edition {
             shortcut: "Ctrl+Space",
+            search_shortcut: "Alt+Space",
             cli: "desktopgo-cli",
         },
     }
