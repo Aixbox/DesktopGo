@@ -299,6 +299,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_search_preview,
         record_search_result_run,
         #[cfg(windows)]
+        commands::main_picker::pick_main_path,
+        #[cfg(windows)]
         file_dialog_search::navigate_file_dialog_directory,
         #[cfg(windows)]
         file_dialog_search::get_file_dialog_search_session,

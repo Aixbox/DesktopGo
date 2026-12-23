@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { invoke } from '@tauri-apps/api/core'
-import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
+import { openPathPicker } from '@/lib/pathPicker'
 import {
   CheckCircle2,
   ChevronDown,
@@ -68,7 +68,7 @@ export type AddIconDialogCreatedEntry = {
 
 interface AddIconDialogProps {
   portalContainer?: HTMLElement
-  openDialog?: typeof openNativeDialog
+  openDialog?: typeof openPathPicker
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated?: (entry: AddIconDialogCreatedEntry) => void | Promise<void>
@@ -87,7 +87,7 @@ export function AddIconDialog(props: AddIconDialogProps) {
 
 function AddIconDialogSession({
   portalContainer = document.body,
-  openDialog = openNativeDialog,
+  openDialog = openPathPicker,
   onOpenChange,
   onCreated,
   initialDraft = null,

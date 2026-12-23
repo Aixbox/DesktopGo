@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
+import { openPathPicker } from '@/lib/pathPicker'
 import { X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { HIDDEN_ENTRY_LOCK } from '@/lib/hiddenIcons'
@@ -96,7 +96,7 @@ export default function HiddenEntryEditor({ initial, onClose }: Props) {
     setPicking(true)
     setError('')
     try {
-      const path = await open({
+      const path = await openPathPicker({
         multiple: false,
         directory: false,
         title: translate('选择自定义图标'),

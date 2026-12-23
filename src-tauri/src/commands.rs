@@ -4,6 +4,8 @@ mod desktop_tile;
 mod icon;
 mod icon_file;
 mod layout;
+#[cfg(windows)]
+pub(crate) mod main_picker;
 mod search;
 mod updater;
 mod wallpaper_fetch;
