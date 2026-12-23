@@ -80,7 +80,7 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
 
   return (
     <main className="flex h-full flex-col bg-background text-foreground" onKeyDown={handleKey}>
-      <div className="flex h-16 shrink-0 items-center gap-3 px-4 focus-within:text-primary">
+      <div className="flex h-[52px] shrink-0 items-center gap-3 px-4 focus-within:text-primary">
         <Search aria-hidden="true" className="size-5 shrink-0" />
         <Input
           ref={input}

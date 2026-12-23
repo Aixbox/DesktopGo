@@ -1,14 +1,19 @@
 //! The global shortcut owns a single independent, initially hidden WebView.
 
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use super::{activate_webview_window, build_window_bootstrap_script, window_size_with_shadow};
+use super::{
+    activate_webview_window, build_window_bootstrap_script, clamp_to_work_area,
+    window_size_with_shadow,
+};
+use crate::window_geometry::{center_position_in_layout, resolve_display_layout};
+use crate::DisplayLayout;
 
 const LABEL: &str = "search";
 const WIDTH: f64 = 640.0;
-const INPUT_HEIGHT: f64 = 64.0;
-const RESULTS_HEIGHT: f64 = 448.0;
+const INPUT_HEIGHT: f64 = 52.0;
+const EXPANDED_HEIGHT: f64 = 576.0;
 
 pub(crate) trait SearchWindow {
     fn request_search_window(&self);
@@ -43,7 +48,6 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     .title("DesktopGo Search")
     .initialization_script(build_window_bootstrap_script(app, false))
     .inner_size(width, height)
-    .center()
     .background_color(tauri::utils::config::Color(0, 0, 0, 0))
     .transparent(true)
     .decorations(false)
@@ -58,23 +62,52 @@ fn open(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn place(window: &WebviewWindow, expanded: bool) -> Result<(), String> {
+enum Placement {
+    Show,
+    Expand,
+    Collapse,
+}
+
+fn bounds(
+    layout: &DisplayLayout,
+    placement: Placement,
+) -> (PhysicalSize<u32>, Option<PhysicalPosition<i32>>) {
+    let scale = f64::from(layout.scale_milli) / 1000.0;
+    let size_for = |height| {
+        let (width, height) = window_size_with_shadow(WIDTH, height);
+        let size = tauri::LogicalSize::new(width, height).to_physical::<u32>(scale);
+        let (width, height) = clamp_to_work_area(size.width, size.height, layout);
+        PhysicalSize::new(width, height)
+    };
+
+    match placement {
+        Placement::Show => {
+            // Anchor the input at the top of the centered results, without reserving their space.
+            let full = size_for(EXPANDED_HEIGHT);
+            let (x, y) = center_position_in_layout(layout, full.width, full.height);
+            (size_for(INPUT_HEIGHT), Some(PhysicalPosition::new(x, y)))
+        }
+        Placement::Expand => (size_for(EXPANDED_HEIGHT), None),
+        Placement::Collapse => (size_for(INPUT_HEIGHT), None),
+    }
+}
+
+fn place(window: &WebviewWindow, placement: Placement) -> Result<(), String> {
     if window.label() != LABEL {
         return Err("Expected the standalone search window".into());
     }
-    if !expanded && window.is_minimized().unwrap_or(false) {
+    if matches!(placement, Placement::Show) && window.is_minimized().unwrap_or(false) {
         window.unminimize().map_err(|error| error.to_string())?;
     }
-    let height = if expanded {
-        RESULTS_HEIGHT
-    } else {
-        INPUT_HEIGHT
-    };
-    let (width, height) = window_size_with_shadow(WIDTH, height);
-    window
-        .set_size(tauri::LogicalSize::new(width, height))
-        .and_then(|()| window.center())
-        .map_err(|error| error.to_string())
+    let layout = resolve_display_layout(window).ok_or("Failed to locate the search display")?;
+    let (size, position) = bounds(&layout, placement);
+    window.set_size(size).map_err(|error| error.to_string())?;
+    if let Some(position) = position {
+        window
+            .set_position(position)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -82,13 +115,18 @@ pub(crate) fn set_search_window_expanded(
     window: WebviewWindow,
     expanded: bool,
 ) -> Result<(), String> {
-    place(&window, expanded)
+    let placement = if expanded {
+        Placement::Expand
+    } else {
+        Placement::Collapse
+    };
+    place(&window, placement)
 }
 
 // The input and the reopen listener are mounted before the first reveal.
 #[tauri::command]
 pub(crate) fn show_search_window(window: WebviewWindow) -> Result<(), String> {
-    place(&window, false)?;
+    place(&window, Placement::Show)?;
     window.show().map_err(|error| error.to_string())?;
     activate_webview_window(&window)?;
     // Focus the WebView2 child, without invoking tao's native window focus fallback.
@@ -96,4 +134,62 @@ pub(crate) fn show_search_window(window: WebviewWindow) -> Result<(), String> {
         .as_ref()
         .set_focus()
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_placements(
+        layout: &DisplayLayout,
+        anchor: (i32, i32),
+        compact: (u32, u32),
+        expanded: (u32, u32),
+    ) {
+        assert_eq!(
+            bounds(layout, Placement::Show),
+            (compact.into(), Some(anchor.into()))
+        );
+        assert_eq!(bounds(layout, Placement::Expand), (expanded.into(), None));
+        assert_eq!(bounds(layout, Placement::Collapse), (compact.into(), None));
+    }
+
+    #[test]
+    fn only_show_positions_the_window_and_centers_the_expanded_frame() {
+        let layout = DisplayLayout {
+            monitor: None,
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+            scale_milli: 1000,
+        };
+        assert_placements(&layout, (636, 228), (648, 60), (648, 584));
+    }
+
+    #[test]
+    fn reopening_uses_the_scaled_work_area_including_negative_offsets() {
+        let layout = DisplayLayout {
+            monitor: None,
+            x: -1920,
+            y: -1040,
+            width: 1920,
+            height: 1040,
+            scale_milli: 1250,
+        };
+        assert_placements(&layout, (-1365, -885), (810, 75), (810, 730));
+    }
+
+    #[test]
+    fn small_work_area_limits_both_width_and_expansion_before_centering() {
+        let layout = DisplayLayout {
+            monitor: None,
+            x: 48,
+            y: 32,
+            width: 800,
+            height: 600,
+            scale_milli: 1500,
+        };
+        assert_placements(&layout, (48, 32), (800, 90), (800, 600));
+    }
 }

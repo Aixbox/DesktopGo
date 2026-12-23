@@ -162,6 +162,7 @@ async function mount() {
     effects.splice(0).forEach(run => run())
     return {
       input,
+      bar: find(tree, 'div'),
       files: find(tree, 'files'),
       matches: find(tree, 'matches'),
       key: (key, options) =>
@@ -185,6 +186,25 @@ async function mount() {
   assert.deepEqual(calls.splice(0), [['set_search_window_expanded', true]])
   return { calls, search, events, render, matches }
 }
+
+test('the 52px input stays fixed while typing and clearing resizes only the results', async () => {
+  const { render, calls } = await mount()
+  const { bar, input, files } = render()
+  assert.ok(bar.className.split(' ').includes('h-[52px]'))
+  assert.ok(bar.className.split(' ').includes('shrink-0'))
+  assert.ok(files.visible)
+  input.onChange({ target: { value: 'edit' } })
+  render()
+  assert.deepEqual(calls, [])
+  input.onChange({ target: { value: '' } })
+  const collapsed = render()
+  assert.equal(collapsed.bar.className, bar.className)
+  assert.equal(collapsed.files, undefined)
+  assert.deepEqual(calls.splice(0), [['set_search_window_expanded', false]])
+  collapsed.input.onChange({ target: { value: 'again' } })
+  render()
+  assert.deepEqual(calls, [['set_search_window_expanded', true]])
+})
 
 test('shortcut reopen focuses a new session, Escape hides only the search window', async () => {
   const { render, events, calls } = await mount()
