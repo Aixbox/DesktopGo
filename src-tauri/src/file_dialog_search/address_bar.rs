@@ -1,6 +1,6 @@
 use super::controls::{
     children, handle, identify_dialog, matches_control, parent, unique, visible, with_automation,
-    DialogTarget,
+    AddressBar, DialogTarget, BAND_ID,
 };
 use std::path::{Component, Path, Prefix};
 use std::time::{Duration, Instant};
@@ -19,8 +19,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 use windows_core::{BSTR, HSTRING};
-
-const BAND_ID: i32 = 41477;
 
 fn absolute_path(value: &str) -> bool {
     let path = Path::new(value);
@@ -105,43 +103,7 @@ fn value(pattern: &IUIAutomationValuePattern) -> Option<String> {
     Some(unsafe { pattern.CurrentValue().ok()?.to_string() })
 }
 
-struct AddressBar {
-    toolbar: HWND,
-    progress: HWND,
-}
-
 impl AddressBar {
-    fn find(dialog: &DialogTarget) -> Option<Self> {
-        let controls = children(handle(dialog.hwnd));
-        let band = unique(
-            controls
-                .into_iter()
-                .filter(|&w| matches_control(w, "Address Band Root", BAND_ID)),
-        )?;
-        if !dialog.owns(band) {
-            return None;
-        }
-        let toolbar = unique(
-            children(band)
-                .into_iter()
-                .filter(|&w| matches_control(w, "ToolbarWindow32", 1001)),
-        )?;
-        let bar = Self {
-            toolbar,
-            progress: parent(parent(toolbar)),
-        };
-        (parent(bar.progress) == band && bar.valid(dialog)).then_some(bar)
-    }
-
-    fn valid(&self, dialog: &DialogTarget) -> bool {
-        dialog.owns(self.toolbar)
-            && matches_control(self.toolbar, "ToolbarWindow32", 1001)
-            && matches_control(parent(self.toolbar), "Breadcrumb Parent", 0)
-            && parent(parent(self.toolbar)) == self.progress
-            && matches_control(self.progress, "msctls_progress32", 0)
-            && matches_control(parent(self.progress), "Address Band Root", BAND_ID)
-    }
-
     // Windows may create the combo and edit only after opening a long breadcrumb.
     fn active_edit(&self, dialog: &DialogTarget) -> Option<HWND> {
         let edit = unique(

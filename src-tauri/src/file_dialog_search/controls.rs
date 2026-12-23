@@ -8,7 +8,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomation2};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation8, IUIAutomation, IUIAutomation2, UIA_ButtonControlTypeId,
+    UIA_SplitButtonControlTypeId,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetAncestor, GetClassNameW, GetDlgCtrlID, GetWindowThreadProcessId,
@@ -138,46 +141,91 @@ pub(super) fn matches_control(hwnd: HWND, class: &str, id: i32) -> bool {
     unsafe { GetDlgCtrlID(hwnd) == id && class_is(hwnd, class) }
 }
 
-fn identify_kind(label: &str) -> Option<&'static str> {
-    let label = label.trim().replace('&', "").to_ascii_lowercase();
-    let label = label.trim_end_matches(['.', '…']).trim_end();
-    let name = ["(s)", "(o)", "(f)", "（s）", "（o）", "（f）"]
-        .iter()
-        .find_map(|suffix| label.strip_suffix(suffix))
-        .unwrap_or(label)
-        .trim_end();
-    match name {
-        "open" | "打开" => Some("open"),
-        "save" | "保存" => Some("save"),
-        "select folder" | "选择文件夹" => Some("folder"),
-        _ => None,
+pub(super) const BAND_ID: i32 = 41477;
+
+pub(super) struct AddressBar {
+    pub(super) toolbar: HWND,
+    pub(super) progress: HWND,
+}
+
+impl AddressBar {
+    pub(super) fn find(dialog: &DialogTarget) -> Option<Self> {
+        Self::from_controls(dialog, &children(handle(dialog.hwnd)))
+    }
+
+    fn from_controls(dialog: &DialogTarget, controls: &[HWND]) -> Option<Self> {
+        let band = unique(
+            controls
+                .iter()
+                .copied()
+                .filter(|&w| matches_control(w, "Address Band Root", BAND_ID)),
+        )?;
+        if !dialog.owns(band) {
+            return None;
+        }
+        let toolbar = unique(
+            children(band)
+                .into_iter()
+                .filter(|&w| matches_control(w, "ToolbarWindow32", 1001)),
+        )?;
+        let bar = Self {
+            toolbar,
+            progress: parent(parent(toolbar)),
+        };
+        (parent(bar.progress) == band && bar.valid(dialog)).then_some(bar)
+    }
+
+    pub(super) fn valid(&self, dialog: &DialogTarget) -> bool {
+        dialog.owns(self.toolbar)
+            && matches_control(self.toolbar, "ToolbarWindow32", 1001)
+            && matches_control(parent(self.toolbar), "Breadcrumb Parent", 0)
+            && parent(parent(self.toolbar)) == self.progress
+            && matches_control(self.progress, "msctls_progress32", 0)
+            && matches_control(parent(self.progress), "Address Band Root", BAND_ID)
     }
 }
 
-fn filename_id(kind: &str) -> Option<i32> {
-    match kind {
-        "open" => Some(1148),
-        "save" => Some(1001),
-        "folder" => Some(1152),
-        _ => None,
-    }
-}
-
-fn filename_matches(edit: HWND, root: HWND, kind: &str) -> bool {
-    if !filename_id(kind).is_some_and(|id| matches_control(edit, "Edit", id)) {
-        return false;
+// IFileDialog::SetOkButtonLabel can change the caption independently of the
+// dialog mode. The Shell's filename controls have distinct IDs and parents.
+fn filename_kind(edit: HWND, root: HWND) -> Option<&'static str> {
+    if !class_is(edit, "Edit") {
+        return None;
     }
     let host = parent(edit);
-    match kind {
-        "open" => {
-            matches_control(host, "ComboBox", 1148)
-                && matches_control(parent(host), "ComboBoxEx32", 1148)
-                && parent(parent(host)) == root
+    match unsafe { GetDlgCtrlID(edit) } {
+        1152 if host == root => Some("folder"),
+        1148 if matches_control(host, "ComboBox", 1148)
+            && matches_control(parent(host), "ComboBoxEx32", 1148)
+            && parent(parent(host)) == root =>
+        {
+            Some("open")
         }
-        "save" => class_is(host, "ComboBox"),
-        "folder" => host == root,
-        _ => false,
+        // Also require the FileNameControlHost automation ID before accepting a save dialog.
+        1001 if class_is(host, "ComboBox") => Some("save"),
+        _ => None,
     }
+}
+
+fn dialog_fields(hwnd: HWND, pid: u32, controls: &[HWND]) -> Option<DialogTarget> {
+    let ok = unique(
+        controls
+            .iter()
+            .copied()
+            .filter(|&w| matches_control(w, "Button", 1)),
+    )?;
+    let (filename, kind) = unique(
+        controls
+            .iter()
+            .copied()
+            .filter_map(|edit| filename_kind(edit, hwnd).map(|kind| (edit, kind))),
+    )?;
+    Some(DialogTarget {
+        hwnd: hwnd.0 as isize,
+        process_id: pid,
+        kind,
+        filename: filename.0 as isize,
+        ok: ok.0 as isize,
+    })
 }
 
 impl DialogTarget {
@@ -200,7 +248,7 @@ impl DialogTarget {
             && matches_control(ok, "Button", 1)
             && parent(ok) == dialog
             && self.owns(filename)
-            && filename_matches(filename, dialog, self.kind)
+            && filename_kind(filename, dialog) == Some(self.kind)
     }
 }
 
@@ -224,37 +272,34 @@ pub(super) fn identify_dialog(hwnd: HWND) -> Option<DialogTarget> {
     }
     let controls = children(hwnd);
     let shell = unique(controls.iter().copied().filter(|&w| is_shell_view(w)))?;
-    let ok = unique(
-        controls
-            .iter()
-            .copied()
-            .filter(|&w| matches_control(w, "Button", 1)),
-    )?;
-    if parent(ok) != hwnd || !visible(ok) || process_id(ok) != pid || process_id(shell) != pid {
+    let dialog = dialog_fields(hwnd, pid, &controls)?;
+    if !dialog.owns(shell)
+        || !matches_control(shell, "SHELLDLL_DefView", 1121)
+        || !matches_control(parent(shell), "CtrlNotifySink", 0)
+        || !dialog.valid()
+        || !visible(handle(dialog.filename))
+    {
         return None;
     }
+    AddressBar::from_controls(&dialog, &controls)?;
     with_automation(|automation| unsafe {
+        let ok = handle(dialog.ok);
         let button = automation.ElementFromHandle(ok).ok()?;
-        let kind = identify_kind(&button.CurrentName().ok()?.to_string())?;
-        let filename = unique(
-            controls
-                .iter()
-                .copied()
-                .filter(|&w| filename_matches(w, hwnd, kind)),
-        )?;
-        if kind == "save" {
+        let button_type = button.CurrentControlType().ok()?;
+        if button.CurrentNativeWindowHandle().ok()? != ok
+            || button.CurrentProcessId().ok()? as u32 != pid
+            || (button_type != UIA_ButtonControlTypeId
+                && button_type != UIA_SplitButtonControlTypeId)
+        {
+            return None;
+        }
+        let filename = handle(dialog.filename);
+        if dialog.kind == "save" {
             let host = automation.ElementFromHandle(parent(filename)).ok()?;
             if host.CurrentAutomationId().ok()? != "FileNameControlHost" {
                 return None;
             }
         }
-        let dialog = DialogTarget {
-            hwnd: hwnd.0 as isize,
-            process_id: pid,
-            kind,
-            filename: filename.0 as isize,
-            ok: ok.0 as isize,
-        };
         (dialog.valid() && visible(filename)).then_some(dialog)
     })
 }
@@ -262,21 +307,119 @@ pub(super) fn identify_dialog(hwnd: HWND) -> Option<DialogTarget> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::core::HSTRING;
+    use windows::Win32::UI::Controls::{
+        InitCommonControlsEx, ICC_USEREX_CLASSES, INITCOMMONCONTROLSEX,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, SetWindowLongW, SetWindowTextW, CBS_DROPDOWN, GWL_ID,
+        HMENU, HWND_MESSAGE, WINDOW_STYLE, WS_CHILD,
+    };
+
+    // Native controls under a message-only parent never appear on a desktop.
+    struct Fields(HWND);
+
+    impl Fields {
+        fn new() -> Self {
+            Self(child(HWND_MESSAGE, "Static", 0))
+        }
+
+        fn identify(&self) -> Option<DialogTarget> {
+            dialog_fields(self.0, std::process::id(), &children(self.0))
+        }
+    }
+
+    impl Drop for Fields {
+        fn drop(&mut self) {
+            unsafe { DestroyWindow(self.0).unwrap() };
+        }
+    }
+
+    fn child(parent: HWND, class: &str, id: isize) -> HWND {
+        let mut style = WS_CHILD;
+        if matches!(class, "ComboBoxEx32" | "ComboBox") {
+            style |= WINDOW_STYLE(CBS_DROPDOWN as u32);
+        }
+        unsafe {
+            CreateWindowExW(
+                Default::default(),
+                &HSTRING::from(class),
+                None,
+                style,
+                0,
+                0,
+                100,
+                30,
+                Some(parent),
+                Some(HMENU(id as *mut _)),
+                None,
+                None,
+            )
+            .unwrap()
+        }
+    }
 
     #[test]
-    fn only_recognized_ok_actions_determine_the_file_control() {
-        for label in ["打开(O)", "打开(&O)", "&Open", "Open (O)"] {
-            assert_eq!(identify_kind(label).and_then(filename_id), Some(1148));
+    fn custom_button_captions_do_not_change_the_shell_input_kind() {
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_USEREX_CLASSES,
+        };
+        assert!(unsafe { InitCommonControlsEx(&init).as_bool() });
+        for (kind, caption) in [
+            ("folder", "选择文件夹"),
+            ("open", "打开(O)"),
+            ("save", "保存(S)"),
+        ] {
+            let fields = Fields::new();
+            let ok = child(fields.0, "Button", 1);
+            let edit = match kind {
+                "folder" => child(fields.0, "Edit", 1152),
+                "open" => {
+                    let combo = child(fields.0, "ComboBoxEx32", 1148);
+                    let edit = children(combo)
+                        .into_iter()
+                        .find(|&w| class_is(w, "Edit"))
+                        .unwrap();
+                    unsafe { SetWindowLongW(edit, GWL_ID, 1148) };
+                    edit
+                }
+                _ => {
+                    let combo = child(fields.0, "ComboBox", 0);
+                    children(combo)
+                        .into_iter()
+                        .find(|&w| class_is(w, "Edit"))
+                        .unwrap()
+                }
+            };
+            for label in [caption, "确认", "选取目录", "Choose this location"] {
+                unsafe { SetWindowTextW(ok, &HSTRING::from(label)).unwrap() };
+                let target = fields.identify().unwrap();
+                assert_eq!(target.kind, kind);
+                assert_eq!(handle(target.filename), edit);
+                assert_eq!(handle(target.ok), ok);
+            }
         }
-        for label in ["保存(S)", "保存（&S）", "&Save", "Save (&S)"] {
-            assert_eq!(identify_kind(label).and_then(filename_id), Some(1001));
-        }
-        for label in ["选择文件夹", "选择文件夹(F)", "Select &Folder"] {
-            assert_eq!(identify_kind(label).and_then(filename_id), Some(1152));
-        }
-        for label in ["OK", "Do not select folder", "", "另存为模板"] {
-            assert_eq!(identify_kind(label), None);
-        }
+    }
+
+    #[test]
+    fn missing_duplicate_or_misplaced_dialog_fields_are_rejected() {
+        let fields = Fields::new();
+        let nested = child(fields.0, "Static", 0);
+        child(fields.0, "Button", 1);
+        assert!(fields.identify().is_none());
+        child(nested, "Edit", 1152);
+        child(fields.0, "Edit", 1148);
+        child(fields.0, "Edit", 1001);
+        assert!(fields.identify().is_none());
+        let fields = Fields::new();
+        child(fields.0, "Edit", 1152);
+        assert!(fields.identify().is_none());
+        child(fields.0, "Button", 1);
+        let dialog = fields.identify().unwrap();
+        assert!(AddressBar::from_controls(&dialog, &children(fields.0)).is_none());
+        child(fields.0, "ComboBox", 0);
+        assert!(fields.identify().is_none());
     }
 
     #[test]
