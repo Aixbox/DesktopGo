@@ -2,7 +2,7 @@ import { memo } from 'react'
 import { parseEverythingHighlightedText } from '@/lib/search/highlight'
 import type { SearchHit } from '@/lib/search/types'
 import { HighlightedText } from './HighlightedText'
-import { searchResultClickHandlers } from './searchResultClick'
+import { searchResultClickHandlers, type SearchResultMenu } from './searchResultClick'
 import { SearchIcon } from './SearchIcon'
 
 function EverythingHighlightedText({
@@ -37,6 +37,7 @@ interface SearchResultRowProps {
   onSelect: (index: number) => void
   onHover: (index: number) => void
   onActivate: (item: SearchHit) => void
+  onContextMenu?: SearchResultMenu
 }
 
 export const SearchResultRow = memo(function SearchResultRow({
@@ -51,6 +52,7 @@ export const SearchResultRow = memo(function SearchResultRow({
   onSelect,
   onHover,
   onActivate,
+  onContextMenu,
 }: SearchResultRowProps) {
   const shellIcon = (
     <SearchIcon
@@ -80,7 +82,8 @@ export const SearchResultRow = memo(function SearchResultRow({
         {...searchResultClickHandlers(
           openOnDoubleClick,
           () => onSelect(index),
-          () => onActivate(item)
+          () => onActivate(item),
+          onContextMenu && (event => onContextMenu(event, item))
         )}
       >
         <span
