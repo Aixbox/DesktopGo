@@ -350,22 +350,27 @@ pub async fn show_shell_context_menu(
     path: String,
     icon_id: Option<String>,
     anchor: Option<tauri::PhysicalPosition<i32>>,
+    reveal_label: Option<String>,
 ) -> Result<Option<String>, String> {
     #[cfg(windows)]
-    {
+    let reveal_label = {
         use tauri::Manager;
 
         let handle = window.app_handle().clone();
+        let owner = window.label().to_owned();
         let path = path.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            icons::validate_icon_path(&handle, &path, icon_id.as_deref())
+            icons::validate_icon_path(&handle, &path, icon_id.as_deref())?;
+            Ok::<_, String>(reveal_label.filter(|label| {
+                !label.trim().is_empty() && crate::shell_context_menu::can_reveal(&owner, &path)
+            }))
         })
         .await
-        .map_err(|error| format!("Failed to validate the Shell menu entry: {error}"))??;
-    }
+        .map_err(|error| format!("Failed to validate the Shell menu entry: {error}"))??
+    };
     #[cfg(not(windows))]
     let _ = icon_id;
-    crate::shell_context_menu::show_shell_context_menu(window, path, anchor).await
+    crate::shell_context_menu::show_shell_context_menu(window, path, anchor, reveal_label).await
 }
 
 #[tauri::command]

@@ -31,8 +31,9 @@ use windows::Win32::UI::Shell::{
 };
 #[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, CreatePopupMenu, DefWindowProcW, DestroyMenu, GetCursorPos, GetWindowLongPtrW,
-    PostMessageW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu, GWLP_WNDPROC, HMENU,
+    CallWindowProcW, CreatePopupMenu, DefWindowProcW, DestroyMenu, GetCursorPos, GetMenuItemCount,
+    GetMenuStringW, GetWindowLongPtrW, InsertMenuW, PostMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, TrackPopupMenu, GWLP_WNDPROC, HMENU, MF_BYPOSITION, MF_STRING,
     SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM, WM_INITMENUPOPUP,
     WM_MEASUREITEM, WM_MENUCHAR, WM_NULL, WNDPROC,
 };
@@ -41,6 +42,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const COMMAND_ID_FIRST: u32 = 1;
 #[cfg(windows)]
 const COMMAND_ID_LAST: u32 = 0x7FFF;
+#[cfg(windows)]
+const REVEAL_ID: u32 = COMMAND_ID_LAST + 1;
 #[cfg(windows)]
 const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
 
@@ -340,6 +343,47 @@ fn create_shell_context_menu(
 }
 
 #[cfg(windows)]
+pub(crate) fn can_reveal(owner: &str, path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    owner == "search"
+        && path.is_absolute()
+        && path.file_name().is_some()
+        && path
+            .metadata()
+            .is_ok_and(|item| item.is_file() || item.is_dir())
+}
+
+#[cfg(windows)]
+fn insert_reveal(menu: HMENU, label: &str) -> Result<(), String> {
+    let count = unsafe { GetMenuItemCount(Some(menu)) };
+    for index in 0..count {
+        let mut text = [0u16; 256];
+        let length = unsafe { GetMenuStringW(menu, index as u32, Some(&mut text), MF_BYPOSITION) };
+        let caption = String::from_utf16_lossy(&text[..length as usize]);
+        // Shell extensions can add a mnemonic and a tab-separated keyboard shortcut.
+        let title = caption
+            .split(['(', '\t'])
+            .next()
+            .unwrap_or_default()
+            .replace('&', "");
+        if title.trim().eq_ignore_ascii_case(label) {
+            return Ok(());
+        }
+    }
+    let label = to_wide_null_terminated(label);
+    unsafe {
+        InsertMenuW(
+            menu,
+            u32::from(count > 0),
+            MF_BYPOSITION | MF_STRING,
+            REVEAL_ID as usize,
+            PCWSTR(label.as_ptr()),
+        )
+    }
+    .map_err(|error| format!("无法添加打开所在文件夹菜单项：{error}"))
+}
+
+#[cfg(windows)]
 fn track_shell_popup(
     window: &tauri::WebviewWindow,
     hwnd: HWND,
@@ -468,26 +512,39 @@ fn menu_completion(label: &str, result: &Result<Option<String>, String>) -> Menu
 }
 
 #[cfg(windows)]
+enum MenuSelection {
+    Shell(Option<String>),
+    Reveal(String),
+}
+
+#[cfg(windows)]
 fn show_shell_context_menu_on_main_thread(
     window: &tauri::WebviewWindow,
-    path: &str,
+    path: String,
     anchor: Option<tauri::PhysicalPosition<i32>>,
-) -> Result<Option<String>, String> {
+    reveal_label: Option<String>,
+) -> Result<MenuSelection, String> {
     if path.trim().is_empty() {
         return Err("无法打开 Shell 右键菜单：路径为空。".to_string());
     }
 
     let flags = menu_flags(window.label())?;
     if window.label() == "search" && !crate::window::search::active(window) {
-        return Ok(None);
+        return Ok(MenuSelection::Shell(None));
     }
     let hwnd = window
         .hwnd()
         .map_err(|error| format!("无法获取菜单宿主窗口句柄：{error}"))?;
     let _com_guard = ComInitGuard::new()?;
-    let shell_menu = create_shell_context_menu(hwnd, path, flags)?;
+    let shell_menu = create_shell_context_menu(hwnd, &path, flags)?;
+    if let Some(label) = &reveal_label {
+        insert_reveal(shell_menu.popup_menu.0, label)?;
+    }
     let _hook_guard = unsafe { install_context_menu_hook(hwnd, &shell_menu.context_menu)? };
     let (command, cursor) = track_shell_popup(window, hwnd, &shell_menu.popup_menu, anchor)?;
+    if command == REVEAL_ID && reveal_label.is_some() {
+        return Ok(MenuSelection::Reveal(path));
+    }
     let result = invoke_shell_command(hwnd, &shell_menu.context_menu, cursor, command);
     let app = window.app_handle();
     match menu_completion(window.label(), &result) {
@@ -498,7 +555,7 @@ fn show_shell_context_menu_on_main_thread(
         ),
         MenuCompletion::Search => {}
     }
-    result
+    result.map(MenuSelection::Shell)
 }
 
 #[cfg(windows)]
@@ -506,21 +563,29 @@ pub(crate) async fn show_shell_context_menu(
     window: tauri::WebviewWindow,
     path: String,
     anchor: Option<tauri::PhysicalPosition<i32>>,
+    reveal_label: Option<String>,
 ) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let app = window.app_handle().clone();
     app.run_on_main_thread(move || {
-        let result = show_shell_context_menu_on_main_thread(&window, &path, anchor);
+        let result = show_shell_context_menu_on_main_thread(&window, path, anchor, reveal_label);
         let _ = tx.send(result);
     })
     .map_err(|error| format!("无法切回主线程显示 Windows Shell 菜单：{}", error))?;
 
     tauri::async_runtime::spawn_blocking(move || {
-        rx.recv()
-            .map_err(|_| "主线程未返回 Windows Shell 菜单结果。".to_string())
+        let selection = rx
+            .recv()
+            .map_err(|_| "主线程未返回 Windows Shell 菜单结果。".to_string())??;
+        match selection {
+            MenuSelection::Shell(verb) => Ok(verb),
+            MenuSelection::Reveal(path) => tauri_plugin_opener::reveal_item_in_dir(path)
+                .map(|()| Some("reveal".into()))
+                .map_err(|error| error.to_string()),
+        }
     })
     .await
-    .map_err(|error| format!("等待 Windows Shell 菜单结果时失败：{}", error))??
+    .map_err(|error| format!("等待 Windows Shell 菜单结果时失败：{}", error))?
 }
 
 #[cfg(not(windows))]
@@ -528,6 +593,7 @@ pub(crate) async fn show_shell_context_menu(
     _window: tauri::WebviewWindow,
     _path: String,
     _anchor: Option<tauri::PhysicalPosition<i32>>,
+    _reveal_label: Option<String>,
 ) -> Result<Option<String>, String> {
     Err("当前平台不支持 Windows Shell 右键菜单。".to_string())
 }
@@ -535,6 +601,67 @@ pub(crate) async fn show_shell_context_menu(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, GetMenuItemID};
+
+    #[test]
+    fn reveal_requires_a_search_result_with_a_real_entry_and_parent() {
+        let file = std::env::current_exe().unwrap();
+        let folder = file.parent().unwrap();
+        assert!(can_reveal("search", file.to_str().unwrap()));
+        assert!(can_reveal("search", folder.to_str().unwrap()));
+        for owner in ["main", "file-dialog-search", "settings"] {
+            assert!(!can_reveal(owner, file.to_str().unwrap()));
+        }
+        let missing = folder.join(uuid::Uuid::new_v4().to_string());
+        for path in [
+            r"C:\",
+            "shell:AppsFolder",
+            "relative.lnk",
+            missing.to_str().unwrap(),
+        ] {
+            assert!(!can_reveal("search", path));
+        }
+    }
+
+    #[test]
+    fn reveal_has_its_own_id_and_keeps_existing_shell_items() {
+        for label in ["打开所在文件夹", "Open containing folder"] {
+            let menu = PopupMenuGuard(unsafe { CreatePopupMenu() }.unwrap());
+            unsafe {
+                AppendMenuW(menu.0, MF_STRING, 1, windows::core::w!("Open")).unwrap();
+                AppendMenuW(menu.0, MF_STRING, 2, windows::core::w!("Properties")).unwrap();
+            }
+            insert_reveal(menu.0, label).unwrap();
+            insert_reveal(menu.0, label).unwrap();
+            unsafe {
+                assert_eq!(GetMenuItemCount(Some(menu.0)), 3);
+                assert_eq!(GetMenuItemID(menu.0, 0), 1);
+                let id = GetMenuItemID(menu.0, 1);
+                assert!(id > COMMAND_ID_LAST);
+                assert_eq!(id, REVEAL_ID);
+                assert_eq!(GetMenuItemID(menu.0, 2), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn reveal_does_not_duplicate_an_existing_localized_shell_action() {
+        let menu = PopupMenuGuard(unsafe { CreatePopupMenu() }.unwrap());
+        unsafe {
+            AppendMenuW(
+                menu.0,
+                MF_STRING,
+                3,
+                windows::core::w!("打开所在文件夹(&F)\tCtrl+F"),
+            )
+            .unwrap();
+        }
+        insert_reveal(menu.0, "打开所在文件夹").unwrap();
+        unsafe {
+            assert_eq!(GetMenuItemCount(Some(menu.0)), 1);
+            assert_eq!(GetMenuItemID(menu.0, 0), 3);
+        }
+    }
 
     #[test]
     fn only_the_launchpad_offers_host_managed_rename() {

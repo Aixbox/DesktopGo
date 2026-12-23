@@ -96,7 +96,11 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
     menuOpen.current = true
     let executed = false
     try {
-      const verb = await invoke<string | null>('show_shell_context_menu', { ...entry, anchor })
+      const verb = await invoke<string | null>('show_shell_context_menu', {
+        ...entry,
+        anchor,
+        revealLabel: t('打开所在文件夹'),
+      })
       executed = verb !== null
     } catch (error) {
       console.error('Failed to show search result menu:', error)

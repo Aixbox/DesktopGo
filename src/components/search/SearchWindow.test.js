@@ -368,7 +368,8 @@ test('clicking a best match launches the app without toggling the launchpad', as
 
 test('native menus use the clicked Shell entry and restore the search on cancellation', async () => {
   const requests = []
-  const { render, calls, matches } = await mount(({ path, iconId, anchor }) => {
+  const { render, calls, matches } = await mount(({ path, iconId, anchor, revealLabel }) => {
+    assert.equal(revealLabel, '打开所在文件夹')
     requests.push([path, iconId, anchor.x, anchor.y])
     return null
   })
@@ -413,6 +414,22 @@ test('a failed menu keeps the results and an executed Shell command dismisses on
   fail = false
   await files.onContextMenu(event, files.getItemAt(1))
   await settle()
+  assert.deepEqual(calls, ['hide search'])
+  assert.equal(render().input, undefined)
+})
+
+test('revealing a folder uses the right-clicked path and dismisses search without launching the selection', async () => {
+  const requests = []
+  const { render, calls, matches } = await mount(({ path }) => {
+    requests.push(path)
+    return 'reveal'
+  })
+  matches.push(shortcut)
+  const { files, matches: best } = render()
+  assert.equal(best.selectedIndex, 0)
+  await files.onContextMenu({ clientX: 12, clientY: 60 }, { path: 'folder', isFolder: true })
+  await settle()
+  assert.deepEqual(requests, ['folder'])
   assert.deepEqual(calls, ['hide search'])
   assert.equal(render().input, undefined)
 })
