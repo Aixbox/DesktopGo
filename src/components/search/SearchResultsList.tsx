@@ -8,6 +8,7 @@ import { SearchResultSelectionHighlight } from './SearchResultSelectionHighlight
 import { useSearchScrollSelection } from './useSearchScrollSelection'
 import { useStableSearchEvent } from './useStableSearchEvent'
 import { useVisibleSearchIcons } from './useVisibleSearchIcons'
+import type { SearchResultMenu } from './searchResultClick'
 
 const ROW_HEIGHT = 60
 const OVERSCAN_ROWS = 16
@@ -33,6 +34,7 @@ interface SearchResultsListProps {
   onSelect: (index: number) => void
   openOnDoubleClick: boolean
   onActivate: (item: SearchHit) => void
+  onContextMenu?: SearchResultMenu
 }
 
 export function SearchResultsList({
@@ -48,6 +50,7 @@ export function SearchResultsList({
   onSelect,
   openOnDoubleClick,
   onActivate,
+  onContextMenu,
 }: SearchResultsListProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const rangeNotifyFrameRef = useRef<number | null>(null)
@@ -307,6 +310,7 @@ export function SearchResultsList({
                 onSelect={handleResultSelect}
                 onHover={handleResultHover}
                 onActivate={handleResultActivate}
+                onContextMenu={onContextMenu}
               />
             )
           })}

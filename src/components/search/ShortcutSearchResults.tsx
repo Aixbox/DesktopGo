@@ -10,7 +10,7 @@ import { ICON_SIZE_CONFIG } from '@/types'
 import { FileResultContextMenu } from './FileResultContextMenu'
 import { HighlightedText } from './HighlightedText'
 import { SearchResultSectionHeader } from './SearchResultSectionHeader'
-import { searchResultClickHandlers } from './searchResultClick'
+import { searchResultClickHandlers, type SearchResultMenu } from './searchResultClick'
 import { SHORTCUT_GRID_COLUMN_GAP, resolveShortcutGridColumnCount } from './shortcutGridLayout'
 import { useStableSearchEvent } from './useStableSearchEvent'
 import { useVisibleSearchIcons } from './useVisibleSearchIcons'
@@ -21,6 +21,7 @@ interface ShortcutSearchResultsProps {
   selectedIndex: number
   onSelect: (index: number) => void
   onActivate: (item: BestMatchItem) => void
+  onContextMenu?: SearchResultMenu
   openOnDoubleClick: boolean
   mode: 'compact' | 'grid' | 'standalone'
   /** 当前关键词，用于高亮命中字符。 */
@@ -135,6 +136,7 @@ export function ShortcutSearchResults({
   selectedIndex,
   onSelect,
   onActivate,
+  onContextMenu,
   openOnDoubleClick,
   mode,
   keyword = '',
@@ -192,7 +194,8 @@ export function ShortcutSearchResults({
     searchResultClickHandlers(
       openOnDoubleClick,
       () => onSelect(index),
-      () => onActivate(item)
+      () => onActivate(item),
+      mode === 'standalone' && onContextMenu ? event => onContextMenu(event, item) : undefined
     )
 
   if (!isGridMode) {
@@ -225,7 +228,7 @@ export function ShortcutSearchResults({
                   </button>
                 )
 
-                // The library and shell menus are owned by the launchpad window.
+                // Standalone results open the native menu directly on the search window.
                 if (mode === 'standalone') return row
                 return item.kind === 'shortcut' ? (
                   <IconContextMenu key={item.key} icon={item.icon} onOpen={() => onActivate(item)}>

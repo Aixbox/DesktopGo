@@ -121,13 +121,16 @@ function createRenderer() {
   return { react, renderSession, effects }
 }
 
-async function mount() {
+async function mount(showMenu = () => null) {
   const { currentWindow, events, calls, search, matches } = createMocks()
   const { react, renderSession, effects } = createRenderer()
   const modules = {
     react,
     '@tauri-apps/api/core': {
-      invoke: async (name, args) => calls.push([name, args?.path ?? args?.expanded]),
+      invoke: async (name, args) => {
+        if (name === 'show_shell_context_menu') return showMenu(args)
+        calls.push([name, args?.path ?? args?.expanded])
+      },
     },
     '@tauri-apps/api/window': { getCurrentWindow: () => currentWindow },
     'lucide-react': { Search: 'icon', X: 'icon' },
@@ -145,12 +148,16 @@ async function mount() {
     '@/lib/search/api': { recordSearchResultRun: async path => calls.push(['run', path]) },
     '@/stores/iconStore': { useIconStore: read => read({ invalidIcons: {}, fetchIcons() {} }) },
     './searchNavigation': navigation,
+    './useStableSearchEvent': { useStableSearchEvent: handler => handler },
     './SearchResultsList': { SearchResultsList: 'files' },
     './ShortcutSearchResults': { ShortcutSearchResults: 'matches' },
   }
   modules['./useSearchResultLaunch'] = load('./useSearchResultLaunch.ts', modules)
   modules['./useSearchWindowResults'] = load('./useSearchWindowResults.ts', modules)
-  const { default: SearchWindow } = load('./SearchWindow.tsx', modules)
+  const { default: SearchWindow } = load('./SearchWindow.tsx', modules, {
+    window: { devicePixelRatio: 1.25 },
+    console: { error: () => calls.push('error') },
+  })
   const field = { focus: () => calls.push('focus') }
   function render() {
     const tree = renderSession(SearchWindow, search)
@@ -247,6 +254,69 @@ test('clicking a best match launches the app without toggling the launchpad', as
   assert.equal(section.openOnDoubleClick, false)
   await section.onActivate(section.items[0])
   assert.deepEqual(calls, [['launch_app', 'editor.lnk'], 'hide search', 'editor'])
+})
+
+test('native menus use the clicked Shell entry and restore the search on cancellation', async () => {
+  const requests = []
+  const { render, calls, matches } = await mount(({ path, iconId, anchor }) => {
+    requests.push([path, iconId, anchor.x, anchor.y])
+    return null
+  })
+  const folder = { kind: 'file', key: 'dir', hit: { path: 'folder', isFolder: true } }
+  const document = {
+    ...shortcut,
+    icon: { id: 'doc', shell_path: 'source.pdf', path: 'entry.lnk', target_path: 'other' },
+  }
+  matches.push(folder, document, shortcut)
+  const { files, matches: best } = render()
+  const event = { clientX: 42, clientY: 108, defaultPrevented: true }
+  await files.onContextMenu(event, files.getItemAt(1))
+  await files.onContextMenu(event, { path: 'directory', isFolder: true })
+  for (const item of best.items) await best.onContextMenu(event, item)
+  await best.onContextMenu(event, { ...shortcut, icon: { ...shortcut.icon, hiddenEntry: true } })
+  await files.onContextMenu(event, { path: '  ' })
+  assert.deepEqual(requests, [
+    ['file-1', undefined, 53, 135],
+    ['directory', undefined, 53, 135],
+    ['folder', undefined, 53, 135],
+    ['source.pdf', 'doc', 53, 135],
+    ['editor.lnk', 'editor', 53, 135],
+  ])
+  assert.deepEqual(calls, Array(5).fill('focus'))
+  assert.equal(render().input.value, 'editor')
+  render().key('ArrowDown')
+  assert.equal(render().matches.selectedIndex, 1)
+})
+
+test('a failed menu keeps the results and an executed Shell command dismisses only search', async () => {
+  let fail = true
+  const { render, calls } = await mount(() => {
+    if (fail) throw Error('missing file')
+    return 'properties'
+  })
+  const { files } = render()
+  const event = { clientX: 16, clientY: 80 }
+  await files.onContextMenu(event, files.getItemAt(1))
+  assert.deepEqual(calls.splice(0), ['error', 'focus'])
+  assert.equal(render().input.value, 'editor')
+  assert.ok(render().files.visible)
+  fail = false
+  await files.onContextMenu(event, files.getItemAt(1))
+  await settle()
+  assert.deepEqual(calls, ['hide search'])
+  assert.equal(render().input, undefined)
+})
+
+test('a delayed Shell command cannot hide a newer query', async () => {
+  const pending = Promise.withResolvers()
+  const { render, calls } = await mount(() => pending.promise)
+  const { files, input } = render()
+  const request = files.onContextMenu({ clientX: 30, clientY: 100 }, files.getItemAt(0))
+  input.onChange({ target: { value: 'new query' } })
+  assert.equal(render().input.value, 'new query')
+  pending.resolve('open')
+  await request
+  assert.deepEqual(calls, [])
 })
 
 test('stale files, IME confirmation and repeated Enter cannot launch a target', async () => {

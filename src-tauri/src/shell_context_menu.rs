@@ -16,6 +16,8 @@ use windows::core::{Interface, PCSTR, PCWSTR, PSTR};
 #[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RPC_E_CHANGED_MODE, WPARAM};
 #[cfg(windows)]
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED,
 };
@@ -288,7 +290,11 @@ struct ShellContextMenu {
 }
 
 #[cfg(windows)]
-fn create_shell_context_menu(hwnd: HWND, path: &str) -> Result<ShellContextMenu, String> {
+fn create_shell_context_menu(
+    hwnd: HWND,
+    path: &str,
+    flags: u32,
+) -> Result<ShellContextMenu, String> {
     let wide_path = to_wide_null_terminated(path);
     let mut absolute_pidl = null_mut();
     unsafe {
@@ -322,13 +328,7 @@ fn create_shell_context_menu(hwnd: HWND, path: &str) -> Result<ShellContextMenu,
 
     unsafe {
         context_menu
-            .QueryContextMenu(
-                popup_menu.0,
-                0,
-                COMMAND_ID_FIRST,
-                COMMAND_ID_LAST,
-                CMF_NORMAL | CMF_CANRENAME,
-            )
+            .QueryContextMenu(popup_menu.0, 0, COMMAND_ID_FIRST, COMMAND_ID_LAST, flags)
             .ok()
             .map_err(|error| format!("无法填充 Windows Shell 菜单项：{}", error))?;
     }
@@ -344,14 +344,26 @@ fn track_shell_popup(
     window: &tauri::WebviewWindow,
     hwnd: HWND,
     popup_menu: &PopupMenuGuard,
+    anchor: Option<tauri::PhysicalPosition<i32>>,
 ) -> Result<(u32, POINT), String> {
     let mut cursor = POINT::default();
-    unsafe {
-        GetCursorPos(&mut cursor)
+    // File validation and Shell extensions can take long enough for the pointer to move.
+    if let Some(point) = anchor {
+        cursor = POINT {
+            x: point.x,
+            y: point.y,
+        };
+        unsafe { ClientToScreen(hwnd, &mut cursor) }
+            .ok()
+            .map_err(|error| format!("无法定位 Shell 菜单：{error}"))?;
+    } else {
+        unsafe { GetCursorPos(&mut cursor) }
             .map_err(|error| format!("无法获取鼠标位置以显示 Shell 菜单：{}", error))?;
     }
 
-    let _ = window.set_always_on_top(false);
+    if window.label() == "main" {
+        let _ = window.set_always_on_top(false);
+    }
     unsafe {
         let _ = SetForegroundWindow(hwnd);
     }
@@ -376,23 +388,13 @@ fn track_shell_popup(
 }
 
 #[cfg(windows)]
-fn restore_main_window_mode(app_handle: &tauri::AppHandle) {
-    crate::apply_main_window_runtime_mode(
-        app_handle,
-        app_handle.state::<crate::MainWindowState>().inner(),
-    );
-}
-
-#[cfg(windows)]
 fn invoke_shell_command(
-    app_handle: &tauri::AppHandle,
     hwnd: HWND,
     context_menu: &IContextMenu,
     cursor: POINT,
     selected_command: u32,
 ) -> Result<Option<String>, String> {
     if selected_command == 0 {
-        restore_main_window_mode(app_handle);
         return Ok(None);
     }
 
@@ -403,7 +405,6 @@ fn invoke_shell_command(
     let selected_verb = resolve_command_verb(context_menu, command_offset);
 
     if selected_verb.eq_ignore_ascii_case("rename") {
-        restore_main_window_mode(app_handle);
         return Ok(Some(selected_verb));
     }
 
@@ -425,61 +426,97 @@ fn invoke_shell_command(
         ptInvoke: cursor,
     };
 
-    let invoke_result = unsafe {
+    unsafe {
         context_menu
             .InvokeCommand((&invoke as *const CMINVOKECOMMANDINFOEX).cast::<CMINVOKECOMMANDINFO>())
-    };
-    if let Err(error) = invoke_result {
-        restore_main_window_mode(app_handle);
-        return Err(format!("执行 Windows Shell 菜单命令失败：{}", error));
     }
+    .map_err(|error| format!("执行 Windows Shell 菜单命令失败：{error}"))?;
 
-    crate::hide_main_window(app_handle);
     Ok(Some(selected_verb))
 }
 
 #[cfg(windows)]
+fn menu_flags(label: &str) -> Result<u32, String> {
+    match label {
+        // Rename is implemented by the launchpad's icon editor.
+        "main" => Ok(CMF_NORMAL | CMF_CANRENAME),
+        "search" => Ok(CMF_NORMAL),
+        _ => Err("当前窗口不支持 Shell 右键菜单。".into()),
+    }
+}
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum MenuCompletion {
+    RestoreMain,
+    HideMain,
+    RefocusSearch,
+    // React dismisses the originating search session if it is still current.
+    SearchCommandExecuted,
+}
+
+#[cfg(windows)]
+fn menu_completion(label: &str, result: &Result<Option<String>, String>) -> MenuCompletion {
+    match (label, result) {
+        ("main", Ok(Some(verb))) if !verb.eq_ignore_ascii_case("rename") => {
+            MenuCompletion::HideMain
+        }
+        ("main", _) => MenuCompletion::RestoreMain,
+        (_, Ok(Some(_))) => MenuCompletion::SearchCommandExecuted,
+        _ => MenuCompletion::RefocusSearch,
+    }
+}
+
+#[cfg(windows)]
 fn show_shell_context_menu_on_main_thread(
-    app_handle: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
     path: &str,
+    anchor: Option<tauri::PhysicalPosition<i32>>,
 ) -> Result<Option<String>, String> {
     if path.trim().is_empty() {
         return Err("无法打开 Shell 右键菜单：路径为空。".to_string());
     }
 
-    let window = app_handle
-        .get_webview_window("main")
-        .ok_or_else(|| "无法获取主窗口，Shell 右键菜单无法显示。".to_string())?;
+    let flags = menu_flags(window.label())?;
+    if window.label() == "search" && !window.is_visible().unwrap_or(false) {
+        return Ok(None);
+    }
     let hwnd = window
         .hwnd()
-        .map_err(|error| format!("无法获取主窗口句柄：{}", error))?;
+        .map_err(|error| format!("无法获取菜单宿主窗口句柄：{error}"))?;
     let _com_guard = ComInitGuard::new()?;
-    let shell_menu = create_shell_context_menu(hwnd, path)?;
+    let shell_menu = create_shell_context_menu(hwnd, path, flags)?;
     let _hook_guard = unsafe { install_context_menu_hook(hwnd, &shell_menu.context_menu)? };
-    let (selected_command, cursor) = track_shell_popup(&window, hwnd, &shell_menu.popup_menu)?;
-    invoke_shell_command(
-        app_handle,
-        hwnd,
-        &shell_menu.context_menu,
-        cursor,
-        selected_command,
-    )
+    let (command, cursor) = track_shell_popup(window, hwnd, &shell_menu.popup_menu, anchor)?;
+    let result = invoke_shell_command(hwnd, &shell_menu.context_menu, cursor, command);
+    let app = window.app_handle();
+    match menu_completion(window.label(), &result) {
+        MenuCompletion::HideMain => crate::hide_main_window(app),
+        MenuCompletion::RestoreMain => crate::apply_main_window_runtime_mode(
+            app,
+            app.state::<crate::MainWindowState>().inner(),
+        ),
+        MenuCompletion::RefocusSearch if window.is_visible().unwrap_or(false) => {
+            let _ = window.as_ref().set_focus();
+        }
+        _ => {}
+    }
+    result
 }
 
 #[cfg(windows)]
 pub(crate) async fn show_shell_context_menu(
-    app_handle: &tauri::AppHandle,
+    window: tauri::WebviewWindow,
     path: String,
+    anchor: Option<tauri::PhysicalPosition<i32>>,
 ) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    let dispatch_handle = app_handle.clone();
-    let task_handle = app_handle.clone();
-    dispatch_handle
-        .run_on_main_thread(move || {
-            let result = show_shell_context_menu_on_main_thread(&task_handle, &path);
-            let _ = tx.send(result);
-        })
-        .map_err(|error| format!("无法切回主线程显示 Windows Shell 菜单：{}", error))?;
+    let app = window.app_handle().clone();
+    app.run_on_main_thread(move || {
+        let result = show_shell_context_menu_on_main_thread(&window, &path, anchor);
+        let _ = tx.send(result);
+    })
+    .map_err(|error| format!("无法切回主线程显示 Windows Shell 菜单：{}", error))?;
 
     tauri::async_runtime::spawn_blocking(move || {
         rx.recv()
@@ -491,8 +528,38 @@ pub(crate) async fn show_shell_context_menu(
 
 #[cfg(not(windows))]
 pub(crate) async fn show_shell_context_menu(
-    _app_handle: &tauri::AppHandle,
+    _window: tauri::WebviewWindow,
     _path: String,
+    _anchor: Option<tauri::PhysicalPosition<i32>>,
 ) -> Result<Option<String>, String> {
     Err("当前平台不支持 Windows Shell 右键菜单。".to_string())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launchpad_offers_host_managed_rename() {
+        assert_eq!(menu_flags("main"), Ok(CMF_NORMAL | CMF_CANRENAME));
+        assert_eq!(menu_flags("search"), Ok(CMF_NORMAL));
+        assert!(menu_flags("file-dialog-search").is_err());
+        assert!(menu_flags("settings").is_err());
+    }
+
+    #[test]
+    fn cancellation_failure_and_execution_affect_only_the_menu_owner() {
+        use MenuCompletion::*;
+        for result in [Ok(None), Err("failed".into())] {
+            assert_eq!(menu_completion("search", &result), RefocusSearch);
+            assert_eq!(menu_completion("main", &result), RestoreMain);
+        }
+        let rename = Ok(Some("Rename".into()));
+        assert_eq!(menu_completion("main", &rename), RestoreMain);
+        for verb in ["properties", ""] {
+            let executed = Ok(Some(verb.into()));
+            assert_eq!(menu_completion("main", &executed), HideMain);
+            assert_eq!(menu_completion("search", &executed), SearchCommandExecuted);
+        }
+    }
 }

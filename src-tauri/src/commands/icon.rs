@@ -346,13 +346,16 @@ pub async fn launch_app(app_handle: tauri::AppHandle, path: String) -> Result<()
 
 #[tauri::command]
 pub async fn show_shell_context_menu(
-    app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     path: String,
     icon_id: Option<String>,
+    anchor: Option<tauri::PhysicalPosition<i32>>,
 ) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
-        let handle = app_handle.clone();
+        use tauri::Manager;
+
+        let handle = window.app_handle().clone();
         let path = path.clone();
         tauri::async_runtime::spawn_blocking(move || {
             icons::validate_icon_path(&handle, &path, icon_id.as_deref())
@@ -362,7 +365,7 @@ pub async fn show_shell_context_menu(
     }
     #[cfg(not(windows))]
     let _ = icon_id;
-    crate::shell_context_menu::show_shell_context_menu(&app_handle, path).await
+    crate::shell_context_menu::show_shell_context_menu(window, path, anchor).await
 }
 
 #[tauri::command]

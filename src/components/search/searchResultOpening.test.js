@@ -150,7 +150,7 @@ test('reopening search starts at the current content height even during a previo
   assert.equal(viewport.style.height, undefined)
 })
 
-const { SearchResultRow } = load(compile('./SearchResultRow.tsx'), {
+const { SearchResultRow, SearchResultPlaceholder } = load(compile('./SearchResultRow.tsx'), {
   react: { memo: component => component },
   '@/lib/search/highlight': {},
   './searchResultClick': clickPolicy,
@@ -279,6 +279,38 @@ test('only missing and failed shortcut artwork requests Shell icons, including f
   assert.equal(requests[0].isFolder, true)
 })
 
+test('right-click targets the current row or standalone best match without launching it', () => {
+  const selected = []
+  const targets = []
+  const props = {
+    onSelect: index => selected.push(index),
+    onActivate: () => assert.fail('unexpected activation'),
+    onContextMenu: (_, item) => targets.push(item),
+  }
+  const buttons = tree => [...descendants(tree)].filter(node => node.type === 'button')
+  const row = SearchResultRow({ ...props, index: 301, item: file.hit })
+  const items = [shortcut, file]
+  const best = ShortcutSearchResults({ ...props, mode: 'standalone', items })
+  for (const { props: button } of [...buttons(row), ...buttons(best)]) {
+    const events = []
+    button.onContextMenu({
+      button: 2,
+      defaultPrevented: true,
+      preventDefault: () => events.push('prevent'),
+      stopPropagation: () => events.push('stop'),
+    })
+    assert.deepEqual(events, ['prevent', 'stop'])
+  }
+  assert.deepEqual(selected, [301, 0, 1])
+  assert.deepEqual(targets, [file.hit, shortcut, file])
+  for (const mode of ['compact', 'grid']) {
+    const panel = ShortcutSearchResults({ ...props, mode, items: [shortcut] })
+    assert.equal(buttons(panel)[0].props.onContextMenu, undefined)
+  }
+  assert.equal(buttons(SearchResultRow({ item: file.hit }))[0].props.onContextMenu, undefined)
+  assert.equal(SearchResultPlaceholder({ top: 0, height: 60 }).props.onContextMenu, undefined)
+})
+
 for (const openOnDoubleClick of [false, true]) {
   const mode = openOnDoubleClick ? 'double-click' : 'single-click'
 
@@ -312,6 +344,8 @@ for (const openOnDoubleClick of [false, true]) {
       ['grid', shortcut],
       ['compact', shortcut],
       ['compact', file],
+      ['standalone', shortcut],
+      ['standalone', file],
       ['list', file.hit],
     ]) {
       const opened = []
