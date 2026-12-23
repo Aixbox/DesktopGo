@@ -179,7 +179,7 @@ fn serve(path: &str) -> Option<Response<Vec<u8>>> {
 }
 
 fn can_read_thumbnail(label: &str, method: &str) -> bool {
-    matches!(label, "main" | "settings" | "ai") && method == "GET"
+    matches!(label, "main" | "settings" | "ai" | "search") && method == "GET"
 }
 
 pub(crate) fn protocol(

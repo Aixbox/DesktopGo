@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AppWindow, Folder } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { IconContextMenu } from '@/components/icons/IconContextMenu'
@@ -6,7 +6,7 @@ import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { useIconStore } from '@/stores/iconStore'
 import type { BestMatchItem } from '@/lib/search/bestMatch'
 import { buildFuzzyHighlightSegments, buildLiteralHighlightSegments } from '@/lib/search/highlight'
-import { ICON_SIZE_CONFIG, type DesktopIcon } from '@/types'
+import { ICON_SIZE_CONFIG } from '@/types'
 import { FileResultContextMenu } from './FileResultContextMenu'
 import { HighlightedText } from './HighlightedText'
 import { SearchResultSectionHeader } from './SearchResultSectionHeader'
@@ -14,6 +14,7 @@ import { searchResultClickHandlers } from './searchResultClick'
 import { SHORTCUT_GRID_COLUMN_GAP, resolveShortcutGridColumnCount } from './shortcutGridLayout'
 import { useStableSearchEvent } from './useStableSearchEvent'
 import { useVisibleSearchIcons } from './useVisibleSearchIcons'
+import { SearchIcon } from './SearchIcon'
 
 interface ShortcutSearchResultsProps {
   items: BestMatchItem[]
@@ -65,43 +66,68 @@ function BestMatchLabels({
   )
 }
 
-function ShortcutIcon({ icon, size }: { icon: DesktopIcon; size: number }) {
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center overflow-hidden"
-      style={{ width: size, height: size }}
-    >
-      {icon.icon_base64 ? (
-        <img
-          src={icon.icon_base64}
-          alt=""
-          className="h-full w-full object-contain"
-          draggable={false}
-        />
-      ) : icon.item_type === 'folder' ? (
-        <Folder className="h-5 w-5 text-muted-foreground" />
-      ) : (
-        <AppWindow className="h-5 w-5 text-muted-foreground" />
-      )}
-    </span>
-  )
+function iconRequest(item: BestMatchItem) {
+  return item.kind === 'file'
+    ? { path: item.hit.path, isFolder: item.hit.isFolder }
+    : { path: item.icon.target_path || item.icon.path, isFolder: item.icon.item_type === 'folder' }
 }
 
-/**
- * 文件条目走和结果列表同一套 Shell 图标管线（`useVisibleSearchIcons`），
- * 图标未就绪时只留空位，不画线框占位符，避免闪一下再换成真图标。
- */
-function FileResultIcon({ iconBase64, size }: { iconBase64: string; size: number }) {
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center overflow-hidden"
-      style={{ width: size, height: size }}
-    >
-      {iconBase64 ? (
-        <img src={iconBase64} alt="" className="h-full w-full object-contain" draggable={false} />
-      ) : null}
-    </span>
+function useBestMatchIcon(items: BestMatchItem[]) {
+  const [failedArtwork, setFailedArtwork] = useState(() => new Map<string, string>())
+  // Healthy catalog thumbnails need no Shell IPC, even in the shortcut grid.
+  const requests = useMemo(
+    () =>
+      items
+        .filter(
+          item =>
+            item.kind === 'file' ||
+            !item.icon.icon_base64 ||
+            failedArtwork.get(item.key) === item.icon.icon_base64
+        )
+        .map(iconRequest),
+    [failedArtwork, items]
   )
+  const resolve = useVisibleSearchIcons(requests, requests.length > 0)
+
+  return (item: BestMatchItem, size: number) => {
+    const { path, isFolder } = iconRequest(item)
+    const { iconBase64, fallbackIconBase64 } = resolve(path, isFolder)
+    const artwork = item.kind === 'shortcut' ? item.icon.icon_base64 : item.hit.iconBase64
+    const Placeholder = isFolder ? Folder : AppWindow
+    const shellIcon = (
+      <SearchIcon
+        src={iconBase64}
+        fallbackSrc={fallbackIconBase64}
+        className="h-full w-full object-contain"
+        fallback={
+          item.kind === 'shortcut' ? (
+            <Placeholder className="h-5 w-5 text-muted-foreground" />
+          ) : null
+        }
+      />
+    )
+    return (
+      <span
+        className="flex shrink-0 items-center justify-center overflow-hidden"
+        style={{ width: size, height: size }}
+      >
+        {artwork ? (
+          <SearchIcon
+            src={artwork}
+            className="h-full w-full object-contain"
+            fallback={shellIcon}
+            onError={() => {
+              if (item.kind === 'shortcut') {
+                setFailedArtwork(current => new Map(current).set(item.key, artwork))
+              }
+            }}
+          />
+        ) : (
+          shellIcon
+        )}
+      </span>
+    )
+  }
 }
 
 export function ShortcutSearchResults({
@@ -127,14 +153,7 @@ export function ShortcutSearchResults({
     onColumnCountChange?.(columnCount)
   })
 
-  const fileIconRequests = useMemo(
-    () =>
-      items.flatMap(item =>
-        item.kind === 'file' ? [{ path: item.hit.path, isFolder: item.hit.isFolder }] : []
-      ),
-    [items]
-  )
-  const resolveFileIcon = useVisibleSearchIcons(fileIconRequests, fileIconRequests.length > 0)
+  const renderIcon = useBestMatchIcon(items)
 
   useEffect(() => {
     if (!isGridMode || !hasItems) return
@@ -201,14 +220,7 @@ export function ShortcutSearchResults({
                     onMouseEnter={() => onSelect(index)}
                     {...clickHandlers(item, index)}
                   >
-                    {item.kind === 'shortcut' ? (
-                      <ShortcutIcon icon={item.icon} size={30} />
-                    ) : (
-                      <FileResultIcon
-                        iconBase64={resolveFileIcon(item.hit.path, item.hit.isFolder)}
-                        size={30}
-                      />
-                    )}
+                    {renderIcon(item, 30)}
                     <BestMatchLabels name={item.name} detail={item.detail} keyword={keyword} />
                   </button>
                 )
@@ -264,7 +276,7 @@ export function ShortcutSearchResults({
                   onMouseEnter={() => onSelect(index)}
                   {...clickHandlers(item, index)}
                 >
-                  <ShortcutIcon icon={item.icon} size={config.imgSize} />
+                  {renderIcon(item, config.imgSize)}
                   <HighlightedText
                     segments={buildFuzzyHighlightSegments(item.name, keyword)}
                     className={`text-center text-[11px] leading-[15px] ${
