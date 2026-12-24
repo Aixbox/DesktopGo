@@ -16,6 +16,7 @@ import { loadAiOrganizeSessions, saveAiOrganizeSessions } from '../../lib/aiOrga
 import { historyMessages } from './agentContext.ts'
 import { normalizeTurnContext } from '../../lib/aiTurnContext.ts'
 import { piConnection } from './piTransport.ts'
+import { runPi } from './piRuntime.ts'
 import { createPlanStore, listIcons, validateGroups } from './organizePlan.ts'
 
 const snapshot = {
@@ -363,6 +364,26 @@ function deepSeekTransport(requests) {
   }
 }
 
+test('custom Chat Completions streams an organize tool call without enabling DeepSeek mode', async () => {
+  const { run } = makeRun([])
+  const requests = []
+  const config = normalizeAiConfig({
+    provider: 'custom',
+    baseUrl: 'https://gateway.example/api/v1/chat/completions/',
+    model: 'gateway/deepseek-flash',
+  })
+  const connection = piConnection(config, deepSeekTransport(requests))
+  const result = await executePiAgent({ ...run, ...connection, config, requireGroups: true })
+  assert.deepEqual(result.groups[0].icon_keys, group.icon_keys)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].url, 'https://gateway.example/api/v1/chat/completions')
+  assert.equal(requests[0].body.thinking, undefined)
+  assert.ok(requests[0].body.max_tokens > 0)
+  assert.equal(requests[0].body.max_completion_tokens, undefined)
+  assert.equal(requests[0].body.store, undefined)
+  assert.equal(requests[1].body.messages.at(-1).role, 'tool')
+})
+
 test('DeepSeek streams a tool call, returns a preview and replays reasoning across requests', async () => {
   const { run, events } = makeRun([])
   const requests = []
@@ -499,14 +520,79 @@ test('CLI and Pi reject malformed groups and invalid pagination', () => {
   )
 })
 
-for (const [provider, compatibleProtocol, endpoint] of [
+test('connection tests and AI organize use the same custom protocol, model and gateway via IPC', async t => {
+  globalThis.window = Object.assign(new EventTarget(), { crypto: globalThis.crypto })
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  const requests = []
+  mockIPC((command, { request, channel }) => {
+    assert.equal(command, 'pi_stream')
+    requests.push(request)
+    channel.onmessage({ kind: 'head', status: 400, mime: 'application/json' })
+    channel.onmessage({
+      kind: 'data',
+      bytes: new TextEncoder().encode('{"error":{"message":"offline"}}'),
+    })
+    channel.onmessage({ kind: 'end' })
+  })
+  for (const [compatibleProtocol, api] of [
+    ['chat-completions', 'openai-completions'],
+    ['responses', 'openai-responses'],
+    ['anthropic-messages', 'anthropic-messages'],
+  ]) {
+    const config = normalizeAiConfig({
+      provider: 'custom',
+      compatibleProtocol,
+      model: 'org/model',
+      apiKey: 'mock',
+      baseUrl: 'https://gateway.example/api/v1/',
+    })
+    for (const test of [true, false]) {
+      await assert.rejects(
+        runPi({
+          requestId: 'offline',
+          config,
+          test,
+          messages: [{ role: 'user', content: 'hello' }],
+        }),
+        /offline/
+      )
+      const request = requests.pop()
+      assert.equal(request.api, api)
+      assert.equal(request.baseUrl, 'https://gateway.example/api/v1')
+      assert.equal(request.apiKey, 'mock')
+      const body = JSON.parse(request.body)
+      assert.equal(body.model, 'org/model')
+      assert.equal(body.stream, true)
+      assert.equal(Boolean(body.tools?.length), !test)
+    }
+  }
+})
+
+for (const [provider, compatibleProtocol, endpoint, baseUrl = config.baseUrl] of [
   ['anthropic', 'responses', '/v1/messages'],
   ['openai', 'chat-completions', '/chat/completions'],
   ['openai', 'responses', '/responses'],
+  [
+    'openai-compatible',
+    'chat-completions',
+    '/messages/chat/completions',
+    'https://gateway.example/messages',
+  ],
+  ['custom', 'anthropic-messages', '/api/v1/messages', 'https://gateway.example/api/v1/'],
+  ['custom', 'responses', '/api/v1/responses', 'https://gateway.example/api/v1/messages'],
 ]) {
   test(`Pi sends native tool schemas and streaming requests to ${endpoint}`, async () => {
     const { run } = makeRun([])
-    run.config = { ...config, customPrompt: '音乐工具单独归类。' }
+    run.config = normalizeAiConfig({
+      ...config,
+      provider,
+      compatibleProtocol,
+      baseUrl,
+      customPrompt: '音乐工具单独归类。',
+    })
     run.snapshotId = 'editable-draft'
     const contextMessages = [
       {
@@ -529,16 +615,13 @@ for (const [provider, compatibleProtocol, endpoint] of [
       { role: 'assistant', content: 'read the grid', contextMessages }
     )
     let request
-    const connection = piConnection(
-      { ...config, provider, compatibleProtocol },
-      async (input, init) => {
-        request = new Request(input, init)
-        return new Response('{"error":{"message":"offline"}}', {
-          status: 400,
-          headers: { 'content-type': 'application/json' },
-        })
-      }
-    )
+    const connection = piConnection(run.config, async (input, init) => {
+      request = new Request(input, init)
+      return new Response('{"error":{"message":"offline"}}', {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
     await assert.rejects(executePiAgent({ ...run, ...connection }))
     assert.equal(new URL(request.url).pathname, endpoint)
     const body = await request.json()

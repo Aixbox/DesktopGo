@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { mergeAiModels, type AiConfig, type DiscoveredModel } from '@/lib/aiConfigStore'
+import { aiGatewayBaseUrl, resolveAiTransport } from '@/lib/aiModelProfile'
 import { translate } from '@/lib/i18n'
 
 export function useAiModelDiscovery(
   config: AiConfig,
   onChange: (selection: Pick<AiConfig, 'model' | 'modelOptions'>) => void
 ) {
-  const { provider, baseUrl, apiKey } = config
-  const source = useMemo(
-    () => ({ provider, baseUrl: baseUrl.trim(), apiKey: apiKey.trim() }),
-    [provider, baseUrl, apiKey]
-  )
+  const { provider, compatibleProtocol, baseUrl, apiKey } = config
+  const source = useMemo(() => {
+    const { modelProvider } = resolveAiTransport({ provider, compatibleProtocol })
+    return { provider: modelProvider, baseUrl: aiGatewayBaseUrl(baseUrl), apiKey: apiKey.trim() }
+  }, [provider, compatibleProtocol, baseUrl, apiKey])
   const [status, setStatus] = useState<{ source: typeof source; message?: string }>()
   const pending = useRef<AbortController | null>(null)
   useEffect(() => {

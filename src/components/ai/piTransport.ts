@@ -2,12 +2,25 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StreamFn } from '@earendil-works/pi-agent-core'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { AiConfig } from '../../lib/aiConfigStore'
-import { deepSeekModel, resolveModelProfile } from '../../lib/aiModelProfile'
+import {
+  aiGatewayBaseUrl,
+  deepSeekModel,
+  resolveAiTransport,
+  resolveModelProfile,
+} from '../../lib/aiModelProfile'
 
 type Chunk =
   | { kind: 'head'; status: number; mime: string; headers?: Record<string, string> }
   | { kind: 'data'; bytes: number[] }
   | { kind: 'end' }
+
+// Many compatible chat servers implement the original token limit and no OpenAI storage fields.
+const CUSTOM_CHAT_COMPAT = {
+  maxTokensField: 'max_tokens',
+  supportsStore: false,
+  supportsLongCacheRetention: false,
+  promptCacheKeyMode: 'disabled',
+} as const
 
 function nativeFetch(config: AiConfig, api: Api): typeof fetch {
   return async (input, init) => {
@@ -72,28 +85,29 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
 export function piConnection(config: AiConfig, transport?: typeof fetch) {
   const profile = resolveModelProfile(config)
   const deepSeek = config.provider === 'deepseek' ? deepSeekModel(config.model) : undefined
-  const api =
-    config.provider === 'anthropic'
-      ? 'anthropic-messages'
-      : !deepSeek && config.compatibleProtocol === 'responses'
-        ? 'openai-responses'
-        : 'openai-completions'
+  const { api } = resolveAiTransport(config)
+  const baseUrl = aiGatewayBaseUrl(config.baseUrl)
   const model: Model<Api> = {
     api,
     provider: deepSeek?.provider ?? 'desktopgo',
     id: config.model.trim(),
     name: config.model.trim(),
-    baseUrl: config.baseUrl.trim().replace(/\/(chat\/completions|responses|v1\/messages)\/?$/, ''),
+    // The Anthropic SDK appends the version itself, unlike the OpenAI clients.
+    baseUrl: api === 'anthropic-messages' ? baseUrl.replace(/\/v1$/, '') : baseUrl,
     input: ['text'],
     reasoning: deepSeek?.reasoning ?? profile.reasoning ?? config.reasoningEffort !== 'none',
     thinkingLevelMap: deepSeek?.thinkingLevelMap,
     // Strict tool schemas are beta-only. DeepSeek manages prefix caching itself.
-    compat: deepSeek && {
-      ...deepSeek.compat,
-      supportsStrictMode: false,
-      supportsLongCacheRetention: false,
-      promptCacheKeyMode: 'disabled',
-    },
+    compat: deepSeek
+      ? {
+          ...deepSeek.compat,
+          supportsStrictMode: false,
+          supportsLongCacheRetention: false,
+          promptCacheKeyMode: 'disabled',
+        }
+      : config.provider === 'custom' && api === 'openai-completions'
+        ? CUSTOM_CHAT_COMPAT
+        : undefined,
     // Required by Pi's Model type. DesktopGo tracks token counts only.
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: profile.contextWindow,
@@ -117,7 +131,7 @@ export function piConnection(config: AiConfig, transport?: typeof fetch) {
       maxRetryDelayMs: 30000,
       cacheRetention: config.cacheRetention ?? 'short',
       apiKey: 'desktopgo-local',
-      fetch: transport ?? nativeFetch(config, api),
+      fetch: transport ?? nativeFetch({ ...config, baseUrl }, api),
     }
     if (api === 'anthropic-messages') {
       const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')

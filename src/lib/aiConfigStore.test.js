@@ -7,6 +7,7 @@ import {
   AI_PROVIDERS,
   DEFAULT_AI_CONFIG,
   changeAiBaseUrl,
+  changeAiProtocol,
   getAiModelOptions,
   getAiReasoningEfforts,
   isAiConfigReady,
@@ -48,7 +49,7 @@ test('normalizes the legacy OpenAI-compatible provider to canonical OpenAI', () 
 })
 
 test('keeps canonical providers and defaults invalid values', () => {
-  assert.deepEqual(AI_PROVIDERS, ['openai', 'anthropic', 'deepseek'])
+  assert.deepEqual(AI_PROVIDERS, ['openai', 'anthropic', 'deepseek', 'custom'])
   assert.deepEqual(AI_COMPATIBLE_PROTOCOLS, ['responses', 'chat-completions'])
 
   const normalized = normalizeAiConfig({
@@ -108,7 +109,46 @@ test('provider changes clear credentials and scoped models, preserving a custom 
   assert.equal(changeAiBaseUrl(custom, 'https://other.example').apiKey, '')
 })
 
-test('DeepSeek reloads discovered limits and manual model IDs without inheriting Responses', async t => {
+test('custom connections start without preset credentials, model IDs, URLs or reasoning modes', () => {
+  for (const provider of ['openai', 'anthropic', 'deepseek']) {
+    const preset = normalizeAiConfig({
+      provider,
+      apiKey: 'mock',
+      enabled: true,
+      reasoningEffort: 'max',
+    })
+    const custom = switchAiProvider(preset, 'custom')
+    assert.deepEqual(custom, normalizeAiConfig({ provider: 'custom' }))
+    assert.equal(custom.baseUrl, '')
+    assert.equal(custom.model, '')
+    assert.equal(custom.compatibleProtocol, 'chat-completions')
+    assert.equal(custom.apiKey, '')
+    assert.equal(isAiConfigReady(custom), false)
+    assert.deepEqual(getAiReasoningEfforts(custom), ['none', 'low', 'medium', 'high'])
+  }
+  const gateway = normalizeAiConfig({
+    provider: 'openai-compatible',
+    baseUrl: 'https://gateway.example/api/v1/responses',
+    model: 'gateway/model',
+    apiKey: 'mock',
+  })
+  assert.equal(gateway.provider, 'openai')
+  assert.equal(gateway.apiKey, 'mock')
+  const custom = switchAiProvider(gateway, 'custom')
+  assert.equal(custom.baseUrl, 'https://gateway.example/api/v1')
+  assert.equal(custom.apiKey, '')
+  const configured = { ...custom, model: 'manual', apiKey: 'mock', enabled: true }
+  const other = changeAiBaseUrl(configured, 'https://other.example/v1')
+  assert.equal(other.apiKey, '')
+  assert.equal(other.enabled, false)
+  const openai = switchAiProvider(changeAiProtocol(configured, 'anthropic-messages'), 'openai')
+  assert.equal(openai.compatibleProtocol, 'responses')
+  assert.equal(openai.baseUrl, DEFAULT_AI_CONFIG.baseUrl)
+  assert.equal(openai.apiKey, '')
+  assert.equal(openai.enabled, false)
+})
+
+function mockConfigStore(t) {
   globalThis.window = { crypto: globalThis.crypto }
   t.after(() => {
     clearMocks()
@@ -120,6 +160,47 @@ test('DeepSeek reloads discovered limits and manual model IDs without inheriting
     if (command === 'plugin:store|set') saved = JSON.stringify(args.value)
     if (command === 'plugin:store|get') return [JSON.parse(saved), true]
   })
+}
+
+test('custom protocols reload discovered and manual models and reset incompatible metadata', async t => {
+  mockConfigStore(t)
+  const initial = normalizeAiConfig({
+    provider: 'custom',
+    baseUrl: 'https://gateway.example/v1',
+    apiKey: 'mock',
+  })
+  const discovered = mergeAiModels(initial, [{ id: 'gateway/a', context_window: 65536 }])
+  await saveAiConfig({
+    ...initial,
+    ...discovered,
+    limits: { 'gateway/a': { maxTokens: 4096 } },
+    enabled: true,
+  })
+  const chat = await loadAiConfig()
+  assert.equal(chat.provider, 'custom')
+  assert.equal(chat.compatibleProtocol, 'chat-completions')
+  assert.equal(isAiConfigReady(chat), true)
+  assert.equal(resolveModelProfile(chat).contextWindow, 65536)
+  const responses = changeAiProtocol(chat, 'responses')
+  await saveAiConfig(responses)
+  assert.deepEqual(await loadAiConfig(), { ...chat, compatibleProtocol: 'responses' })
+  const messages = changeAiProtocol(responses, 'anthropic-messages')
+  assert.equal(messages.model, '')
+  assert.deepEqual(messages.modelOptions, [])
+  assert.deepEqual(messages.limits, {})
+  assert.deepEqual(messages.modelMetadata, {})
+  assert.equal(messages.apiKey, 'mock')
+  await saveAiConfig({ ...messages, model: ' org/manual ', enabled: true })
+  const restored = await loadAiConfig()
+  assert.equal(restored.provider, 'custom')
+  assert.equal(restored.compatibleProtocol, 'anthropic-messages')
+  assert.equal(restored.baseUrl, initial.baseUrl)
+  assert.deepEqual(restored.modelOptions, ['org/manual'])
+  assert.equal(restored.model, 'org/manual')
+})
+
+test('DeepSeek reloads discovered limits and manual model IDs without inheriting Responses', async t => {
+  mockConfigStore(t)
   const initial = normalizeAiConfig({
     provider: 'deepseek',
     compatibleProtocol: 'responses',

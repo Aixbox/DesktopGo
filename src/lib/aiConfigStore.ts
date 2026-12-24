@@ -1,9 +1,11 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
 import {
   aiConnectionOrigin,
+  aiGatewayBaseUrl,
   cleanLimits,
   DEFAULT_DEEPSEEK_MODEL,
   deepSeekModel,
+  resolveAiTransport,
   type ModelLimits,
 } from './aiModelProfile'
 import { storePath } from './storePath'
@@ -11,7 +13,8 @@ import { storePath } from './storePath'
 const KEY = 'aiConfig'
 const store = new LazyStore(storePath('aiConfig.json'))
 
-export const AI_PROVIDERS = ['openai', 'anthropic', 'deepseek'] as const
+const PRESETS = ['openai', 'anthropic', 'deepseek'] as const
+export const AI_PROVIDERS = [...PRESETS, 'custom'] as const
 export type AiProvider = (typeof AI_PROVIDERS)[number]
 
 type LegacyAiProvider = 'openai-compatible'
@@ -20,16 +23,18 @@ const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
   deepseek: DEFAULT_DEEPSEEK_MODEL.baseUrl,
+  custom: '',
 }
 
 export const getDefaultAiBaseUrl = (provider: AiProvider) => DEFAULT_BASE_URLS[provider]
 
 const officialProviders = new Map(
-  AI_PROVIDERS.map(provider => [aiConnectionOrigin(getDefaultAiBaseUrl(provider)), provider])
+  PRESETS.map(provider => [aiConnectionOrigin(getDefaultAiBaseUrl(provider)), provider])
 )
 
 export const AI_COMPATIBLE_PROTOCOLS = ['responses', 'chat-completions'] as const
-export type AiCompatibleProtocol = (typeof AI_COMPATIBLE_PROTOCOLS)[number]
+export const AI_CUSTOM_PROTOCOLS = ['chat-completions', 'responses', 'anthropic-messages'] as const
+export type AiCompatibleProtocol = (typeof AI_CUSTOM_PROTOCOLS)[number]
 
 const STANDARD_EFFORTS = ['none', 'low', 'medium', 'high'] as const
 const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const
@@ -82,6 +87,17 @@ const asBoolean = (value: unknown, fallback: boolean): boolean =>
 const asOption = <T extends string>(value: unknown, options: readonly T[], fallback: T): T =>
   typeof value === 'string' && options.includes(value as T) ? (value as T) : fallback
 
+function normalizeProtocol(provider: AiProvider, protocol?: unknown): AiCompatibleProtocol {
+  if (provider === 'deepseek') return 'chat-completions'
+  if (provider === 'custom') return asOption(protocol, AI_CUSTOM_PROTOCOLS, 'chat-completions')
+  return asOption(protocol, AI_COMPATIBLE_PROTOCOLS, DEFAULT_AI_CONFIG.compatibleProtocol)
+}
+
+function defaultModelId(provider: AiProvider) {
+  if (provider === 'custom') return ''
+  return provider === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL.id : DEFAULT_AI_CONFIG.model
+}
+
 export function getAiReasoningEfforts(
   config: Pick<AiConfig, 'provider' | 'model'> | null
 ): readonly AiReasoningEffort[] {
@@ -123,23 +139,32 @@ export function changeAiBaseUrl(current: AiConfig, baseUrl: string): AiConfig {
 export function switchAiProvider(current: AiConfig, provider: AiProvider): AiConfig {
   if (provider === current.provider) return current
   const origin = aiConnectionOrigin(current.baseUrl)
-  const gateway = origin && !officialProviders.has(origin)
-  const baseUrl = gateway
-    ? current.baseUrl.trim().replace(/\/(chat\/completions|responses|messages)\/?$/, '')
-    : getDefaultAiBaseUrl(provider)
+  const gateway = current.provider !== 'custom' && origin && !officialProviders.has(origin)
+  const baseUrl = gateway ? aiGatewayBaseUrl(current.baseUrl) : getDefaultAiBaseUrl(provider)
+  const resetProtocol =
+    provider === 'custom' ||
+    current.provider === 'custom' ||
+    (current.provider === 'deepseek' && !gateway)
   return withAiReasoning({
     ...changeAiBaseUrl(current, baseUrl),
     provider,
     apiKey: '',
     enabled: false,
     model: provider === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL.id : '',
-    compatibleProtocol:
-      provider === 'deepseek'
-        ? 'chat-completions'
-        : current.provider === 'deepseek' && !gateway
-          ? DEFAULT_AI_CONFIG.compatibleProtocol
-          : current.compatibleProtocol,
+    compatibleProtocol: normalizeProtocol(
+      provider,
+      resetProtocol ? undefined : current.compatibleProtocol
+    ),
   })
+}
+
+export function changeAiProtocol(current: AiConfig, protocol: AiCompatibleProtocol): AiConfig {
+  const compatibleProtocol = normalizeProtocol(current.provider, protocol)
+  const next = { ...current, compatibleProtocol }
+  // Chat Completions and Responses share a model catalog; Messages uses a different one.
+  if (resolveAiTransport(current).modelProvider === resolveAiTransport(next).modelProvider)
+    return next
+  return { ...next, model: '', modelOptions: [], limits: {}, modelMetadata: {}, enabled: false }
 }
 
 const asModelOptions = (value: unknown): string[] => {
@@ -165,23 +190,14 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
       : asOption(rawProvider, AI_PROVIDERS, DEFAULT_AI_CONFIG.provider)
   const deepSeek = provider === 'deepseek'
   const baseUrl = asString(source.baseUrl, getDefaultAiBaseUrl(provider))
-  const model = asString(
-    source.model,
-    deepSeek ? DEFAULT_DEEPSEEK_MODEL.id : DEFAULT_AI_CONFIG.model
-  ).trim()
+  const model = asString(source.model, defaultModelId(provider)).trim()
   const config: AiConfig = {
     provider,
     baseUrl,
     apiKey: asString(source.apiKey, DEFAULT_AI_CONFIG.apiKey),
     model,
     customPrompt: asString(source.customPrompt, DEFAULT_AI_CONFIG.customPrompt),
-    compatibleProtocol: deepSeek
-      ? 'chat-completions'
-      : asOption(
-          source.compatibleProtocol,
-          AI_COMPATIBLE_PROTOCOLS,
-          DEFAULT_AI_CONFIG.compatibleProtocol
-        ),
+    compatibleProtocol: normalizeProtocol(provider, source.compatibleProtocol),
     reasoningEffort: resolveEffort({ provider, model }, source.reasoningEffort),
     enabled: asBoolean(source.enabled, DEFAULT_AI_CONFIG.enabled),
     modelOptions: asModelOptions(source.modelOptions),
@@ -229,8 +245,7 @@ export function mergeAiModels(config: AiConfig, fetched: Array<string | Discover
   const models = asModelOptions(fetched.map(row => (typeof row === 'string' ? row : row.id)))
   if (!models.length) return null
   const current = config.model.trim()
-  const defaultModel =
-    config.provider === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL.id : DEFAULT_AI_CONFIG.model
+  const defaultModel = defaultModelId(config.provider)
   const keepCurrent =
     current &&
     (current !== defaultModel || config.modelOptions.length > 0 || models.includes(current))

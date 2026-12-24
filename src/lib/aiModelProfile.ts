@@ -40,6 +40,30 @@ export function aiConnectionOrigin(baseUrl: string) {
   }
 }
 
+export function resolveAiTransport({
+  provider,
+  compatibleProtocol,
+}: Pick<AiConfig, 'provider' | 'compatibleProtocol'>) {
+  if (
+    provider === 'anthropic' ||
+    (provider === 'custom' && compatibleProtocol === 'anthropic-messages')
+  )
+    return { api: 'anthropic-messages', modelProvider: 'anthropic' } as const
+  if (provider === 'deepseek')
+    return { api: 'openai-completions', modelProvider: 'deepseek' } as const
+  const api = compatibleProtocol === 'responses' ? 'openai-responses' : 'openai-completions'
+  return { api, modelProvider: 'openai' } as const
+}
+
+// A pasted endpoint may belong to the previous protocol. A bare /messages can be a gateway prefix.
+export function aiGatewayBaseUrl(baseUrl: string) {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  const prefix = trimmed.endsWith('/v1/messages')
+    ? trimmed.slice(0, -'/messages'.length)
+    : trimmed.replace(/\/(chat\/completions|responses)$/, '')
+  return aiConnectionOrigin(prefix) ? prefix : trimmed
+}
+
 function lookup<A extends Api>(catalog: Record<string, Model<A>>, id: string) {
   if (Object.prototype.hasOwnProperty.call(catalog, id)) return catalog[id]
   const base = id.replace(/-\d{4}-?\d{2}-?\d{2}$/, '')
@@ -56,7 +80,7 @@ export function deepSeekModel(model: string) {
 function catalogModel(config: AiConfig): Model<Api> | undefined {
   const id = modelId(config.model)
   if (config.provider === 'deepseek') return lookup(DEEPSEEK_MODELS, id)
-  if (config.provider === 'anthropic' || id.startsWith('claude-'))
+  if (resolveAiTransport(config).modelProvider === 'anthropic' || id.startsWith('claude-'))
     return lookup(ANTHROPIC_MODELS, id)
   return id.startsWith('deepseek-') ? lookup(DEEPSEEK_MODELS, id) : lookup(OPENAI_MODELS, id)
 }

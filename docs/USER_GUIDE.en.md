@@ -162,7 +162,9 @@ The settings page has a matching "Layout library" page: save, rename, delete, pl
 
 ### 🤖 AI assistant
 
-Choose a provider and model in **Settings → AI Assistant**. For OpenAI, select the request protocol as well. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
+In **Settings → AI Assistant → Model connection**, choose an OpenAI, Anthropic Claude or DeepSeek preset, or select **Custom provider** for another compatible API. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
+
+For **Custom provider**, enter the base URL and API key from your provider. Select the protocol listed in its documentation: OpenAI Chat Completions (default), OpenAI Responses or Anthropic Messages. Choose **Fetch models** or enter a model ID manually, then select **Test connection** and **Save config**. AI organize requires a model that supports streaming and tool calls.
 
 For **DeepSeek**, check that the base URL is `https://api.deepseek.com` or a compatible gateway you trust, then enter your own API key. Keep the default `deepseek-flash`, choose **Fetch models** to select an available model such as `deepseek-v4-pro`, or enter the ID of a model that supports tool calls. Select **Save config** to start using AI organize. DeepSeek uses streaming Chat Completions automatically. Enter a new key whenever you switch providers.
 

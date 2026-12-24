@@ -12,21 +12,13 @@ fn normalize_endpoint_url(base_url: &str, endpoint_path: &str) -> Result<String,
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err("AI 接口地址必须以 http:// 或 https:// 开头。".to_string());
     }
-    if trimmed.ends_with(CHAT_COMPLETIONS_PATH) {
-        Ok(format!(
-            "{}{}",
-            trimmed.trim_end_matches(CHAT_COMPLETIONS_PATH),
-            endpoint_path
-        ))
-    } else if trimmed.ends_with(RESPONSES_PATH) {
-        Ok(format!(
-            "{}{}",
-            trimmed.trim_end_matches(RESPONSES_PATH),
-            endpoint_path
-        ))
-    } else {
-        Ok(format!("{trimmed}/{endpoint_path}"))
-    }
+    // Only replace complete path segments, never part of a custom gateway's host.
+    let prefix = [CHAT_COMPLETIONS_PATH, RESPONSES_PATH]
+        .into_iter()
+        .find_map(|path| trimmed.strip_suffix(path)?.strip_suffix('/'))
+        .filter(|prefix| prefix.contains("://"))
+        .unwrap_or(trimmed);
+    Ok(format!("{prefix}/{endpoint_path}"))
 }
 
 pub(crate) fn normalize_chat_completions_url(base_url: &str) -> Result<String, String> {
@@ -90,6 +82,21 @@ mod tests {
             normalize_chat_completions_url("https://api.openai.com/v1/").unwrap(),
             "https://api.openai.com/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn custom_gateway_names_are_not_endpoint_paths() {
+        for base in [
+            "https://responses",
+            "https://team-responses",
+            "https://gateway.example/myresponses",
+        ] {
+            assert_eq!(models_url(base, false).unwrap(), format!("{base}/models"));
+            assert_eq!(
+                normalize_responses_url(base).unwrap(),
+                format!("{base}/responses")
+            );
+        }
     }
 
     #[test]

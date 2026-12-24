@@ -62,6 +62,16 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(findSettingsSearchResults('获取模型', 'zh')[0]?.setting.id, 'ai-model')
   assert.equal(findSettingsSearchResults('deepseek', 'en')[0]?.setting.id, 'ai-provider')
   assert.equal(findSettingsSearchResults('深度求索', 'zh')[0]?.setting.id, 'ai-provider')
+  for (const query of [
+    '自定义供应商',
+    '自定义服务商',
+    '兼容接口',
+    'custom provider',
+    'compatible API',
+  ]) {
+    assert.equal(findSettingsSearchResults(query, 'zh')[0]?.setting.id, 'ai-provider')
+  }
+  assert.equal(findSettingsSearchResults('Anthropic Messages', 'en')[0]?.setting.id, 'ai-protocol')
   assert.equal(findSettingsSearchResults('隐藏密码', 'zh')[0]?.setting.id, 'hidden-icons')
   assert.equal(findSettingsSearchResults('操作日志', 'zh')[0]?.navKey, 'operationLog')
   assert.equal(findSettingsSearchResults('删除记录', 'zh')[0]?.setting.id, 'operation-log')

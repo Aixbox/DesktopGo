@@ -11,10 +11,12 @@ import { createAiOrganizeId } from '@/lib/aiOrganizeSessions'
 import { IconCategoryManager } from '@/components/settings/IconCategoryManager'
 import {
   AI_COMPATIBLE_PROTOCOLS,
+  AI_CUSTOM_PROTOCOLS,
   AI_PROVIDERS,
   AI_EFFORT_LABELS,
   DEFAULT_AI_CONFIG,
   changeAiBaseUrl,
+  changeAiProtocol,
   getAiReasoningEfforts,
   getDefaultAiBaseUrl,
   isAiConfigReady,
@@ -35,6 +37,13 @@ const PROVIDER_LABELS = {
   openai: 'OpenAI',
   anthropic: 'Anthropic Claude',
   deepseek: 'DeepSeek',
+  custom: '自定义服务商',
+}
+
+const PROTOCOL_LABELS = {
+  'chat-completions': 'OpenAI Chat Completions',
+  responses: 'OpenAI Responses',
+  'anthropic-messages': 'Anthropic Messages',
 }
 
 const CONNECTION_HINTS = {
@@ -43,6 +52,8 @@ const CONNECTION_HINTS = {
   anthropic: 'Anthropic Claude 使用 Messages 流式接口。',
   deepseek:
     '填写 DeepSeek API Key 后可直接使用 deepseek-flash，也可以获取模型或手动输入模型 ID。整理使用 Chat Completions 流式接口。',
+  custom:
+    '填写服务商提供的接口地址和 API Key，按其文档选择请求协议。AI 整理需要模型支持流式输出和工具调用。',
 }
 
 export function AiSettingsPanel() {
@@ -138,13 +149,20 @@ export function AiSettingsPanel() {
     return <p className="text-sm text-muted-foreground">{translate('加载中...')}</p>
   }
 
+  const custom = config.provider === 'custom'
+  const protocols = custom ? AI_CUSTOM_PROTOCOLS : AI_COMPATIBLE_PROTOCOLS
+  const exampleUrl =
+    config.compatibleProtocol === 'anthropic-messages'
+      ? 'https://api.example.com'
+      : 'https://api.example.com/v1'
+
   return (
     <div className="space-y-6">
       <div className="max-w-3xl space-y-2">
         <h2 className="text-lg font-semibold">{translate('AI 助手')}</h2>
         <p className="text-sm text-muted-foreground">
           {translate(
-            '选择 OpenAI、Anthropic Claude 或 DeepSeek 并保存配置。右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。'
+            '选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，或通过「自定义服务商」接入其他兼容接口。保存后，在启动台空白处右键选择「AI 整理」。'
           )}
         </p>
       </div>
@@ -152,37 +170,41 @@ export function AiSettingsPanel() {
       <CliInstallCard />
       <SettingCard
         settingId="ai-model-connection"
-        label={translate('模型接入配置')}
+        label={translate('模型接入配置（预设或自定义）')}
         desc={translate(CONNECTION_HINTS[config.provider])}
       >
         <div className="space-y-3">
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground/80">{translate('服务商')}</label>
+            <label htmlFor="ai-provider-select" className="text-xs font-medium text-foreground/80">
+              {translate('服务商')}
+            </label>
             <div data-setting-id="ai-provider-control">
               <Select
+                id="ai-provider-select"
                 value={config.provider}
                 onValueChange={value =>
                   setConfig(current => switchAiProvider(current, value as AiConfig['provider']))
                 }
                 options={AI_PROVIDERS.map(value => ({
                   value,
-                  label: PROVIDER_LABELS[value],
+                  label: translate(PROVIDER_LABELS[value]),
                 }))}
               />
             </div>
           </div>
 
           <div data-setting-id="ai-endpoint" className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground/80">
+            <label htmlFor="ai-base-url" className="text-xs font-medium text-foreground/80">
               {translate('接口地址（Base URL）')}
             </label>
             <Input
+              id="ai-base-url"
               value={config.baseUrl}
               onChange={event => {
                 const baseUrl = event.target.value
                 setConfig(current => changeAiBaseUrl(current, baseUrl))
               }}
-              placeholder={getDefaultAiBaseUrl(config.provider)}
+              placeholder={custom ? exampleUrl : getDefaultAiBaseUrl(config.provider)}
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
@@ -190,8 +212,11 @@ export function AiSettingsPanel() {
           </div>
 
           <div data-setting-id="ai-api-key" className="space-y-1.5">
-            <label className="text-xs font-medium text-foreground/80">{translate('API Key')}</label>
+            <label htmlFor="ai-key" className="text-xs font-medium text-foreground/80">
+              {translate('API Key')}
+            </label>
             <Input
+              id="ai-key"
               type="password"
               value={config.apiKey}
               onChange={e => updateField('apiKey', e.target.value)}
@@ -202,22 +227,25 @@ export function AiSettingsPanel() {
             />
           </div>
 
-          {config.provider === 'openai' ? (
+          {custom || config.provider === 'openai' ? (
             <div data-setting-id="ai-protocol" className="space-y-1.5">
-              <label className="text-xs font-medium text-foreground/80">
-                {translate('OpenAI 请求协议')}
+              <label
+                htmlFor="ai-protocol-select"
+                className="text-xs font-medium text-foreground/80"
+              >
+                {translate('请求协议')}
               </label>
               <Select
+                id="ai-protocol-select"
                 value={config.compatibleProtocol}
                 onValueChange={value =>
-                  updateField('compatibleProtocol', value as AiConfig['compatibleProtocol'])
+                  setConfig(current =>
+                    changeAiProtocol(current, value as AiConfig['compatibleProtocol'])
+                  )
                 }
-                options={AI_COMPATIBLE_PROTOCOLS.map(value => ({
+                options={protocols.map(value => ({
                   value,
-                  label:
-                    value === 'responses'
-                      ? 'Responses API (Streaming)'
-                      : 'Chat Completions (Streaming)',
+                  label: PROTOCOL_LABELS[value],
                 }))}
               />
             </div>

@@ -140,7 +140,9 @@ DesktopGo 使用统一图标库管理用户主动导入的应用、文件和文�
 
 ### 🤖 AI 助手
 
-在“设置 → AI 助手”选择服务商和模型，使用 OpenAI 时还可选择请求协议。内置工具不需要安装 CLI。可为当前模型填写上下文窗口和最大输出，留空时依次使用服务商上报值、内置模型目录和保守估算。兼容网关的实际限制可能小于模型目录的标称值。
+在“设置 → AI 助手 → 模型接入配置”选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，也可以选择**自定义服务商**接入其他兼容接口。内置工具不需要安装 CLI。可为当前模型填写上下文窗口和最大输出，留空时依次使用服务商上报值、内置模型目录和保守估算。兼容网关的实际限制可能小于模型目录的标称值。
+
+使用**自定义服务商**时，填写服务商提供的 Base URL 和 API Key，按其文档选择 OpenAI Chat Completions（默认）、OpenAI Responses 或 Anthropic Messages。点击“获取模型”或手动输入模型 ID，再点击“测试连接”和“保存配置”。AI 整理需要模型支持流式输出和工具调用。
 
 使用 **DeepSeek** 时，确认接口地址为 `https://api.deepseek.com` 或你信任的兼容网关，再填写自己的 API Key。可直接使用默认的 `deepseek-flash`，点击“获取模型”选择 `deepseek-v4-pro` 等可用模型，或手动输入支持工具调用的模型 ID。点击“保存配置”后即可使用 AI 整理。DeepSeek 自动使用流式 Chat Completions；切换服务商后需重新填写密钥。
 

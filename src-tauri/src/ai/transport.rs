@@ -122,6 +122,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_gateway_streams_use_the_selected_protocol_and_authentication() {
+        for (api, suffix) in [
+            ("openai-completions", "chat/completions"),
+            ("openai-responses", "responses"),
+            ("anthropic-messages", "messages"),
+        ] {
+            let input = PiRequest {
+                api: api.into(),
+                base_url: "https://gateway.example/api/v1".into(),
+                api_key: "mock".into(),
+                body: "{}".into(),
+                anthropic_beta: None,
+            };
+            let request = input.build().unwrap().build().unwrap();
+            assert_eq!(
+                request.url().as_str(),
+                format!("https://gateway.example/api/v1/{suffix}")
+            );
+            assert_eq!(request.headers()["accept"], "text/event-stream");
+            if api == "anthropic-messages" {
+                assert_eq!(request.headers()["x-api-key"], "mock");
+                assert_eq!(request.headers()["anthropic-version"], "2023-06-01");
+                assert!(!request.headers().contains_key("authorization"));
+            } else {
+                assert_eq!(request.headers()["authorization"], "Bearer mock");
+                assert!(!request.headers().contains_key("x-api-key"));
+            }
+        }
+    }
+
+    #[test]
     fn deepseek_stream_uses_chat_completions_and_bearer_auth() {
         let input: PiRequest = serde_json::from_value(serde_json::json!({
             "api": "openai-completions",
