@@ -161,7 +161,9 @@ The settings page has a matching "Layout library" page: save, rename, delete, pl
 
 ### 🤖 AI assistant
 
-Configure a provider, protocol and model in Settings. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
+Choose a provider and model in **Settings → AI Assistant**. For OpenAI, select the request protocol as well. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
+
+For **DeepSeek**, check that the base URL is `https://api.deepseek.com` or a compatible gateway you trust, then enter your own API key. Keep the default `deepseek-flash`, choose **Fetch models** to select an available model such as `deepseek-v4-pro`, or enter the ID of a model that supports tool calls. Select **Save config** to start using AI organize. DeepSeek uses streaming Chat Completions automatically. Enter a new key whenever you switch providers.
 
 The AI button in the top-right corner of the launchpad is highlighted with a dot while chat is open. Click it to return to chat. Ask the assistant to move a specific icon, edit a folder or change the Dock. Each new plan is selected and previewed automatically. Dragging icons in the preview, editing groups and using layout shortcuts update the selected draft in the conversation. Choose **Apply layout** to update the live layout.
 

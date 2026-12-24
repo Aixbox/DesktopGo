@@ -276,7 +276,7 @@ export async function executePiAgent(run: AgentRun) {
     return {
       ...result,
       content: content || '已生成整理草稿。',
-      contextMessages: captureTurnContext(guard.agent.state.messages),
+      contextMessages: captureTurnContext(guard.agent.state.messages, run.model),
       run_id: runId,
       usage: guard.usage,
       warning,

@@ -1,9 +1,22 @@
-import type { Message, TextContent, ToolCall } from '@earendil-works/pi-ai'
+import type {
+  Api,
+  AssistantMessage,
+  Message,
+  Model,
+  TextContent,
+  ToolCall,
+} from '@earendil-works/pi-ai'
 import type { AiOrganizeMessage } from './aiOrganizeSessions'
+import { aiConnectionOrigin } from './aiModelProfile'
 
-/** Only replayable text and complete tool exchanges belong in model history. */
+interface AssistantContext {
+  role: 'assistant'
+  content: (TextContent | ToolCall)[]
+  deepSeekReasoning?: { origin: string; model: string; text: string }
+}
+
 export type AiContextMessage =
-  | { role: 'assistant'; content: (TextContent | ToolCall)[] }
+  | AssistantContext
   | {
       role: 'toolResult'
       toolCallId: string
@@ -32,6 +45,13 @@ function readAssistant(blocks: unknown[], pending: Map<string, string>) {
   return content
 }
 
+function readReasoning(value: unknown): AssistantContext['deepSeekReasoning'] {
+  if (!value || typeof value !== 'object') return
+  const { origin, model, text } = value as Record<string, unknown>
+  if (typeof origin !== 'string' || aiConnectionOrigin(origin) !== origin) return
+  if (typeof model === 'string' && typeof text === 'string') return { origin, model, text }
+}
+
 // Apply the same whitelist to Pi messages and saved JSON. In particular, tool
 // details, transport metadata and signatures are not part of the saved payload.
 export function normalizeTurnContext(value: unknown): AiContextMessage[] | undefined {
@@ -44,7 +64,10 @@ export function normalizeTurnContext(value: unknown): AiContextMessage[] | undef
       if (pending.size) return
       const content = readAssistant(message.content, pending)
       if (!content?.length) return
-      messages.push({ role: 'assistant', content })
+      const assistant: AssistantContext = { role: 'assistant', content }
+      const replay = readReasoning(message.deepSeekReasoning)
+      if (replay) assistant.deepSeekReasoning = replay
+      messages.push(assistant)
       continue
     }
     const { toolCallId, toolName, isError } = message
@@ -66,13 +89,47 @@ export function normalizeTurnContext(value: unknown): AiContextMessage[] | undef
     return messages
 }
 
-export function captureTurnContext(messages: Message[]) {
+export function captureTurnContext(messages: Message[], model?: Model<Api>) {
   let start = messages.length - 1
   while (start >= 0 && messages[start].role !== 'user') start--
   const turn = messages.slice(start + 1)
-  // Plain answers are already stored on the chat message.
-  if (!turn.some(message => message.role === 'toolResult')) return
-  return normalizeTurnContext(turn)
+  const origin = model?.provider === 'deepseek' && aiConnectionOrigin(model.baseUrl)
+  if (!origin && !turn.some(message => message.role === 'toolResult')) return
+  const saved = normalizeTurnContext(turn)
+  if (!origin || !saved) return saved
+  // With tools declared, DeepSeek requires reasoning_content even on the final
+  // answer. Display traces can be truncated, so retain the original field here.
+  for (const [index, item] of saved.entries()) {
+    const message = turn[index]
+    if (item.role !== 'assistant' || message.role !== 'assistant') continue
+    const text = message.content
+      .flatMap(block =>
+        block.type === 'thinking' && block.thinkingSignature === 'reasoning_content'
+          ? [block.thinking]
+          : []
+      )
+      .join('\n')
+    if (text) item.deepSeekReasoning = { origin, model: message.model, text }
+  }
+  if (saved.some(item => item.role === 'toolResult' || item.deepSeekReasoning)) return saved
+}
+
+export function replayAssistantContent(
+  message: AssistantContext,
+  model: Model<Api>
+): AssistantMessage['content'] {
+  const replay = message.deepSeekReasoning
+  if (
+    !replay ||
+    model.provider !== 'deepseek' ||
+    replay.model !== model.id ||
+    replay.origin !== aiConnectionOrigin(model.baseUrl)
+  )
+    return message.content
+  return [
+    { type: 'thinking', thinking: replay.text, thinkingSignature: 'reasoning_content' },
+    ...message.content,
+  ]
 }
 
 /** Older sessions only have display records. Replay the pairs that survived. */

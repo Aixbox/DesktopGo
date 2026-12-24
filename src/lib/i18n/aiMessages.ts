@@ -198,6 +198,26 @@ export const EN_AI_MESSAGES: Record<string, string> = {
     'Start from the current preview and keep my manual edits. Inspect the grid, correct obvious grouping mistakes and shorten long folder names. Adjust only affected areas to bring related items together and align edges. Compare spacing and last rows with the original plan and create a new preview.',
   '正在生成新的整理方案…': 'Generating a new organization plan…',
   模型配置: 'Model settings',
+  '选择 OpenAI、Anthropic Claude 或 DeepSeek 并保存配置。右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。':
+    'Choose OpenAI, Anthropic Claude or DeepSeek and save your settings. Right-click an empty area of the launchpad and choose "AI organize" to group icons by purpose.',
+  模型接入配置: 'Model connection',
+  '填写 OpenAI 官方地址或兼容网关地址，按服务商支持的协议选择 Responses API 或 Chat Completions。':
+    'Enter the official OpenAI URL or a compatible gateway URL. Select Responses API or Chat Completions according to your provider.',
+  'Anthropic Claude 使用 Messages 流式接口。': 'Anthropic Claude uses the streaming Messages API.',
+  '填写 DeepSeek API Key 后可直接使用 deepseek-flash，也可以获取模型或手动输入模型 ID。整理使用 Chat Completions 流式接口。':
+    'Enter your DeepSeek API key to use deepseek-flash, fetch available models or enter a model ID. AI organize uses streaming Chat Completions.',
+  服务商: 'Provider',
+  'OpenAI 请求协议': 'OpenAI request protocol',
+  思考程度: 'Reasoning effort',
+  不启用: 'Off',
+  低: 'Low',
+  中: 'Medium',
+  高: 'High',
+  最高: 'Max',
+  '仅在模型支持思考能力时启用；接口不支持会返回明确错误。':
+    'Enable only for models that support reasoning. Unsupported APIs return an explicit error.',
+  '接口地址（Base URL）': 'Endpoint (Base URL)',
+  模型名称: 'Model name',
   获取模型: 'Fetch models',
   '获取中…': 'Fetching…',
   添加模型: 'Add model',

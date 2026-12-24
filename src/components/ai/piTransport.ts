@@ -2,7 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StreamFn } from '@earendil-works/pi-agent-core'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { AiConfig } from '../../lib/aiConfigStore'
-import { resolveModelProfile } from '../../lib/aiModelProfile'
+import { deepSeekModel, resolveModelProfile } from '../../lib/aiModelProfile'
 
 type Chunk =
   | { kind: 'head'; status: number; mime: string; headers?: Record<string, string> }
@@ -71,20 +71,29 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
 
 export function piConnection(config: AiConfig, transport?: typeof fetch) {
   const profile = resolveModelProfile(config)
+  const deepSeek = config.provider === 'deepseek' ? deepSeekModel(config.model) : undefined
   const api =
     config.provider === 'anthropic'
       ? 'anthropic-messages'
-      : config.compatibleProtocol === 'responses'
+      : !deepSeek && config.compatibleProtocol === 'responses'
         ? 'openai-responses'
         : 'openai-completions'
   const model: Model<Api> = {
     api,
-    provider: 'desktopgo',
+    provider: deepSeek?.provider ?? 'desktopgo',
     id: config.model.trim(),
     name: config.model.trim(),
     baseUrl: config.baseUrl.trim().replace(/\/(chat\/completions|responses|v1\/messages)\/?$/, ''),
     input: ['text'],
-    reasoning: profile.reasoning ?? config.reasoningEffort !== 'none',
+    reasoning: deepSeek?.reasoning ?? profile.reasoning ?? config.reasoningEffort !== 'none',
+    thinkingLevelMap: deepSeek?.thinkingLevelMap,
+    // Strict tool schemas are beta-only. DeepSeek manages prefix caching itself.
+    compat: deepSeek && {
+      ...deepSeek.compat,
+      supportsStrictMode: false,
+      supportsLongCacheRetention: false,
+      promptCacheKeyMode: 'disabled',
+    },
     // Required by Pi's Model type. DesktopGo tracks token counts only.
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: profile.contextWindow,

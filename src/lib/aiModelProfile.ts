@@ -29,17 +29,36 @@ export function cleanLimits(input: unknown): Record<string, ModelLimits> {
   )
 }
 
-function catalogModel(config: AiConfig): Model<Api> | undefined {
-  const id = config.model.trim().split('/').pop() ?? ''
-  const catalog: Record<string, Model<Api>> = config.provider === 'anthropic' ||
-  id.startsWith('claude-')
-    ? ANTHROPIC_MODELS
-    : id.startsWith('deepseek-')
-      ? DEEPSEEK_MODELS
-      : OPENAI_MODELS
-  const exact = Object.prototype.hasOwnProperty.call(catalog, id) ? catalog[id] : undefined
+export const DEFAULT_DEEPSEEK_MODEL = DEEPSEEK_MODELS['deepseek-flash']
+
+export function aiConnectionOrigin(baseUrl: string) {
+  try {
+    const url = new URL(baseUrl)
+    if (url.protocol === 'https:' || url.protocol === 'http:') return url.origin
+  } catch {
+    // A partially edited URL has no trusted origin yet.
+  }
+}
+
+function lookup<A extends Api>(catalog: Record<string, Model<A>>, id: string) {
+  if (Object.prototype.hasOwnProperty.call(catalog, id)) return catalog[id]
   const base = id.replace(/-\d{4}-?\d{2}-?\d{2}$/, '')
-  return exact ?? (Object.prototype.hasOwnProperty.call(catalog, base) ? catalog[base] : undefined)
+  return Object.prototype.hasOwnProperty.call(catalog, base) ? catalog[base] : undefined
+}
+
+const modelId = (model: string) => model.trim().split('/').pop() ?? ''
+
+// Gateway aliases need DeepSeek's wire format even when their limits are unknown.
+export function deepSeekModel(model: string) {
+  return lookup(DEEPSEEK_MODELS, modelId(model)) ?? DEFAULT_DEEPSEEK_MODEL
+}
+
+function catalogModel(config: AiConfig): Model<Api> | undefined {
+  const id = modelId(config.model)
+  if (config.provider === 'deepseek') return lookup(DEEPSEEK_MODELS, id)
+  if (config.provider === 'anthropic' || id.startsWith('claude-'))
+    return lookup(ANTHROPIC_MODELS, id)
+  return id.startsWith('deepseek-') ? lookup(DEEPSEEK_MODELS, id) : lookup(OPENAI_MODELS, id)
 }
 
 export function resolveModelProfile(config: AiConfig) {

@@ -389,7 +389,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         fallbackId: 'ai-provider-control',
         label: '模型接入配置',
         englishLabel: 'Model connection',
-        keywords: ['OpenAI', 'Anthropic', 'Claude', '模型'],
+        keywords: ['OpenAI', 'Anthropic', 'Claude', 'DeepSeek', '深度求索', '模型'],
       },
       {
         id: 'ai-endpoint',
@@ -419,7 +419,17 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'ai-model',
         label: '模型名称',
         englishLabel: 'Model name',
-        keywords: ['GPT', 'Claude', '模型 id', '获取模型', '切换模型', '添加模型', 'fetch models'],
+        keywords: [
+          'GPT',
+          'Claude',
+          'deepseek-flash',
+          'deepseek-v4-pro',
+          '模型 id',
+          '获取模型',
+          '切换模型',
+          '添加模型',
+          'fetch models',
+        ],
       },
       {
         id: 'ai-custom-prompt',

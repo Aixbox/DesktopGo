@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@/components/ui/toast'
 import { translate } from '@/lib/i18n'
-import { loadAiConfig, saveAiConfig, watchAiConfig, type AiConfig } from '@/lib/aiConfigStore'
+import {
+  loadAiConfig,
+  saveAiConfig,
+  watchAiConfig,
+  withAiReasoning,
+  type AiConfig,
+} from '@/lib/aiConfigStore'
 
 // 加载 AI 配置供输入框展示；切换模型/思考等级时合并补丁并持久化，下一次请求即生效。
 export function useAiOrganizeConfig(open: boolean) {
@@ -35,7 +41,7 @@ export function useAiOrganizeConfig(open: boolean) {
   const updateAiConfig = useCallback(
     async (patch: Partial<AiConfig>) => {
       const current = aiConfigRef.current ?? (await loadAiConfig())
-      const next: AiConfig = { ...current, ...patch }
+      const next = withAiReasoning({ ...current, ...patch })
       aiConfigRef.current = next
       setAiConfig(next)
       try {
