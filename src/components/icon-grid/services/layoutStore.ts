@@ -27,7 +27,7 @@ import type {
 import { makeFolderId, SCROLL_GROUP_ICONS } from '../model'
 import type { DesktopIcon } from '../../../types'
 import { buildIconSelectionKey } from '../../../lib/iconKey'
-import { recordAutoLayoutSnapshot } from '../../layout-library/layoutLibrary'
+import { flushBackupHistory, recordAutoLayoutSnapshot } from '../../layout-library/layoutLibrary'
 
 export const LAYOUT_KEY = 'desktopgo.launchpad.layout.v1'
 export const SCROLL_LAYOUT_KEY = 'desktopgo.launchpad.layout.scroll.v1'
@@ -618,6 +618,12 @@ const lastWrittenPayloadByKey = new Map<string, string>()
 const lastWrittenContentByKey = new Map<string, string>()
 const lastRevisionByKey = new Map<string, number>()
 const writeQueueByKey = new Map<string, Promise<void>>()
+
+export async function flushBackupLayouts() {
+  await Promise.all(writeQueueByKey.values())
+  if (writeDiagnosticsByKey.size || writeQueueByKey.size) throw new Error('Layout not saved')
+  await flushBackupHistory()
+}
 const movedOutIconIds = new Set<string>()
 
 const rememberSuccessfulLayout = (key: string, serialized: string, layout?: PersistedLayout) => {

@@ -80,7 +80,7 @@ fn derivative(path: &Path, side: u32) -> PathBuf {
     name.into()
 }
 
-pub(super) fn remove_derivatives(path: &Path) {
+pub(crate) fn remove_derivatives(path: &Path) {
     for side in SIZES {
         let _ = fs::remove_file(derivative(path, side));
     }

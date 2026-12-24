@@ -7,6 +7,8 @@ import { translate } from '@/lib/i18n'
 import type { LaunchpadPreview, LayoutRequest } from '../ai/organizeService'
 import type { PersistedLayout } from '../icon-grid/model'
 
+type MainRequest = LayoutRequest | { id: string; action: 'flushBackup' }
+
 type ActivePreview = LaunchpadPreview & {
   id: string
   key: string
@@ -89,10 +91,20 @@ export function useLayoutRequests(
     const focus = main.onFocusChanged(({ payload: focused }) => {
       if (!focused && !editing()) flushEdit()
     })
-    const unlisten = main.listen<LayoutRequest>('desktopgo:layout-request', async event => {
+    const unlisten = main.listen<MainRequest>('desktopgo:layout-request', async event => {
       const request = event.payload
       const reply = (output: unknown, error?: string) =>
         invoke('complete_layout_request', { id: request.id, output, error })
+      if (request.action === 'flushBackup') {
+        if (busy.current || editing() || current.current) return reply(null, 'busy')
+        try {
+          const { flushBackupLayouts } = await import('../icon-grid/services/layoutStore')
+          await flushBackupLayouts()
+          return reply(true)
+        } catch {
+          return reply(null, 'flush')
+        }
+      }
       if (request.action === 'previewStatus')
         return reply({
           id: current.current?.id ?? null,

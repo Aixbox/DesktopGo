@@ -74,6 +74,11 @@ test('settings search returns localized labels, owning pages, and stable targets
   assert.equal(findSettingsSearchResults('Anthropic Messages', 'en')[0]?.setting.id, 'ai-protocol')
   assert.equal(findSettingsSearchResults('隐藏密码', 'zh')[0]?.setting.id, 'hidden-icons')
   assert.equal(findSettingsSearchResults('操作日志', 'zh')[0]?.navKey, 'operationLog')
+  assert.equal(findSettingsSearchResults('创建完整备份', 'zh')[0]?.navKey, 'backup')
+  assert.equal(
+    findSettingsSearchResults('restore from backup', 'en')[0]?.setting.id,
+    'backup-restore'
+  )
   assert.equal(findSettingsSearchResults('删除记录', 'zh')[0]?.setting.id, 'operation-log')
   assert.equal(findSettingsSearchResults('recycle bin', 'en')[0]?.navKey, 'operationLog')
 
@@ -98,6 +103,7 @@ test('settings search returns localized labels, owning pages, and stable targets
     './CliInstallCard.tsx',
     './LayoutLibraryPanel.tsx',
     './OperationLogPanel.tsx',
+    './BackupPanel.tsx',
     './UpdatePanel.tsx',
     './AboutPanel.tsx',
   ]

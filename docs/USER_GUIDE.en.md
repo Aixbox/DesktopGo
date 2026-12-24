@@ -285,6 +285,14 @@ Applying a layout does not happen here: go back to the launchpad, right-click "L
 - Open the GitHub repository, releases, and issues
 - Copy diagnostic information for bug reports
 
+### Backup and restore
+
+1. Before updating a version with this feature, open **Settings → Backup and restore → Create full backup**. Choose a password of at least 10 characters, save outside the installation and import folders, and wait for verification. Keep the password separate from the `.dgobak` file. There is no password recovery.
+2. After updating, select **Restore from backup**. Enter the password, select a file and check its version, date and counts. The release edition also reads manual 1.0.9 ZIPs. They are unencrypted: only use a trusted ZIP and set a new password for the safety backup. You can cancel before confirmation without changing your data.
+3. **Restore and restart** first backs up your current profile with that password. DesktopGo restarts and replaces settings, icons, layouts, history, search data, AI keys, conversations and knowledge. The result shows the safety backup location; you can import it again. Icon IDs, folders, Dock, slots and coordinates for both grids are preserved. Different screen or grid sizes may still trigger layout adjustments.
+
+Imported files go into a separate local `Imported Files/Restored-…` folder. Existing files remain in place. Future imports use the default folder. Backups include that default folder and managed items identifiable from icon sources, folder settings or move records in custom locations. Save unidentified files separately if old records were cleared. Ordinary external files and shortcut targets remain references. Avoid changes during backup and leave space for staging and a safety copy. Release, test and development profiles are separate.
+
 ## 💾 6. Data Storage
 
 DesktopGo follows a local-first design.

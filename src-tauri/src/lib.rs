@@ -3,6 +3,7 @@ mod ai;
 mod app_state;
 #[cfg(windows)]
 mod autostart;
+mod backup;
 mod cli;
 mod commands;
 mod console_exit;
@@ -111,6 +112,8 @@ fn setup_app(app: &mut tauri::App, storage_id: &str) -> Result<(), Box<dyn std::
     register_devtools_hotkey(app.handle());
 
     storage_profile::initialize(app.handle(), storage_id)?;
+    backup::initialize(app.handle())
+        .map_err(|_| "DesktopGo restore recovery failed; restart to retry")?;
     launchpad_shortcut::initialize(app.handle());
     tray::initialize_language(app.handle());
     #[cfg(windows)]
@@ -150,6 +153,9 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 hidden_icons::revoke(window.app_handle(), window.label());
+                if window.label() == "settings" {
+                    backup::release_preview(window.app_handle());
+                }
             }
         })
         .manage(launchpad_shortcut::LaunchpadShortcutState::default())
@@ -231,6 +237,11 @@ fn with_core_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<taur
 )]
 fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder.invoke_handler(tauri::generate_handler![
+        backup::backup_create,
+        backup::backup_preview,
+        backup::backup_cancel,
+        backup::backup_restore,
+        backup::backup_notice,
         cli::cli_status,
         layout_bridge::complete_layout_request,
         layout_bridge::ai_layout_request,
@@ -391,7 +402,10 @@ pub fn run() {
     let app = build_app();
 
     app.run(|app_handle, event| match event {
-        RunEvent::Ready => startup::on_event_loop_ready(app_handle),
+        RunEvent::Ready => {
+            startup::on_event_loop_ready(app_handle);
+            backup::show_result(app_handle);
+        }
         RunEvent::ExitRequested {
             code: None, api, ..
         } if app_handle
