@@ -51,15 +51,16 @@ Default values on first launch:
 
 Notes:
 
-- 💡 The main window hides automatically when it loses focus. This is expected behavior.
+- 💡 When **Keep window open** is off, the regular launchpad hides automatically when it loses focus.
 
 ## 🧭 2. Quick Start
 
 ### ⌨️ Open and Close
 
-- Press `Ctrl+Space` to open the launchpad.
+- Press `Ctrl+Space` to open the launchpad. If it is minimized or behind another window, the shortcut brings it to the front.
+- Press the same shortcut again while the launchpad is in front. It minimizes to the taskbar when **Keep window open** is on and hides when it is off. Desktop tiles stay pinned to the desktop.
+- Tap `Ctrl` twice quickly to open standalone search. Double-tap it again to close search, even with a query or results on screen. The next time you open it, the empty input is focused. Custom shortcuts work the same way.
 - Press `Esc` to close the search panel, clear the current search, or close the launchpad when search is idle.
-- The launchpad hides automatically when it loses focus.
 - You can also reopen it from the system tray icon.
 
 ### 🖼️ Icon Library

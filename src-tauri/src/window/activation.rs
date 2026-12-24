@@ -7,6 +7,68 @@ use tauri::{AppHandle, Manager};
 
 use crate::MainWindowState;
 
+#[derive(Debug, PartialEq)]
+enum ShortcutAction {
+    Show,
+    Minimize,
+    Hide,
+}
+
+fn shortcut_action(
+    state: &MainWindowState,
+    visible: bool,
+    minimized: bool,
+    foreground: bool,
+) -> ShortcutAction {
+    if !visible
+        || minimized
+        || !foreground
+        || !ready_to_show(state)
+        || super::main_window_desktop_tile_enabled(state)
+    {
+        ShortcutAction::Show
+    } else if super::main_window_persistent_enabled(state) {
+        ShortcutAction::Minimize
+    } else {
+        ShortcutAction::Hide
+    }
+}
+
+// Only a completed global shortcut toggles. A quick third press must not be
+// coalesced by the debounce for ordinary requests to show the launchpad.
+pub(crate) fn toggle_launchpad_shortcut(app: &AppHandle) {
+    #[cfg(windows)]
+    if crate::windows_drag_out::is_active() || crate::shell_context_menu::main_menu_active() {
+        return;
+    }
+    let state = app.state::<MainWindowState>();
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(windows)]
+        if matches!(window.is_enabled(), Ok(false)) {
+            return;
+        }
+        let action = shortcut_action(
+            &state,
+            window.is_visible().unwrap_or(false),
+            window.is_minimized().unwrap_or(true),
+            super::main_window_is_foreground(&window),
+        );
+        if action != ShortcutAction::Show {
+            state.pending_show.store(false, Ordering::SeqCst);
+            if action == ShortcutAction::Minimize {
+                super::clear_main_window_blur_guard(&state);
+                if let Err(error) = window.minimize() {
+                    log::warn!("Failed to minimize launchpad: {error}");
+                }
+            } else {
+                super::hide_main_window(app);
+            }
+            return;
+        }
+    }
+    queue_main_window_show(app);
+}
+
 pub(crate) fn request_main_window_show(app: &AppHandle) {
     let state = app.state::<MainWindowState>();
     if let Ok(mut last) = state.last_show_request.lock() {
@@ -16,7 +78,13 @@ pub(crate) fn request_main_window_show(app: &AppHandle) {
         }
         *last = Some(now);
     }
-    state.pending_show.store(true, Ordering::SeqCst);
+    queue_main_window_show(app);
+}
+
+fn queue_main_window_show(app: &AppHandle) {
+    app.state::<MainWindowState>()
+        .pending_show
+        .store(true, Ordering::SeqCst);
     warm_main_window(app);
     let handle = app.clone();
     if let Err(error) = app.run_on_main_thread(move || flush_main_window_show(&handle)) {
@@ -81,14 +149,14 @@ pub(crate) fn flush_main_window_show(app: &AppHandle) {
     }
 }
 
+fn ready_to_show(state: &MainWindowState) -> bool {
+    !state.warming.load(Ordering::SeqCst)
+        && !state.desktop_tile_transitioning.load(Ordering::SeqCst)
+        && state.ready.load(Ordering::SeqCst)
+}
+
 fn take_ready_show(state: &MainWindowState) -> bool {
-    if state.warming.load(Ordering::SeqCst)
-        || state.desktop_tile_transitioning.load(Ordering::SeqCst)
-        || !state.ready.load(Ordering::SeqCst)
-    {
-        return false;
-    }
-    state.pending_show.swap(false, Ordering::SeqCst)
+    ready_to_show(state) && state.pending_show.swap(false, Ordering::SeqCst)
 }
 
 #[cfg(test)]
@@ -98,6 +166,45 @@ mod tests {
         main_window_blur_guard_active, set_main_window_blur_guard, yield_launchpad_focus_to_search,
         MAIN_WINDOW_BLUR_GUARD_MS,
     };
+
+    #[test]
+    fn shortcut_restores_a_hidden_minimized_or_covered_launchpad_before_minimizing_again() {
+        use ShortcutAction::*;
+        let state = MainWindowState::default();
+        state.ready.store(true, Ordering::SeqCst);
+        state
+            .window_persistent_enabled
+            .store(true, Ordering::SeqCst);
+        assert_eq!(shortcut_action(&state, false, false, false), Show);
+        assert_eq!(shortcut_action(&state, true, false, true), Minimize);
+        // Win32 can still report a minimized window as visible and even foreground.
+        assert_eq!(shortcut_action(&state, true, true, true), Show);
+        assert_eq!(shortcut_action(&state, true, false, false), Show);
+        assert_eq!(shortcut_action(&state, true, false, true), Minimize);
+
+        state
+            .window_persistent_enabled
+            .store(false, Ordering::SeqCst);
+        assert_eq!(shortcut_action(&state, true, false, true), Hide);
+        assert_eq!(shortcut_action(&state, false, false, false), Show);
+    }
+
+    #[test]
+    fn shortcut_cannot_dismiss_a_starting_rebuilding_or_pinned_window() {
+        let state = MainWindowState::default();
+        let action = || shortcut_action(&state, true, false, true);
+        assert_eq!(action(), ShortcutAction::Show);
+        state.ready.store(true, Ordering::SeqCst);
+        for flag in [
+            &state.warming,
+            &state.desktop_tile_transitioning,
+            &state.desktop_tile_enabled,
+        ] {
+            flag.store(true, Ordering::SeqCst);
+            assert_eq!(action(), ShortcutAction::Show);
+            flag.store(false, Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn search_supersedes_startup_and_queued_focus_retries_but_keeps_desktop_tiles() {

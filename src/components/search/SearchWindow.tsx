@@ -27,34 +27,44 @@ export default function SearchWindow() {
   const closing = useRef(false)
   useEffect(() => {
     let disposed = false
-    let unlisten: (() => void) | undefined
+    const listeners: (() => void)[] = []
     const open = async () => {
-      if (disposed || !(await invoke<boolean>('take_search_window_request'))) return
       if (disposed) return
+      const requested = await invoke<number | null>('take_search_window_request')
+      if (disposed || requested === null || requested <= generation.current) return
+      generation.current = requested
       closing.current = false
-      setSession(++generation.current)
+      setSession(requested)
     }
-    void getCurrentWindow()
-      .listen('search:open', () => {
+    const initialize = async () => {
+      const current = getCurrentWindow()
+      // Subscribe before claiming: a shortcut can cancel a reveal while its IPC is in flight.
+      const stopClosed = await current.listen<number>('search:closed', ({ payload }) => {
+        if (disposed || payload < generation.current) return
+        generation.current = payload
+        closing.current = true
+        setSession(null)
+      })
+      if (disposed) return stopClosed()
+      listeners.push(stopClosed)
+      const stopOpen = await current.listen('search:open', () => {
         void open().catch(error => console.error('Failed to open search:', error))
       })
-      .then(stop => {
-        if (disposed) return stop()
-        unlisten = stop
-        return open()
-      })
-      .catch(error => console.error('Failed to initialize search window:', error))
+      if (disposed) return stopOpen()
+      listeners.push(stopOpen)
+      await open()
+    }
+    void initialize().catch(error => console.error('Failed to initialize search window:', error))
     return () => {
       disposed = true
-      unlisten?.()
+      listeners.forEach(stop => stop())
     }
   }, [])
 
   function dismiss() {
     if (generation.current !== session || closing.current) return
     closing.current = true
-    void getCurrentWindow()
-      .hide()
+    void invoke('hide_search_window', { session })
       .then(() => setSession(current => (current === session ? null : current)))
       .catch(error => {
         if (generation.current === session) closing.current = false
@@ -62,10 +72,12 @@ export default function SearchWindow() {
       })
   }
 
-  return session === null ? null : <SearchSession key={session} dismiss={dismiss} />
+  return session === null ? null : (
+    <SearchSession key={session} session={session} dismiss={dismiss} />
+  )
 }
 
-function SearchSession({ dismiss }: { dismiss: () => void }) {
+function SearchSession({ session, dismiss }: { session: number; dismiss: () => void }) {
   const { t } = useI18n()
   const input = useRef<HTMLInputElement>(null)
   const results = useSearchWindowResults(dismiss)
@@ -77,7 +89,7 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
   const checkFocus = useStableSearchEvent(async (restoreInput: boolean) => {
     if (!shown.current || menuOpen.current) return
     try {
-      const active = await invoke<boolean>('check_search_window_focus', { restoreInput })
+      const active = await invoke<boolean>('check_search_window_focus', { session, restoreInput })
       if (!shown.current || menuOpen.current) return
       if (!active) dismiss()
       else if (restoreInput) input.current?.focus({ preventScroll: true })
@@ -119,15 +131,16 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
     let unlisten: (() => void) | undefined
     let deactivated = false
     void getCurrentWindow()
-      .listen('search:deactivated', () => {
+      .listen<number>('search:deactivated', ({ payload }) => {
+        if (disposed || payload !== session) return
         deactivated = true
         checkFocus(false)
       })
       .then(async stop => {
         if (disposed) return stop()
         unlisten = stop
-        await invoke('show_search_window')
-        if (disposed) return
+        const revealed = await invoke<boolean>('show_search_window', { session })
+        if (disposed || !revealed) return
         shown.current = true
         if (deactivated) checkFocus(true)
         else input.current?.focus({ preventScroll: true })
@@ -138,15 +151,15 @@ function SearchSession({ dismiss }: { dismiss: () => void }) {
       shown.current = false
       unlisten?.()
     }
-  }, [checkFocus])
+  }, [checkFocus, session])
 
   useEffect(() => {
     if (wasExpanded.current === expanded) return
     wasExpanded.current = expanded
-    void invoke('set_search_window_expanded', { expanded }).catch(error =>
+    void invoke('set_search_window_expanded', { session, expanded }).catch(error =>
       console.error('Failed to resize search:', error)
     )
-  }, [expanded])
+  }, [expanded, session])
 
   function handleKey(event: KeyboardEvent<HTMLElement>) {
     if (menuOpen.current || event.nativeEvent.isComposing || event.keyCode === 229) return

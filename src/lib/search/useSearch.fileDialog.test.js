@@ -5,6 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as folders from './bestMatchFolders.ts'
+import * as scheduling from './rangeScheduling.ts'
 import * as cache from './resultCache.ts'
 import * as state from './searchState.ts'
 
@@ -17,7 +18,7 @@ function load(name, modules) {
   runInNewContext(compiled.outputText, {
     exports,
     require: key => modules[key],
-    window: { setTimeout: callback => setImmediate(callback) },
+    window: { setTimeout: callback => setImmediate(callback), clearTimeout: clearImmediate },
   })
   return exports
 }
@@ -63,6 +64,7 @@ function harness(fileDialog) {
       addSearchHistoryEntry: async () => calls.push('history'),
     },
     './priority': { buildSearchPriorityRules: () => [] },
+    './rangeScheduling': scheduling,
     './relevance': { rankSearchPageItems: items => ({ items, highPriorityItems: [] }) },
     './resultCache': cache,
     './searchState': state,
@@ -75,7 +77,10 @@ function harness(fileDialog) {
     effects.length = 0
     return useSearch({ fileDialog })
   }
-  const runEffects = () => effects.forEach(effect => effect())
+  const runEffects = () => {
+    const cleanups = effects.map(effect => effect())
+    return () => cleanups.forEach(cleanup => cleanup?.())
+  }
   render()
   runEffects()
   return { calls, render, runEffects }
@@ -104,4 +109,23 @@ test('launcher still uses its remembered filter on initial load and reload', asy
   await render().reloadSettings()
   assert.equal(render().filter, 'folders')
   assert.equal(calls.filter(call => call === 'lastFilter').length, 2)
+})
+
+test('unmounting standalone search cancels queued requests for more results', async () => {
+  const { calls, render, runEffects } = harness(false)
+  await settle()
+  render().setKeyword('report')
+  const session = render()
+  const unmount = runEffects()
+  await settle()
+  assert.ok(calls.some(call => call.includes('report')))
+  calls.length = 0
+  const page = session.settings.maxResultsPerPage
+  session.requestRange(page, page)
+  await settle()
+  assert.equal(calls.length, 1)
+  session.requestRange(2 * page, 2 * page)
+  unmount()
+  await settle()
+  assert.equal(calls.length, 1)
 })

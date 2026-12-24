@@ -63,9 +63,6 @@ function createMocks() {
         if (events.get(name) === handler) events.delete(name)
       }
     },
-    async hide() {
-      calls.push('hide search')
-    },
   }
   const search = {
     keyword: '',
@@ -135,23 +132,40 @@ async function mountWindow({
   showMenu = () => null,
   checkFocus = () => true,
   onShow,
+  onClaim,
+  onHide,
   pending = true,
 } = {}) {
   const { currentWindow, events, calls, search, matches } = createMocks()
   const { react, renderSession, effects } = createRenderer()
+  let session = pending ? 1 : 0
+  let open = pending
   const modules = {
     react,
     '@tauri-apps/api/core': {
       invoke: async (name, args) => {
         if (name === 'take_search_window_request') {
-          const requested = pending
+          if (!pending) return null
           pending = false
+          const requested = session
+          await onClaim?.(requested)
           return requested
         }
         if (name === 'show_shell_context_menu') return showMenu(args)
+        if (name.endsWith('_search_window') || name.includes('search_window_')) {
+          assert.equal(args.session, session)
+        }
+        if (name === 'hide_search_window') {
+          calls.push('hide search')
+          open = false
+          return onHide?.()
+        }
         if (name === 'check_search_window_focus') return checkFocus(args.restoreInput)
         calls.push([name, args?.path ?? args?.expanded])
-        if (name === 'show_search_window') await onShow?.(events)
+        if (name === 'show_search_window') {
+          await onShow?.(events)
+          return open && args.session === session
+        }
       },
     },
     '@tauri-apps/api/window': { getCurrentWindow: () => currentWindow },
@@ -192,6 +206,7 @@ async function mountWindow({
     return {
       input,
       bar: find(tree, 'div'),
+      results: find(tree, 'section'),
       files: find(tree, 'files'),
       matches: find(tree, 'matches'),
       key: (key, options) =>
@@ -207,8 +222,14 @@ async function mountWindow({
   assert.equal(render().input, undefined)
   await settle()
   async function shortcut() {
-    pending = true
-    events.get('search:open')()
+    open = !open
+    pending = open
+    if (open) {
+      session++
+      events.get('search:open')()
+    } else {
+      events.get('search:closed')({ payload: session })
+    }
     await settle()
   }
   return { calls, search, events, render, matches, shortcut }
@@ -238,7 +259,7 @@ test('warmup stays hidden, then the very first empty search dismisses on outside
   assert.equal(render().input.value, '')
   await settle()
   assert.deepEqual(calls.splice(0), [['show_search_window', undefined], 'focus'])
-  events.get('search:deactivated')()
+  events.get('search:deactivated')({ payload: 1 })
   await settle()
   assert.equal(render().input, undefined)
   assert.deepEqual(calls, ['hide search'])
@@ -290,12 +311,87 @@ test('shortcut reopen focuses a new session, Escape hides only the search window
   assert.deepEqual(calls, [['show_search_window', undefined], 'focus'])
 })
 
-test('pressing the shortcut while visible resets the query and restores focus', async () => {
-  const { render, shortcut, calls } = await mount()
+test('the shortcut unmounts empty or expanded search and only a new gesture reopens it', async () => {
+  for (const keyword of ['', 'editor']) {
+    const { render, shortcut, calls, events } = await mountWindow({
+      checkFocus: () => assert.fail('closing search must not depend on foreground focus'),
+    })
+    render().input.onChange({ target: { value: keyword } })
+    assert.equal(Boolean(render().results), Boolean(keyword))
+    await settle()
+    calls.length = 0
+    await shortcut()
+    assert.equal(render().input, undefined)
+    assert.equal(events.has('search:deactivated'), false)
+    events.get('search:open')() // Late wakeup for the same shortcut.
+    await settle()
+    assert.equal(render().input, undefined)
+    assert.deepEqual(calls, [])
+    await shortcut()
+    assert.equal(render().input.value, '')
+    await settle()
+    assert.deepEqual(calls, [['show_search_window', undefined], 'focus'])
+  }
+})
+
+test('cancelled startup claims and late close or blur notifications cannot replace a new query', async () => {
+  const claim = Promise.withResolvers()
+  const { render, calls, events, shortcut } = await mountWindow({
+    onClaim: session => (session === 1 ? claim.promise : undefined),
+    checkFocus: () => false,
+  })
+  await shortcut()
+  assert.equal(render().input, undefined)
+  await shortcut()
+  render().input.onChange({ target: { value: 'new query' } })
+  render()
+  await settle()
+  assert.deepEqual(calls.splice(0), [
+    ['set_search_window_expanded', true],
+    ['show_search_window', undefined],
+    'focus',
+  ])
+  claim.resolve()
+  events.get('search:closed')({ payload: 1 })
+  events.get('search:deactivated')({ payload: 1 })
+  await settle()
+  assert.equal(render().input.value, 'new query')
+  assert.deepEqual(calls, [])
+})
+
+test('late show and hide completions cannot focus or unmount a newer session', async () => {
+  const show = Promise.withResolvers()
+  const hide = Promise.withResolvers()
+  let first = true
+  const { render, calls, shortcut } = await mountWindow({
+    onShow: () => (first ? show.promise : undefined),
+    onHide: () => hide.promise,
+  })
+  render()
+  await settle()
+  assert.deepEqual(calls.splice(0), [['show_search_window', undefined]])
+  first = false
+  await shortcut()
+  assert.equal(render().input, undefined)
+  await shortcut()
+  render()
+  await settle()
+  render().key('Escape')
   await shortcut()
   assert.equal(render().input.value, '')
   await settle()
-  assert.deepEqual(calls, [['show_search_window', undefined], 'focus'])
+  assert.deepEqual(calls.splice(0), [
+    ['show_search_window', undefined],
+    'focus',
+    'hide search',
+    ['show_search_window', undefined],
+    'focus',
+  ])
+  show.resolve()
+  hide.resolve()
+  await settle()
+  assert.equal(render().input.value, '')
+  assert.deepEqual(calls, [])
 })
 
 test('a transient deactivation during initial show is checked after activation completes', async () => {
@@ -308,7 +404,7 @@ test('a transient deactivation during initial show is checked after activation c
       return activated
     },
     events => {
-      events.get('search:deactivated')()
+      events.get('search:deactivated')({ payload: 1 })
       activated = true
     }
   )
@@ -325,7 +421,7 @@ test('only confirmed window deactivation dismisses each search state once and re
     if (status === 'empty') search.totalResults = search.loadedCount = 0
     const { input } = render()
     calls.length = 0
-    const deactivate = events.get('search:deactivated')
+    const deactivate = () => events.get('search:deactivated')({ payload: 1 })
     deactivate()
     await settle()
     assert.equal(render().input.value, input.value)
@@ -357,7 +453,7 @@ test('deactivation during a native menu waits for cancellation and never refocus
     )
     const { files, key } = render()
     const request = files.onContextMenu({ clientX: 10, clientY: 50 }, files.getItemAt(1))
-    events.get('search:deactivated')()
+    events.get('search:deactivated')({ payload: 1 })
     key('Escape')
     await settle()
     assert.deepEqual(checks, [])
@@ -380,8 +476,10 @@ test('old focus checks and menu completions cannot dismiss or refocus a reopened
       () => focus.promise
     )
     const { files } = render()
-    events.get('search:deactivated')()
+    events.get('search:deactivated')({ payload: 1 })
     const request = files.onContextMenu({ clientX: 10, clientY: 50 }, files.getItemAt(1))
+    await shortcut()
+    assert.equal(render().input, undefined)
     await shortcut()
     render().input.onChange({ target: { value: 'editor' } })
     render()

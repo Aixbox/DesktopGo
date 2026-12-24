@@ -25,27 +25,59 @@ pub(crate) struct SearchWindowState {
     build: Mutex<()>,
 }
 
+#[derive(Default)]
+struct OpenRequest {
+    session: u32,
+    phase: Reveal,
+}
+
 #[derive(Default, PartialEq)]
-enum OpenRequest {
+enum Reveal {
     #[default]
     Idle,
     Pending,
     Claimed,
 }
 
+#[derive(Debug, PartialEq)]
+enum ShortcutAction {
+    Open,
+    Close(u32),
+}
+
 impl OpenRequest {
-    fn claim(&mut self) -> bool {
-        if *self != Self::Pending {
+    fn toggle(&mut self, visible: bool) -> ShortcutAction {
+        // A second gesture can precede either the page's claim or its show IPC.
+        if visible || self.phase != Reveal::Idle {
+            self.phase = Reveal::Idle;
+            return ShortcutAction::Close(self.session);
+        }
+        self.session += 1;
+        self.phase = Reveal::Pending;
+        ShortcutAction::Open
+    }
+
+    fn claim(&mut self) -> Option<u32> {
+        if self.phase != Reveal::Pending {
+            return None;
+        }
+        self.phase = Reveal::Claimed;
+        Some(self.session)
+    }
+
+    fn dismiss(&mut self, session: u32) -> bool {
+        if self.session != session {
             return false;
         }
-        *self = Self::Claimed;
+        self.phase = Reveal::Idle;
         true
     }
 
-    fn consume(&mut self) -> bool {
+    fn consume(&mut self, session: Option<u32>) -> bool {
         // An older cached page calls show directly, including on first load.
         // Only a real shortcut can grant a reveal, and it is valid just once.
-        std::mem::take(self) != Self::Idle
+        session.is_none_or(|id| id == self.session)
+            && std::mem::take(&mut self.phase) != Reveal::Idle
     }
 }
 
@@ -57,20 +89,42 @@ impl SearchWindowState {
     }
 }
 
-// Shortcut dispatch already runs on a worker, outside both native callbacks.
-pub(crate) fn request_search_window(app: &AppHandle) {
+// Run on the window thread, alongside the synchronous reveal command. The
+// topmost search can be visible without ever owning the Windows foreground.
+pub(crate) fn toggle_search_window(app: &AppHandle) {
     let state = app.state::<SearchWindowState>();
-    *state.request() = OpenRequest::Pending;
-    if let Err(error) = prepare(app) {
-        log::error!("Failed to open DesktopGo search: {error}");
+    let window = app.get_webview_window(LABEL);
+    let visible = window
+        .as_ref()
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    let action = state.request().toggle(visible);
+    let Some(window) = window else {
+        if action == ShortcutAction::Open {
+            warm(app);
+        }
+        return;
+    };
+    let result = match action {
+        ShortcutAction::Open => window.emit_to(LABEL, "search:open", ()),
+        ShortcutAction::Close(session) => window
+            .hide()
+            .and_then(|()| window.emit_to(LABEL, "search:closed", session)),
+    };
+    if let Err(error) = result {
+        if action == ShortcutAction::Open {
+            state.request().phase = Reveal::Idle;
+        }
+        log::error!("Failed to toggle DesktopGo search: {error}");
     }
 }
 
 pub(crate) fn warm(app: &AppHandle) {
+    let session = app.state::<SearchWindowState>().request().session;
     let app = app.clone();
     // Building a WebView inside the main event loop can block it.
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(error) = prepare(&app) {
+            app.state::<SearchWindowState>().request().dismiss(session);
             log::error!("Failed to prepare DesktopGo search: {error}");
         }
     });
@@ -83,8 +137,11 @@ pub(crate) fn warm(app: &AppHandle) {
 pub(crate) fn take_search_window_request(
     window: WebviewWindow,
     state: tauri::State<'_, SearchWindowState>,
-) -> bool {
-    window.label() == LABEL && state.request().claim()
+) -> Option<u32> {
+    if window.label() != LABEL {
+        return None;
+    }
+    state.request().claim()
 }
 
 fn prepare(app: &AppHandle) -> tauri::Result<()> {
@@ -95,7 +152,7 @@ fn prepare(app: &AppHandle) -> tauri::Result<()> {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     if let Some(window) = app.get_webview_window(LABEL) {
-        if *state.request() == OpenRequest::Pending {
+        if state.request().phase == Reveal::Pending {
             window.emit_to(LABEL, "search:open", ())?;
         }
         return Ok(());
@@ -126,7 +183,8 @@ fn prepare(app: &AppHandle) -> tauri::Result<()> {
         let app = app.clone();
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Focused(false)) {
-                let _ = app.emit_to(LABEL, DEACTIVATED, ());
+                let session = app.state::<SearchWindowState>().request().session;
+                let _ = app.emit_to(LABEL, DEACTIVATED, session);
             }
         });
     }
@@ -184,8 +242,13 @@ fn place(window: &WebviewWindow, placement: Placement) -> Result<(), String> {
 #[tauri::command]
 pub(crate) fn set_search_window_expanded(
     window: WebviewWindow,
+    state: tauri::State<'_, SearchWindowState>,
+    session: Option<u32>,
     expanded: bool,
 ) -> Result<(), String> {
+    if session.is_some_and(|id| id != state.request().session) {
+        return Ok(());
+    }
     let placement = if expanded {
         Placement::Expand
     } else {
@@ -199,17 +262,18 @@ pub(crate) fn set_search_window_expanded(
 pub(crate) fn show_search_window(
     window: WebviewWindow,
     state: tauri::State<'_, SearchWindowState>,
-) -> Result<(), String> {
+    session: Option<u32>,
+) -> Result<bool, String> {
     if window.label() != LABEL {
         return Err("Expected the standalone search window".into());
     }
-    if !state.request().consume() {
+    if !state.request().consume(session) {
         log::debug!("Ignored search reveal without a shortcut request");
-        return Ok(());
+        return Ok(false);
     }
     place(&window, Placement::Show)?;
     #[cfg(windows)]
-    activation::watch(&window)?;
+    activation::watch(&window, session.unwrap_or_default())?;
     window.show().map_err(|error| error.to_string())?;
     super::yield_launchpad_focus_to_search(&window.state::<crate::MainWindowState>());
     activate_webview_window(&window)?;
@@ -219,7 +283,24 @@ pub(crate) fn show_search_window(
     window
         .as_ref()
         .set_focus()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub(crate) fn hide_search_window(
+    window: WebviewWindow,
+    state: tauri::State<'_, SearchWindowState>,
+    session: u32,
+) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Expected the standalone search window".into());
+    }
+    // A delayed Escape, focus check or menu completion belongs to its own session.
+    if state.request().dismiss(session) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 // WebView2 can lose focus to a child control and then miss the next top-level deactivation.
@@ -239,11 +320,11 @@ mod activation {
         static OWNER: RefCell<Option<AppHandle>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn watch(window: &WebviewWindow) -> Result<(), String> {
+    pub(super) fn watch(window: &WebviewWindow, session: u32) -> Result<(), String> {
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
         pending_focus::stop(hwnd);
         // The same procedure and ID update the existing subclass on a shortcut reopen.
-        if !unsafe { SetWindowSubclass(hwnd, Some(on_message), 1, 0) }.as_bool() {
+        if !unsafe { SetWindowSubclass(hwnd, Some(on_message), 1, session as usize) }.as_bool() {
             return Err("Failed to watch search window activation".into());
         }
         OWNER.replace(Some(window.app_handle().clone()));
@@ -256,7 +337,7 @@ mod activation {
         wparam: WPARAM,
         lparam: LPARAM,
         id: usize,
-        _: usize,
+        session: usize,
     ) -> LRESULT {
         let deactivated = match message {
             WM_ACTIVATE if wparam.0 as u16 as u32 == WA_INACTIVE => true,
@@ -276,7 +357,7 @@ mod activation {
         if deactivated {
             pending_focus::stop(hwnd);
             if let Some(app) = OWNER.with_borrow(Clone::clone) {
-                let _ = app.emit_to(LABEL, DEACTIVATED, ());
+                let _ = app.emit_to(LABEL, DEACTIVATED, session);
             }
         }
         DefSubclassProc(hwnd, message, wparam, lparam)
@@ -313,10 +394,15 @@ pub(crate) fn active(window: &WebviewWindow) -> bool {
 #[tauri::command]
 pub(crate) fn check_search_window_focus(
     window: WebviewWindow,
+    state: tauri::State<'_, SearchWindowState>,
+    session: Option<u32>,
     restore_input: bool,
 ) -> Result<bool, String> {
     if window.label() != LABEL {
         return Err("Expected the standalone search window".into());
+    }
+    if session.is_some_and(|id| id != state.request().session) {
+        return Ok(false);
     }
     #[cfg(windows)]
     return activation::check(&window, restore_input);
@@ -334,22 +420,65 @@ mod tests {
     #[test]
     fn loading_or_reloading_a_search_page_never_grants_a_reveal() {
         let mut request = OpenRequest::default();
-        assert!(!request.claim());
-        assert!(!request.consume()); // A cached page may call show without claiming.
+        assert_eq!(request.claim(), None);
+        assert!(!request.consume(None)); // A cached page may call show without claiming.
 
-        request = OpenRequest::Pending;
-        assert!(request.claim());
-        assert!(!request.claim());
-        assert!(request.consume());
-        assert!(!request.consume());
-        assert!(!request.claim());
+        assert_eq!(request.toggle(false), ShortcutAction::Open);
+        let session = request.claim().unwrap();
+        assert_eq!(request.claim(), None);
+        assert!(request.consume(Some(session)));
+        assert!(!request.consume(Some(session)));
+        assert_eq!(request.claim(), None);
     }
 
     #[test]
     fn direct_show_requires_a_fresh_shortcut_each_time() {
-        let mut request = OpenRequest::Pending;
-        assert!(request.consume());
-        assert!(!request.consume());
+        let mut request = OpenRequest::default();
+        request.toggle(false);
+        assert!(request.consume(None));
+        assert!(!request.consume(None));
+    }
+
+    #[test]
+    fn second_shortcut_cancels_a_cold_open_before_or_after_claim() {
+        for claimed in [false, true] {
+            let mut request = OpenRequest::default();
+            assert_eq!(request.toggle(false), ShortcutAction::Open);
+            let first = request.session;
+            if claimed {
+                assert_eq!(request.claim(), Some(first));
+            }
+            assert_eq!(request.toggle(false), ShortcutAction::Close(first));
+            assert_eq!(request.claim(), None);
+            assert!(!request.consume(Some(first)));
+            assert!(!request.consume(None));
+        }
+    }
+
+    #[test]
+    fn visible_search_closes_without_foreground_and_old_callbacks_cannot_affect_reopening() {
+        let mut request = OpenRequest::default();
+        assert_eq!(request.toggle(false), ShortcutAction::Open);
+        let first = request.claim().unwrap();
+        assert!(request.consume(Some(first)));
+        assert_eq!(request.toggle(true), ShortcutAction::Close(first));
+        assert_eq!(request.claim(), None);
+        assert_eq!(request.toggle(false), ShortcutAction::Open);
+        let next = request.claim().unwrap();
+        assert_ne!(first, next);
+        assert!(!request.consume(Some(first)));
+        assert!(!request.dismiss(first));
+        assert!(request.consume(Some(next)));
+    }
+
+    #[test]
+    fn dismiss_before_the_page_is_ready_revokes_its_reveal() {
+        let mut request = OpenRequest::default();
+        request.toggle(false);
+        let session = request.claim().unwrap();
+        assert!(request.dismiss(session));
+        assert!(!request.consume(Some(session)));
+        assert_eq!(request.toggle(false), ShortcutAction::Open);
     }
 
     fn assert_placements(

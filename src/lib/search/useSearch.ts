@@ -622,13 +622,17 @@ export function useSearch({
   }, [fileDialog])
 
   useEffect(() => {
-    if (enabled) return
-    requestSeqRef.current += 1
-    activeQueryRef.current = null
-    clearFlushTimer()
-    requestedOffsetsRef.current.clear()
-    rangeRequestTokenRef.current += 1
-    rangeRequestRef.current = null
+    if (!enabled) return
+    // Standalone search unmounts on dismissal instead of rendering with enabled=false.
+    const offsets = requestedOffsetsRef.current
+    return () => {
+      requestSeqRef.current += 1
+      activeQueryRef.current = null
+      clearFlushTimer()
+      offsets.clear()
+      rangeRequestTokenRef.current += 1
+      rangeRequestRef.current = null
+    }
   }, [clearFlushTimer, enabled])
 
   useEffect(() => {

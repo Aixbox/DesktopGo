@@ -1,7 +1,7 @@
 use crate::{
     edition::{Edition, DOUBLE_CTRL},
-    request_main_window_show, storage_profile,
-    window::search::request_search_window,
+    storage_profile,
+    window::{search::toggle_search_window, toggle_launchpad_shortcut},
 };
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -118,12 +118,17 @@ trait ShortcutBackend {
 
 // Both the plugin callback and the double-Ctrl message pump must return without
 // waiting on registration. Dispatch only the binding that survived setup/update.
-fn queue_shortcut(app: &AppHandle, target: Target, key: String, show: fn(&AppHandle)) {
+fn queue_shortcut(app: &AppHandle, target: Target, key: String, toggle: fn(&AppHandle)) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<LaunchpadShortcutState>();
-        if state.lock().status(target).active.as_deref() == Some(&key) {
-            show(&app);
+        if state.lock().status(target).active.as_deref() != Some(&key) {
+            return;
+        }
+        // Read visibility and act in one turn, serialized with native show/hide and focus retries.
+        let handle = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || toggle(&handle)) {
+            log::warn!("Failed to queue {target:?} shortcut: {error}");
         }
     });
 }
@@ -137,11 +142,11 @@ impl ShortcutBackend for AppHandle {
         self.global_shortcut()
             .on_shortcut(key, move |app, shortcut, event| {
                 // 插件持有注册表锁时执行回调，离开回调后再读取换键结果，避免锁顺序反转。
-                let queue = |show| queue_shortcut(app, target, shortcut.to_string(), show);
+                let queue = |toggle| queue_shortcut(app, target, shortcut.to_string(), toggle);
                 target.dispatch(
                     event,
-                    || queue(request_main_window_show),
-                    || queue(request_search_window),
+                    || queue(toggle_launchpad_shortcut),
+                    || queue(toggle_search_window),
                 );
             })
             .map_err(|error| {

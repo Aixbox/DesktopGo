@@ -328,6 +328,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         take_launchpad_shortcut_notice,
         window::search::take_search_window_request,
         window::search::show_search_window,
+        window::search::hide_search_window,
         window::search::check_search_window_focus,
         window::search::set_search_window_expanded,
         update_launchpad_shortcut,

@@ -1,6 +1,6 @@
 //! RegisterHotKey only accepts chords. A double Ctrl is two *completed* taps;
 //! waiting for the second release keeps Ctrl+C, Ctrl+V, etc. working normally.
-use super::{queue_shortcut, request_search_window, Target, DOUBLE_CTRL};
+use super::{queue_shortcut, toggle_search_window, Target, DOUBLE_CTRL};
 use std::cell::Cell;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::sync::{
@@ -33,7 +33,7 @@ use windows::Win32::{
 
 const TAP_MS: u32 = 300;
 const DOUBLE_TAP_MS: u32 = 400;
-const SHOW_SEARCH: u32 = WM_APP + 1;
+const TOGGLE_SEARCH: u32 = WM_APP + 1;
 
 #[derive(Default, Clone, Copy)]
 struct Gesture {
@@ -119,7 +119,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         ) && !event.flags.contains(LLKHF_INJECTED)
             && !blocked();
         if taps.update(standalone_ctrl, event.flags.contains(LLKHF_UP), event.time) {
-            let _ = PostThreadMessageW(GetCurrentThreadId(), SHOW_SEARCH, WPARAM(0), LPARAM(0));
+            let _ = PostThreadMessageW(GetCurrentThreadId(), TOGGLE_SEARCH, WPARAM(0), LPARAM(0));
         }
         TAPS.set(taps);
     }
@@ -162,12 +162,12 @@ fn listen(app: AppHandle, ready: mpsc::SyncSender<u32>) {
     };
     if ready.send(unsafe { GetCurrentThreadId() }).is_ok() {
         while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-            if message.message == SHOW_SEARCH {
+            if message.message == TOGGLE_SEARCH {
                 queue_shortcut(
                     &app,
                     Target::Search,
                     DOUBLE_CTRL.into(),
-                    request_search_window,
+                    toggle_search_window,
                 );
             }
         }
@@ -244,6 +244,13 @@ mod tests {
         assert!(tap(&mut gesture, 1020));
         assert!(!tap(&mut gesture, u32::MAX - 100));
         assert!(tap(&mut gesture, 40));
+    }
+
+    #[test]
+    fn consecutive_pairs_fire_once_each_without_a_cooldown_or_overlapping_taps() {
+        let mut gesture = Gesture::default();
+        let releases = [0, 80, 160, 240, 320, 400].map(|start| tap(&mut gesture, start));
+        assert_eq!(releases, [false, true, false, true, false, true]);
     }
 
     #[test]
