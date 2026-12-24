@@ -173,6 +173,21 @@ fn manifest(archive: &mut ZipArchive<File>) -> Result<Manual> {
     Ok(m)
 }
 
+// A DesktopGo project archive may itself have a manifest.json. Only recognize
+// a manual export by its typed manifest plus the required business entries.
+pub(super) fn is_backup(file: File) -> bool {
+    let Ok(mut archive) = open(file) else {
+        return false;
+    };
+    let Ok(manual) = manifest(&mut archive) else {
+        return false;
+    };
+    [SETTINGS, DB, CATALOGS[0]].iter().all(|name| {
+        manual.files.get(*name).is_some_and(|hash| valid_hash(hash))
+            && archive.by_name(name).is_ok_and(|entry| entry.is_file())
+    })
+}
+
 fn unpack(archive: &mut ZipArchive<File>, stage: &Path, m: &mut Manual) -> Result<Vec<Item>> {
     let mut files = Vec::new();
     let mut names = Names::default();

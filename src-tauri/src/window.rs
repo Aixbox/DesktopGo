@@ -629,7 +629,9 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) -> Result<(), String>
     if let Err(error) = crate::window_icon::refresh(&settings_window) {
         eprintln!("Warning: Failed to refresh settings window icon before showing: {error}");
     }
-    let _ = settings_window.show();
+    settings_window
+        .show()
+        .map_err(|error| format!("Failed to show settings window: {error}"))?;
     #[cfg(windows)]
     {
         if let Err(error) = settings_window.set_skip_taskbar(true) {

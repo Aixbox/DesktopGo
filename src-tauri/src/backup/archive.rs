@@ -41,7 +41,7 @@ fn write(output: &File, stage: &Path, manifest: &Manifest, pass: &SecretString) 
     Ok(())
 }
 
-fn decrypt(mut file: File, pass: &SecretString) -> Result<impl Read> {
+fn encrypted_stream(mut file: File) -> Result<Decryptor<impl Read>> {
     // Bound age's header parser to our single scrypt stanza before key derivation.
     let mut prefix = [0; 512];
     file.read_exact(&mut prefix)?;
@@ -51,7 +51,25 @@ fn decrypt(mut file: File, pass: &SecretString) -> Result<impl Read> {
         return Err(Error::Invalid);
     }
     let input = BufReader::new(io::Cursor::new(prefix).chain(file));
-    let decryptor = Decryptor::new_buffered(input).map_err(|_| Error::Invalid)?;
+    Decryptor::new_buffered(input).map_err(|_| Error::Invalid)
+}
+
+// A regular file with a backup-looking name is still user data. Inspect only
+// supported formats and never ask for, or attempt to guess, another password.
+pub(super) fn existing_backup(path: &Path) -> Result<bool> {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("dgobak") => {
+            Ok(encrypted_stream(File::open(path)?).is_ok_and(|stream| stream.is_scrypt()))
+        }
+        Some(ext) if ext.eq_ignore_ascii_case("zip") => {
+            Ok(super::legacy::is_backup(File::open(path)?))
+        }
+        _ => Ok(false),
+    }
+}
+
+fn decrypt(file: File, pass: &SecretString) -> Result<impl Read> {
+    let decryptor = encrypted_stream(file)?;
     let mut identity = scrypt::Identity::new(pass.clone());
     identity.set_max_work_factor(17);
     decryptor
@@ -105,7 +123,7 @@ pub(super) fn read(
     Ok(manifest)
 }
 
-pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result<Summary> {
+pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result<SavedBackup> {
     use crate::imported_files::relative_to;
     safe(output)?;
     let parent = output.parent().ok_or(Error::UnsafePath)?;
@@ -149,5 +167,8 @@ pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result
     write(tmp.as_file(), stage.path(), &manifest, pass)?;
     read(File::open(tmp.path())?, &root.profile, pass, None)?;
     tmp.persist(output).map_err(|_| Error::Io)?;
-    Ok(summary)
+    Ok(SavedBackup {
+        path: crate::imported_files::display_path(output),
+        summary,
+    })
 }

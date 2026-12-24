@@ -402,10 +402,7 @@ pub fn run() {
     let app = build_app();
 
     app.run(|app_handle, event| match event {
-        RunEvent::Ready => {
-            startup::on_event_loop_ready(app_handle);
-            backup::show_result(app_handle);
-        }
+        RunEvent::Ready => startup::on_event_loop_ready(app_handle),
         RunEvent::ExitRequested {
             code: None, api, ..
         } if app_handle

@@ -67,11 +67,12 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 
 test('invalid passwords, native save cancellation, retry and backup success', async () => {
   let attempts = 0
+  const path = String.raw`D:\我的备份\升级前.dgobak`
   const { render, submit } = await harness(async command => {
     if (command === 'backup_notice') return null
     assert.equal(command, 'backup_create')
     attempts++
-    return attempts === 1 ? null : { files: 11 }
+    return attempts === 1 ? null : { path, summary: { files: 11 } }
   })
   render().open('create')
   submit('short')
@@ -87,7 +88,8 @@ test('invalid passwords, native save cancellation, retry and backup success', as
   render().open('create')
   submit()
   await settle()
-  assert.equal(render().result.created.files, 11)
+  assert.equal(render().result.created.path, path)
+  assert.equal(render().result.created.summary.files, 11)
 })
 
 test('wrong password is actionable; preview never applies without confirmation and double clicks are ignored', async () => {

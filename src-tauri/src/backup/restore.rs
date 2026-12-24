@@ -35,7 +35,7 @@ struct Journal {
     id: Uuid,
     changes: Vec<Change>,
 }
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Notice {
     pub success: bool,

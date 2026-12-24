@@ -1,4 +1,7 @@
 export const backupMessages = {
+  '保存位置：{path}': 'Saved to: {path}',
+  '导入项目本身是备份文件，无法重复打包。请先将它移出导入项目。':
+    'An imported item is itself a backup and cannot be included. Move it out of the imported items first.',
   备份与恢复: 'Backup and restore',
   创建完整备份: 'Create full backup',
   从备份恢复: 'Restore from backup',

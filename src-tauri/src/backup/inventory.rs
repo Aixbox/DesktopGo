@@ -1,6 +1,6 @@
 //! Only enumerate DesktopGo-owned trees. A custom import location is not a tree
 //! we own: collect individual source entries, never shortcut targets or siblings.
-use super::{database, model::*};
+use super::{archive, database, model::*};
 use crate::{icons::IconSnapshot, imported_files::relative_to};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -19,6 +19,9 @@ fn collect(items: &mut Inventory, path: &Path, name: &str) -> Result<()> {
     let dir = meta.is_dir();
     if !dir && !meta.is_file() {
         return Err(Error::UnsafePath);
+    }
+    if !dir && name.starts_with("Imported/") && archive::existing_backup(path)? {
+        return Ok(());
     }
     validate_name(name, dir)?;
     if items.len() >= MAX_ENTRIES {
@@ -41,10 +44,7 @@ fn collect(items: &mut Inventory, path: &Path, name: &str) -> Result<()> {
                 .into_string()
                 .map_err(|_| Error::UnsafePath)?;
             let lower = part.to_lowercase();
-            if (name.starts_with("Local/icons") && lower.contains(".dgo-preview-"))
-                || lower.ends_with(".dgobak")
-                || (lower.contains("desktopgo") && lower.ends_with(".zip"))
-            {
+            if name.starts_with("Local/icons") && lower.contains(".dgo-preview-") {
                 continue;
             }
             collect(items, &child.path(), &format!("{name}/{part}"))?;
@@ -192,7 +192,13 @@ fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>)> {
             .ok_or(Error::UnsafePath)?;
         let idx = imports.len();
         imports.push(parent.into());
-        collect(&mut items, &path, &format!("Imported/{idx}/{name}"))?;
+        let rel = format!("Imported/{idx}/{name}");
+        collect(&mut items, &path, &rel)?;
+        // A directly managed custom item cannot silently become an external
+        // reference just because the file itself is a previous backup.
+        if !items.contains_key(&rel) {
+            return Err(Error::ManagedBackup);
+        }
     }
     Ok((items, imports))
 }

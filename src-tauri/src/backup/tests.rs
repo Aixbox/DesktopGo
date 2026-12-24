@@ -129,7 +129,8 @@ fn encrypted_roundtrip_relocates_while_retaining_layout_and_safety_copy() {
         "PRAGMA journal_mode=WAL; INSERT INTO kv_store(key,value) VALUES('live','wal');",
     )
     .unwrap();
-    let summary = archive::create(&source.root, &file, &pass()).unwrap();
+    let saved = archive::create(&source.root, &file, &pass()).unwrap();
+    let summary = saved.summary;
     assert_eq!(
         (summary.icons, summary.imported_files, summary.history),
         (3, 3, 1)
@@ -431,4 +432,75 @@ fn failed_install_reverts_an_already_replaced_database() {
     assert!(!notice.success);
     assert_eq!(dest.get(DB), old);
     assert_eq!(dest.value(SETTINGS)["keep"], 123);
+}
+
+#[test]
+fn backup_filter_preserves_personal_archives_and_directories_and_reports_save_path() {
+    let f = Fixture::new();
+    let imports = &f.root.imports;
+    let dir = imports.join("DesktopGo 作品.zip");
+    fs::create_dir_all(dir.join("旧版.dgobak/空白")).unwrap();
+    fs::write(dir.join("旧版.dgobak/笔记.txt"), "personal").unwrap();
+    fs::write(dir.join("课程.dgobak"), b"not a backup").unwrap();
+    let personal = imports.join("DesktopGo 项目.ZIP");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&personal).unwrap());
+    zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(br#"{"product":"DesktopGo","release":"1.0.9"}"#)
+        .unwrap();
+    zip.finish().unwrap();
+    let output = f._dir.path().join("完整备份.dgobak");
+    let saved = archive::create(&f.root, &output, &pass()).unwrap();
+    let response = serde_json::to_value(&saved).unwrap();
+    assert_eq!(response["path"], json!(output));
+    assert!(!response.to_string().contains("synthetic test only"));
+    assert_eq!(response["summary"]["importedFiles"], 6);
+    let (preview, _) = prepare(&f.root, &output, pass()).unwrap();
+    let stage = preview.stage.path().join("Imported/0");
+    assert_eq!(
+        fs::read(stage.join("DesktopGo 项目.ZIP")).unwrap(),
+        fs::read(personal).unwrap()
+    );
+    let restored = stage.join("DesktopGo 作品.zip");
+    assert!(restored.join("旧版.dgobak/空白").is_dir());
+    assert_eq!(
+        fs::read(restored.join("旧版.dgobak/笔记.txt")).unwrap(),
+        b"personal"
+    );
+    assert_eq!(
+        fs::read(restored.join("课程.dgobak")).unwrap(),
+        b"not a backup"
+    );
+    drop(preview);
+    fs::copy(&output, imports.join("既有.dgobak")).unwrap();
+    fs::copy(manual(&f, false), imports.join("历史数据.zip")).unwrap();
+    let second = tempfile::tempdir().unwrap();
+    inventory::capture(&f.root, second.path()).unwrap();
+    let collected = second.path().join("Imported/0");
+    assert!(!collected.join("既有.dgobak").exists());
+    assert!(!collected.join("历史数据.zip").exists());
+    assert!(collected.join("DesktopGo 项目.ZIP").is_file());
+}
+
+#[test]
+fn a_managed_backup_or_output_inside_imports_cannot_report_full_success() {
+    let f = Fixture::new();
+    let inside = f.root.imports.join("out.dgobak");
+    assert!(matches!(
+        archive::create(&f.root, &inside, &pass()),
+        Err(Error::UnsafePath)
+    ));
+    assert!(!inside.exists());
+    let backup = f.custom.join("previous.zip");
+    fs::copy(manual(&f, false), &backup).unwrap();
+    let mut snapshot = f.value(CATALOGS[0]);
+    snapshot["icons"][1]["drag_out_source"] = json!(backup);
+    f.put(CATALOGS[0], snapshot.to_string());
+    let path = f._dir.path().join("old.dgobak");
+    fs::write(&path, b"keep existing").unwrap();
+    assert!(matches!(
+        archive::create(&f.root, &path, &pass()),
+        Err(Error::ManagedBackup)
+    ));
+    assert_eq!(fs::read(path).unwrap(), b"keep existing");
 }

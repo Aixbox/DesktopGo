@@ -46,6 +46,7 @@ pub(crate) enum Error {
     Corrupt,
     Database,
     Missing,
+    ManagedBackup,
     Changed,
     Space,
     Io,
@@ -130,6 +131,12 @@ pub(crate) struct Summary {
     pub bytes: u64,
     pub history: u64,
     pub external: usize,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedBackup {
+    pub path: String,
+    pub summary: Summary,
 }
 
 pub(super) fn safe(path: &Path) -> Result<()> {

@@ -66,7 +66,10 @@ export function BackupPanel() {
       {result && 'created' in result && (
         <div role="status" className="rounded-card border border-primary/50 p-4">
           <h3 className="mb-2 font-medium">{t('完整备份已保存并通过校验。')}</h3>
-          <Details summary={result.created} />
+          <p className="mb-2 select-text break-all text-sm">
+            {t('保存位置：{path}', { path: result.created.path })}
+          </p>
+          <Details summary={result.created.summary} />
         </div>
       )}
       <SettingGroup>

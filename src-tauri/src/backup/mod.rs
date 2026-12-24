@@ -5,6 +5,7 @@ mod legacy;
 mod model;
 mod references;
 mod restore;
+pub(crate) use restore::Notice;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +16,7 @@ use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_store::StoreExt;
@@ -37,7 +38,7 @@ pub(crate) struct Review {
 #[derive(Default)]
 struct State {
     preview: Arc<tokio::sync::Mutex<Option<Preview>>>,
-    notice: Mutex<Option<restore::Notice>>,
+    notice: Option<restore::Notice>,
 }
 fn roots(app: &AppHandle) -> Result<Roots> {
     let profile = app.state::<Profile>();
@@ -59,20 +60,13 @@ pub(crate) fn initialize(app: &AppHandle) -> Result<()> {
     })?;
     restore::clean_abandoned(&root);
     app.manage(State {
-        notice: Mutex::new(notice),
+        notice,
         ..State::default()
     });
     Ok(())
 }
-pub(crate) fn show_result(app: &AppHandle) {
-    if app
-        .state::<State>()
-        .notice
-        .lock()
-        .is_ok_and(|n| n.is_some())
-    {
-        let _ = crate::window::create_settings_window(app, false, Some("backup"));
-    }
+pub(crate) fn notice(app: &AppHandle) -> Option<restore::Notice> {
+    app.state::<State>().notice.clone()
 }
 
 pub(crate) fn release_preview(app: &AppHandle) {
@@ -235,7 +229,7 @@ async fn choose(window: &WebviewWindow, save: bool) -> Result<Option<PathBuf>> {
 pub(crate) async fn backup_create(
     window: WebviewWindow,
     password: String,
-) -> Result<Option<Summary>> {
+) -> Result<Option<SavedBackup>> {
     let guard = lock(&window)?;
     let pass = archive::password(password)?;
     let Some(path) = choose(&window, true).await? else {
@@ -295,11 +289,5 @@ pub(crate) async fn backup_cancel(window: WebviewWindow, id: Uuid) -> Result<()>
 #[tauri::command]
 pub(crate) fn backup_notice(window: WebviewWindow) -> Result<Option<restore::Notice>> {
     authorize(&window)?;
-    let notice = window
-        .state::<State>()
-        .notice
-        .lock()
-        .map_err(|_| Error::Busy)?
-        .clone();
-    Ok(notice)
+    Ok(notice(window.app_handle()))
 }

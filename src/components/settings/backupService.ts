@@ -15,13 +15,17 @@ export interface Review {
   id: string
   summary: Summary
 }
+interface SavedBackup {
+  path: string
+  summary: Summary
+}
 export interface Notice {
   success: boolean
   safety: string
   error?: string
 }
 export type Operation = 'create' | 'preview' | 'restore' | 'cancel'
-export type Result = { created: Summary } | { review: Review } | { restarting: true } | null
+export type Result = { created: SavedBackup } | { review: Review } | { restarting: true } | null
 const errors = {
   busy: '请先结束拖动、AI 任务或其他备份操作。',
   invalid: '备份格式无效或版本不受支持。',
@@ -31,6 +35,7 @@ const errors = {
   corrupt: '文件完整性检查失败，请使用其他备份。',
   database: '数据库或布局检查失败，请检查数据后重试。',
   missing: '缺少必要的配置、图标或导入文件，请检查原始数据。',
+  managedBackup: '导入项目本身是备份文件，无法重复打包。请先将它移出导入项目。',
   changed: '数据已更改，请重新开始。',
   space: '磁盘空间不足，请释放空间后重试。',
   io: '读写失败，请检查文件权限、占用情况和磁盘空间。',
@@ -51,7 +56,7 @@ export async function runBackup(action: Operation, value: string): Promise<Resul
     return action === 'restore' ? { restarting: true } : null
   }
   if (action === 'create') {
-    const created = await invoke<Summary | null>('backup_create', { password: value })
+    const created = await invoke<SavedBackup | null>('backup_create', { password: value })
     return created ? { created } : null
   }
   const review = await invoke<Review | null>('backup_preview', { password: value })
