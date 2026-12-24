@@ -629,6 +629,162 @@ test('wheel paging yields to a nested scrollable area only while it can consume 
   assert.equal(canConsume(root, root, 0, 40), false)
 })
 
+function scrollGroupHarness(heights, initialPage = 0) {
+  const hooks = hookRunner()
+  const changes = []
+  const listeners = new Set()
+  class Element {
+    constructor(parentElement = null, selector = '') {
+      this.parentElement = parentElement
+      this.selector = selector
+    }
+    closest(selectors) {
+      return selectors.split(',').includes(this.selector)
+        ? this
+        : this.parentElement?.closest(selectors)
+    }
+  }
+  const viewport = Object.assign(new Element(), {
+    clientHeight: 600,
+    scrollTop: 0,
+    ownerDocument: { querySelector: selectors => selectors.split(',').includes(viewport.blocker) },
+    addEventListener(type, listener, options) {
+      assert.equal(type, 'wheel')
+      assert.equal(options.passive, false)
+      listeners.add(listener)
+    },
+    removeEventListener: (_, listener) => listeners.delete(listener),
+  })
+  const { useScrollGroupWheel } = load(
+    '../scroll/useScrollGroupWheel.ts',
+    {
+      react: { ...hooks.react, useEffectEvent: fn => fn },
+      '../domain/wheelPagePolicy': wheelPolicy,
+    },
+    { Element, window: { getComputedStyle: element => element } }
+  )
+  const params = {
+    currentPage: initialPage,
+    containerRef: { current: viewport },
+    groupCount: heights.length,
+    disabled: false,
+    onActivePageChange: page => changes.push(page),
+  }
+  function render(update) {
+    Object.assign(params, update)
+    viewport.scrollHeight = heights[params.currentPage]
+    hooks.render(() => useScrollGroupWheel(params))
+  }
+  render()
+  let timeStamp = 0
+  function wheel(deltaY, interval = 12, overrides = {}) {
+    timeStamp += interval
+    const count = changes.length
+    let prevented = false
+    for (const listener of [...listeners]) {
+      listener({
+        deltaY,
+        deltaX: 0,
+        deltaMode: 0,
+        timeStamp,
+        target: viewport,
+        preventDefault: () => {
+          prevented = true
+        },
+        ...overrides,
+      })
+    }
+    if (changes.length !== count) render({ currentPage: changes.at(-1) })
+    return prevented
+  }
+  return { changes, wheel, render, viewport, Element, unmount: hooks.unmount }
+}
+
+test('short and empty grids switch once per gesture on icons or blank space without a slide', () => {
+  const { changes, wheel, viewport, Element, unmount } = scrollGroupHarness([600, 600, 600, 600])
+  assert.equal(wheel(-120), false, 'no wrap from the first group')
+  assert.equal(wheel(2), false)
+  const icon = new Element(viewport, '[data-icon]')
+  assert.equal(wheel(30, 300, { target: icon }), false)
+  assert.equal(wheel(26, 12, { target: icon }), true)
+  for (const delta of [95, 80, -1, 72, 50, 22, 10, 3]) assert.equal(wheel(delta, 50), false)
+  assert.deepEqual(changes, [1])
+  assert.equal(wheel(3, 300, { deltaMode: 1 }), true)
+  assert.equal(wheel(1, 300, { deltaMode: 2 }), true)
+  assert.equal(wheel(120, 300), false, 'no wrap at the last group')
+  assert.equal(wheel(-120), true)
+  assert.equal(wheel(-120, 300), true)
+  assert.deepEqual(changes, [1, 2, 3, 2, 1])
+  unmount()
+  assert.equal(wheel(120), false)
+})
+
+test('long groups keep native scrolling and enter adjacent lists at the matching edge', () => {
+  const { changes, wheel, viewport } = scrollGroupHarness([1000, 1200, 800], 1)
+  viewport.scrollTop = 400
+  assert.equal(wheel(120), false)
+  viewport.scrollTop = 599.75 // Native scrolling reaches the rounded lower edge.
+  assert.equal(wheel(90), false, 'momentum reaching the edge must not change groups')
+  assert.equal(wheel(120, 300), true)
+  assert.equal(viewport.scrollTop, 0)
+  assert.equal(wheel(-120), true)
+  assert.equal(viewport.scrollTop, 600, 'measure the previous group after rendering it')
+  assert.equal(wheel(-120, 300), false)
+  viewport.scrollTop = 0.25
+  assert.equal(wheel(-80), false)
+  assert.equal(wheel(-80, 300), true)
+  assert.equal(viewport.scrollTop, 400)
+  assert.deepEqual(changes, [2, 1, 0])
+})
+
+test('sidebar group wheel leaves nested lists, overlays, zoom and dragging alone', () => {
+  const { changes, wheel, render, viewport, Element } = scrollGroupHarness([600, 600, 600])
+  const list = Object.assign(new Element(viewport), {
+    overflowY: 'auto',
+    scrollHeight: 300,
+    clientHeight: 100,
+  })
+  for (const scrollTop of [0, 100, 200]) {
+    list.scrollTop = scrollTop
+    assert.equal(wheel(120, 300, { target: new Element(list) }), false)
+  }
+  for (const selector of [
+    '[data-dock]',
+    '[data-grid-mode-nav]',
+    '[data-folder-scrollable]',
+    '[data-icon-dragging="true"]',
+  ]) {
+    assert.equal(wheel(120, 300, { target: new Element(viewport, selector) }), false)
+  }
+  for (const event of [
+    { ctrlKey: true },
+    { defaultPrevented: true },
+    { buttons: 1 },
+    { deltaX: -150 },
+  ]) {
+    assert.equal(wheel(120, 300, event), false)
+  }
+  for (const blocker of [
+    '[role="menu"]',
+    '[aria-modal="true"]',
+    '[data-scroll-group-id] [aria-pressed="true"]',
+  ]) {
+    viewport.blocker = blocker
+    assert.equal(wheel(120, 300), false)
+  }
+  viewport.blocker = null
+  render({ groupCount: 1 })
+  assert.equal(wheel(120, 300), false)
+  render({ groupCount: 3, disabled: true })
+  assert.equal(wheel(120, 300), false)
+  render({ disabled: false })
+  assert.equal(wheel(30), false)
+  render({ currentPage: 1 }) // A sidebar click starts a fresh sequence.
+  assert.equal(wheel(30), false)
+  assert.equal(wheel(30), true)
+  assert.deepEqual(changes, [2])
+})
+
 test('edge hovering suppresses reorder but preserves an explicit anchor for drop from dock/folder', async () => {
   const { usePagedDragMoveProcessor } = await import('./usePagedDragMoveProcessor.ts')
   const { useScrollableDragMoveProcessor } =

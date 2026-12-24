@@ -12,6 +12,10 @@ export interface WheelPageSequence {
   shouldStep: boolean
 }
 
+function isContinuous(previous: WheelPageSequence, timeStamp: number) {
+  return timeStamp - previous.lastAt < WHEEL_SEQUENCE_GAP_MS
+}
+
 export function accumulateWheelPageInput(
   previous: WheelPageSequence | null,
   delta: number,
@@ -20,9 +24,7 @@ export function accumulateWheelPageInput(
   const direction = Math.sign(delta)
   const magnitude = Math.abs(delta)
   const continuous =
-    previous &&
-    direction === previous.direction &&
-    timeStamp - previous.lastAt < WHEEL_SEQUENCE_GAP_MS
+    previous && direction === previous.direction && isContinuous(previous, timeStamp)
       ? previous
       : null
   const remainingDelta = (continuous?.remainingDelta ?? 0) + magnitude
@@ -35,6 +37,31 @@ export function accumulateWheelPageInput(
     remainingDelta: reachedThreshold ? 0 : remainingDelta,
     committed: Boolean(continuous?.committed || shouldStep),
     shouldStep,
+  }
+}
+
+export interface ScrollGroupWheelSequence extends WheelPageSequence {
+  consumedDirection: number
+}
+
+export function accumulateScrollGroupWheelInput(
+  previous: ScrollGroupWheelSequence | null,
+  delta: number,
+  timeStamp: number,
+  viewport: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>
+): ScrollGroupWheelSequence {
+  const input = accumulateWheelPageInput(previous, delta, timeStamp)
+  // scrollTop can be fractional even though both heights are rounded to CSS pixels.
+  const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+  const canScroll = delta < 0 ? viewport.scrollTop > 1 : remaining > 1
+  // A gesture spent scrolling the list or switching groups stays spent through its
+  // inertial tail, even if a tiny opposite delta briefly reverses the accumulator.
+  const consumed = previous && isContinuous(previous, timeStamp) ? previous.consumedDirection : 0
+  const shouldStep = !canScroll && input.shouldStep && consumed !== input.direction
+  return {
+    ...input,
+    shouldStep,
+    consumedDirection: canScroll || shouldStep ? input.direction : consumed,
   }
 }
 
@@ -64,6 +91,27 @@ export function getPrimaryWheelDelta(
   const delta = useVertical ? event.deltaY : event.deltaX
   const viewportSize = mode === 2 ? (useVertical ? viewport.clientHeight : viewport.clientWidth) : 0
   return normalizeWheelPageDelta(delta, mode, viewportSize)
+}
+
+/** Sidebar groups yield to nested lists even at the ends of those lists. */
+export function hasNestedVerticalScroll(
+  target: Element,
+  root: Element,
+  getStyle: (element: Element) => Pick<CSSStyleDeclaration, 'overflowY'>
+): boolean {
+  for (
+    let element: Element | null = target;
+    element && element !== root;
+    element = element.parentElement
+  ) {
+    if (
+      element.scrollHeight > element.clientHeight &&
+      SCROLLABLE_OVERFLOW_VALUES.has(getStyle(element).overflowY)
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 export function canNestedScrollConsumeWheel(

@@ -48,6 +48,7 @@ const modules = {
       gridItemRefs: { current: new Map() },
     }),
   },
+  '../scroll/useScrollGroupWheel': { useScrollGroupWheel: noop },
   '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount: 'two' }) },
   '../../../lib/i18n': { translate: value => value },
   '@/lib/i18n': { translate: value => value, useI18n: noop },

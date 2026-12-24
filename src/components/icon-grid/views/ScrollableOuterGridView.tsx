@@ -23,6 +23,7 @@ import {
 import type { FolderSize, ScrollGroupMeta } from '../model'
 import type { PageAnchorEntry } from '../domain/topLevelLayout'
 import { useScrollableOuterGridDragWorkflow } from '../scroll/useScrollableOuterGridDragWorkflow'
+import { useScrollGroupWheel } from '../scroll/useScrollGroupWheel'
 import { FolderCreatePreview } from './FolderVisuals'
 import { OuterFolderTile } from './OuterFolderTile'
 import { WidgetTile } from './WidgetTile'
@@ -230,6 +231,13 @@ export function ScrollableOuterGridView({
     onMoveItemToDock,
     onMergeItems,
     onTileClickCapture,
+  })
+  useScrollGroupWheel({
+    containerRef,
+    currentPage,
+    groupCount: sections.length,
+    disabled: Boolean(openFolderId || dragContext || activeDraggedItemId),
+    onActivePageChange,
   })
   const hasAddIconSlot = activeSection !== null
   const addIconVisible = hasAddIconSlot && !layoutMotionActive

@@ -69,6 +69,7 @@ Notes:
 - Click **Import Icons** to choose apps, shortcuts, or files; drag folders directly into the launchpad.
 - You can also drag items directly into the launchpad to import them.
 - Drag icons to reorder them, organize pages, and manage folders and the Dock.
+- In **Sidebar groups** mode, scroll down over an icon or empty space in the main grid to go to the next group, or up to return to the previous one. For long lists, scroll to the top or bottom, pause, then scroll again in the same direction. Scrolling over the sidebar only moves the group list.
 - Right-click the empty launchpad background to adjust icon size, window size, title lines, or enter edit mode.
 
 ### 🔎 Search Files and Apps
