@@ -16,15 +16,18 @@ mod website;
 /// （`crate::launcher_catalog`）复用这份清单，目录清单扫不到的应用从这里补。
 pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, ScannedCandidate};
 #[cfg(windows)]
-pub(crate) use catalog_windows::library_busy;
-#[cfg(windows)]
 pub(crate) use catalog_windows::operation_log;
 #[cfg(windows)]
 pub(crate) use catalog_windows::operations::{drag_out_icon, import_pasted_files};
 #[cfg(windows)]
-pub(crate) use catalog_windows::preview::protocol as preview_protocol;
+pub(crate) use catalog_windows::preview::{protocol as preview_protocol, remove_derivatives};
 #[cfg(windows)]
 pub(crate) use catalog_windows::shell_entry::icon_file_path;
+#[cfg(windows)]
+pub(crate) use catalog_windows::{library_busy, lock_icon_library_for_edit};
+pub(crate) use models::IconSnapshot;
+#[cfg(windows)]
+pub(crate) use platform_windows::create_shortcut_windows;
 pub(crate) use service::visible_icon_entries;
 
 #[cfg(all(test, windows))]

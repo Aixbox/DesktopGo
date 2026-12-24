@@ -14,7 +14,7 @@ pub(crate) struct Profile {
     pub local_root: PathBuf,
 }
 
-fn scoped_dir(root: &Path) -> PathBuf {
+pub(crate) fn scoped_dir(root: &Path) -> PathBuf {
     if cfg!(debug_assertions) {
         root.join("dev")
     } else {

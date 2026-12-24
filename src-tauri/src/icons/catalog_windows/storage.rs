@@ -25,7 +25,7 @@ pub(super) fn lock_icon_library() -> Result<MutexGuard<'static, ()>, String> {
     ICON_LIBRARY_LOCK.lock().map_err(|error| error.to_string())
 }
 
-pub(super) fn lock_icon_library_for_edit() -> Result<MutexGuard<'static, ()>, String> {
+pub(crate) fn lock_icon_library_for_edit() -> Result<MutexGuard<'static, ()>, String> {
     let guard = lock_icon_library()?;
     if crate::windows_drag_out::is_active() {
         return Err("Finish dragging the file before changing the icon library".into());

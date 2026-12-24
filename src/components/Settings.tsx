@@ -20,11 +20,13 @@ import {
   Info,
   Images,
   History,
+  HardDriveDownload,
   LayoutTemplate,
   Search,
   Bot,
 } from 'lucide-react'
 import { AboutPanel } from '@/components/settings/AboutPanel'
+import { BackupPanel } from '@/components/settings/BackupPanel'
 import { AiSettingsPanel } from '@/components/settings/AiSettingsPanel'
 import { GeneralSettingsPanel } from '@/components/settings/GeneralSettingsPanel'
 import { IconManagerPanel } from '@/components/settings/IconManagerPanel'
@@ -42,6 +44,7 @@ const NAV_ITEMS: { key: SettingsNavKey; label: string; icon: ReactNode }[] = [
   { key: 'layoutLibrary', label: '布局库', icon: <LayoutTemplate className="w-4 h-4" /> },
   { key: 'operationLog', label: '操作日志', icon: <History className="w-4 h-4" /> },
   { key: 'ai', label: 'AI 助手', icon: <Bot className="w-4 h-4" /> },
+  { key: 'backup', label: '备份与恢复', icon: <HardDriveDownload className="w-4 h-4" /> },
   { key: 'update', label: '更新', icon: <RefreshCw className="w-4 h-4" /> },
   { key: 'about', label: '关于', icon: <Info className="w-4 h-4" /> },
 ]
@@ -53,6 +56,7 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   layoutLibrary: 'max-w-[1120px]',
   operationLog: 'max-w-[1120px]',
   ai: 'max-w-[1120px]',
+  backup: 'max-w-[1120px]',
   update: 'max-w-[1240px]',
   about: 'max-w-[1360px]',
 }
@@ -192,7 +196,7 @@ export function Settings() {
               setActiveNav(result.navKey)
             }}
           />
-          <ul className="flex flex-col gap-1">
+          <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
             {navItems.map(item => (
               <li key={item.key}>
                 <button
@@ -239,6 +243,7 @@ export function Settings() {
               {activeNav === 'layoutLibrary' && <LayoutLibraryPanel />}
               {activeNav === 'operationLog' && <OperationLogPanel />}
               {activeNav === 'ai' && <AiSettingsPanel />}
+              {activeNav === 'backup' && <BackupPanel />}
               {activeNav === 'update' && <UpdatePanel />}
               {activeNav === 'about' && <AboutPanel />}
             </div>

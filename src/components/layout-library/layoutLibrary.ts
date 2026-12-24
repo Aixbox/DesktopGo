@@ -71,6 +71,7 @@ const SNAPSHOT_IDLE_MS = 3000
 let snapshotTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSnapshotPayload: string | null = null
 let lastSnapshotPayload: string | null = null
+let snapshotWrite: Promise<void> = Promise.resolve()
 
 export const listLayoutVersions = (scope: LayoutLibraryScope = 'paged') =>
   invoke<LayoutVersionMeta[]>('list_layout_versions', { scope })
@@ -105,9 +106,20 @@ const flushLayoutSnapshot = () => {
   pendingSnapshotPayload = null
   if (!payload || payload === lastSnapshotPayload) return
   lastSnapshotPayload = payload
-  void saveLayoutVersion({ kind: 'auto', payload }).catch(error => {
+  snapshotWrite = saveLayoutVersion({ kind: 'auto', payload }).then(() => undefined)
+  void snapshotWrite.catch(error => {
+    if (lastSnapshotPayload === payload) {
+      lastSnapshotPayload = null
+      pendingSnapshotPayload ??= payload
+    }
     console.error('Failed to record layout snapshot:', error)
   })
+}
+
+export function flushBackupHistory() {
+  if (historyPaused) throw new Error('Layout preview active')
+  flushLayoutSnapshot()
+  return snapshotWrite
 }
 
 /**

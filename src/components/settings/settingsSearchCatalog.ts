@@ -6,6 +6,7 @@ export type SettingsNavKey =
   | 'iconManager'
   | 'layoutLibrary'
   | 'operationLog'
+  | 'backup'
   | 'ai'
   | 'update'
   | 'about'
@@ -484,6 +485,25 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         label: '历史布局',
         englishLabel: 'Layout history',
         keywords: ['撤销', '历史记录', '恢复布局'],
+      },
+    ],
+  },
+  {
+    key: 'backup',
+    label: '备份与恢复',
+    englishLabel: 'Backup and restore',
+    settings: [
+      {
+        id: 'backup-create',
+        label: '创建完整备份',
+        englishLabel: 'Create full backup',
+        keywords: ['升级前', '导出', '数据备份', '加密', '用户数据', 'export', 'backup', 'dgobak'],
+      },
+      {
+        id: 'backup-restore',
+        label: '从备份恢复',
+        englishLabel: 'Restore from backup',
+        keywords: ['还原', '找回布局', '恢复备份', '1.0.9', 'zip', 'recover', 'restore'],
       },
     ],
   },

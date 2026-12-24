@@ -177,7 +177,7 @@ pub(crate) fn resolve_lnk(lnk_path: &Path) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn create_shortcut_windows(
+pub(crate) fn create_shortcut_windows(
     shortcut_path: &Path,
     target_path: &str,
     launch_arguments: &str,

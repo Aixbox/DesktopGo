@@ -16,6 +16,7 @@ use move_risk::APPROVED_STANDALONE_EXTENSIONS;
 
 static IMPORT_DIRECTORY_LOCK: Mutex<()> = Mutex::new(());
 const IMPORTED_FILES_DIRECTORY_KEY: &str = "importedFilesDirectory";
+pub(crate) const PREVIOUS_DIRECTORIES: &str = "previousImportedFilesDirectories";
 
 // Existing command errors stay strings. A published copy needs explicit
 // recovery instead of the ordinary retry/rename flow for a name collision.
@@ -98,11 +99,34 @@ pub(crate) fn set_directory(app: &tauri::AppHandle, value: &str) -> Result<Strin
     let store = crate::storage_profile::settings_store(app)
         .map_err(|error| format!("Cannot open settings store: {error}"))?;
     let previous = store.get(IMPORTED_FILES_DIRECTORY_KEY);
+    // Remember former destinations even when the operation log is cleared or
+    // redacted. Backup only matches these against active catalog source paths.
+    let old_history = store.get(PREVIOUS_DIRECTORIES);
+    if let Some(path) = previous
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty() && *v != stored)
+    {
+        let mut history = old_history
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if !history.iter().any(|v| v == path) {
+            history.push(path.into());
+            store.set(PREVIOUS_DIRECTORIES, serde_json::Value::Array(history));
+        }
+    }
     store.set(
         IMPORTED_FILES_DIRECTORY_KEY,
         serde_json::Value::String(stored),
     );
     if let Err(error) = store.save() {
+        if let Some(value) = old_history {
+            store.set(PREVIOUS_DIRECTORIES, value)
+        } else {
+            store.delete(PREVIOUS_DIRECTORIES);
+        }
         match previous {
             Some(previous) => store.set(IMPORTED_FILES_DIRECTORY_KEY, previous),
             None => {

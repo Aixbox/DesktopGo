@@ -1,4 +1,5 @@
-use tauri::Manager;
+use crate::backup::Notice;
+use tauri::{AppHandle, Manager};
 
 #[cfg(not(all(windows, debug_assertions)))]
 use crate::storage_profile;
@@ -16,6 +17,27 @@ pub(crate) fn should_show_on_launch(hidden: bool, shortcut_unavailable: bool) ->
     !hidden || shortcut_unavailable
 }
 
+#[derive(Debug, PartialEq)]
+enum StartupTarget {
+    Restore(Notice),
+    Launchpad,
+    Warm,
+}
+
+fn startup_target(
+    notice: Option<Notice>,
+    hidden: bool,
+    shortcut_unavailable: bool,
+) -> StartupTarget {
+    if let Some(notice) = notice {
+        StartupTarget::Restore(notice)
+    } else if should_show_on_launch(hidden, shortcut_unavailable) {
+        StartupTarget::Launchpad
+    } else {
+        StartupTarget::Warm
+    }
+}
+
 pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
     log::info!("Startup event loop ready");
     let handle = app.clone();
@@ -26,11 +48,68 @@ pub(crate) fn on_event_loop_ready(app: &tauri::AppHandle) {
 
     let hidden = is_hidden_launch_args(&std::env::args().skip(1).collect::<Vec<_>>());
     let shortcut = app.state::<crate::launchpad_shortcut::LaunchpadShortcutState>();
-    if should_show_on_launch(hidden, shortcut.needs_attention()) {
-        crate::window::request_main_window_show(app);
-    } else {
-        crate::window::warm_main_window(app);
+    let notice = crate::backup::notice(app);
+    match startup_target(notice, hidden, shortcut.needs_attention()) {
+        // Never queue a launchpad activation (including its focus retries) or
+        // another WebView build while the result panel is being created.
+        StartupTarget::Restore(notice) => show_restore_result(app, notice),
+        StartupTarget::Launchpad => crate::window::request_main_window_show(app),
+        StartupTarget::Warm => crate::window::warm_main_window(app),
     }
+}
+
+// Like the settings IPC, build on a worker and activate on the window thread.
+// returnToMain reveals the launchpad only after the user dismisses the result.
+async fn open_restore_panel(app: &AppHandle) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::window::create_settings_window(&handle, true, Some("backup"))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let handle = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(crate::window::show_settings_window(&handle));
+    })
+    .map_err(|error| error.to_string())?;
+    rx.await.map_err(|error| error.to_string())?
+}
+
+fn fallback_message(notice: &Notice) -> String {
+    let status = if notice.success {
+        "数据已恢复。 / Data restored."
+    } else {
+        "恢复未完成，已保留原数据。 / Restore failed. Your previous data was preserved."
+    };
+    format!(
+        "{status}\n恢复前的加密安全副本 / Encrypted pre-restore backup:\n{}",
+        notice.safety
+    )
+}
+
+fn show_restore_result(app: &AppHandle, notice: Notice) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = open_restore_panel(&app).await {
+            log::warn!("Could not open the restore result panel: {error}");
+            app.dialog()
+                .message(fallback_message(&notice))
+                .title("DesktopGo")
+                .kind(if notice.success {
+                    MessageDialogKind::Info
+                } else {
+                    MessageDialogKind::Error
+                })
+                .show(move |_| crate::window::request_main_window_show(&app));
+        } else {
+            // Settings is now in front. Only warm the hidden WebView, without
+            // queuing pending_show or a foreground retry. This also keeps the
+            // process alive when the last visible settings window is closed.
+            crate::window::warm_main_window(&app);
+        }
+    });
 }
 
 #[cfg(all(windows, not(debug_assertions)))]
@@ -99,7 +178,39 @@ pub(crate) fn set_launch_on_startup_enabled(
 
 #[cfg(test)]
 mod tests {
-    use super::is_hidden_launch_args;
+    use super::{fallback_message, is_hidden_launch_args, startup_target, Notice, StartupTarget};
+
+    #[test]
+    fn only_restore_results_take_over_startup_including_hidden_launches() {
+        for hidden in [false, true] {
+            for unavailable in [false, true] {
+                let normal = if hidden && !unavailable {
+                    StartupTarget::Warm
+                } else {
+                    StartupTarget::Launchpad
+                };
+                assert_eq!(startup_target(None, hidden, unavailable), normal);
+                for success in [true, false] {
+                    let notice = Notice {
+                        success,
+                        safety: r"D:\测试\安全副本.dgobak".into(),
+                        error: None,
+                    };
+                    let message = fallback_message(&notice);
+                    assert!(message.contains(&notice.safety));
+                    assert!(message.contains(if success {
+                        "数据已恢复"
+                    } else {
+                        "已保留原数据"
+                    }));
+                    assert_eq!(
+                        startup_target(Some(notice.clone()), hidden, unavailable),
+                        StartupTarget::Restore(notice)
+                    );
+                }
+            }
+        }
+    }
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
