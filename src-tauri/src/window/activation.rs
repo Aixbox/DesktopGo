@@ -67,6 +67,9 @@ fn build_and_initialize(app: &AppHandle) -> Result<(), String> {
             .warming
             .store(false, Ordering::SeqCst);
         flush_main_window_show(&handle);
+        // Let the launchpad create the first native WebView, then load search while
+        // the launchpad frontend initializes. An earlier shortcut can start it too.
+        super::search::warm(&handle);
     })
     .map_err(|error| error.to_string())
 }
@@ -91,6 +94,30 @@ fn take_ready_show(state: &MainWindowState) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::{
+        main_window_blur_guard_active, set_main_window_blur_guard, yield_launchpad_focus_to_search,
+        MAIN_WINDOW_BLUR_GUARD_MS,
+    };
+
+    #[test]
+    fn search_supersedes_startup_and_queued_focus_retries_but_keeps_desktop_tiles() {
+        let state = MainWindowState::default();
+        state.pending_show.store(true, Ordering::SeqCst);
+        yield_launchpad_focus_to_search(&state);
+        assert!(!state.pending_show.load(Ordering::SeqCst));
+
+        state.ready.store(true, Ordering::SeqCst);
+        set_main_window_blur_guard(&state, MAIN_WINDOW_BLUR_GUARD_MS);
+        yield_launchpad_focus_to_search(&state);
+        assert!(!main_window_blur_guard_active(&state));
+        assert!(!state.suppress_blur.load(Ordering::SeqCst));
+
+        state.desktop_tile_enabled.store(true, Ordering::SeqCst);
+        state.pending_show.store(true, Ordering::SeqCst);
+        state.ready.store(false, Ordering::SeqCst);
+        yield_launchpad_focus_to_search(&state);
+        assert!(state.pending_show.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn first_show_survives_native_and_frontend_warmup() {

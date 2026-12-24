@@ -28,17 +28,20 @@ export default function SearchWindow() {
   useEffect(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
-    const open = () => {
+    const open = async () => {
+      if (disposed || !(await invoke<boolean>('take_search_window_request'))) return
       if (disposed) return
       closing.current = false
       setSession(++generation.current)
     }
     void getCurrentWindow()
-      .listen('search:open', open)
+      .listen('search:open', () => {
+        void open().catch(error => console.error('Failed to open search:', error))
+      })
       .then(stop => {
         if (disposed) return stop()
         unlisten = stop
-        open()
+        return open()
       })
       .catch(error => console.error('Failed to initialize search window:', error))
     return () => {

@@ -145,6 +145,7 @@ fn manage_shared_state(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
     builder
         .manage(updater::PendingUpdate::default())
         .manage(MainWindowState::default())
+        .manage(window::search::SearchWindowState::default())
         .manage(hidden_icons::Access::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
@@ -325,6 +326,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         get_launchpad_shortcut_status,
         commands::get_search_shortcut_status,
         take_launchpad_shortcut_notice,
+        window::search::take_search_window_request,
         window::search::show_search_window,
         window::search::check_search_window_focus,
         window::search::set_search_window_expanded,

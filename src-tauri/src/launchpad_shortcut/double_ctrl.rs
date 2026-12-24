@@ -1,7 +1,6 @@
 //! RegisterHotKey only accepts chords. A double Ctrl is two *completed* taps;
 //! waiting for the second release keeps Ctrl+C, Ctrl+V, etc. working normally.
-use super::{LaunchpadShortcutState, DOUBLE_CTRL};
-use crate::window::search::SearchWindow;
+use super::{queue_shortcut, request_search_window, Target, DOUBLE_CTRL};
 use std::cell::Cell;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::sync::{
@@ -10,7 +9,7 @@ use std::sync::{
 };
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use windows::core::{w, PCWSTR};
 use windows::Win32::{
     Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, LPARAM, LRESULT, WPARAM},
@@ -164,15 +163,12 @@ fn listen(app: AppHandle, ready: mpsc::SyncSender<u32>) {
     if ready.send(unsafe { GetCurrentThreadId() }).is_ok() {
         while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
             if message.message == SHOW_SEARCH {
-                let state = app.state::<LaunchpadShortcutState>();
-                // A pending change or rollback must not dispatch the old binding.
-                if state
-                    .0
-                    .try_lock()
-                    .is_ok_and(|keys| keys.search.active.as_deref() == Some(DOUBLE_CTRL))
-                {
-                    app.request_search_window();
-                }
+                queue_shortcut(
+                    &app,
+                    Target::Search,
+                    DOUBLE_CTRL.into(),
+                    request_search_window,
+                );
             }
         }
     }

@@ -1,7 +1,7 @@
 use crate::{
     edition::{Edition, DOUBLE_CTRL},
     request_main_window_show, storage_profile,
-    window::search::SearchWindow,
+    window::search::request_search_window,
 };
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -116,6 +116,18 @@ trait ShortcutBackend {
     fn save(&self, target: Target, value: Option<&str>) -> Result<(), String>;
 }
 
+// Both the plugin callback and the double-Ctrl message pump must return without
+// waiting on registration. Dispatch only the binding that survived setup/update.
+fn queue_shortcut(app: &AppHandle, target: Target, key: String, show: fn(&AppHandle)) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<LaunchpadShortcutState>();
+        if state.lock().status(target).active.as_deref() == Some(&key) {
+            show(&app);
+        }
+    });
+}
+
 impl ShortcutBackend for AppHandle {
     fn register(&self, target: Target, key: &str) -> Result<(), String> {
         #[cfg(windows)]
@@ -125,20 +137,11 @@ impl ShortcutBackend for AppHandle {
         self.global_shortcut()
             .on_shortcut(key, move |app, shortcut, event| {
                 // 插件持有注册表锁时执行回调，离开回调后再读取换键结果，避免锁顺序反转。
-                let queue = |show: fn(&AppHandle)| {
-                    let app = app.clone();
-                    let key = shortcut.to_string();
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let state = app.state::<LaunchpadShortcutState>();
-                        if state.lock().status(target).active.as_deref() == Some(&key) {
-                            show(&app);
-                        }
-                    });
-                };
+                let queue = |show| queue_shortcut(app, target, shortcut.to_string(), show);
                 target.dispatch(
                     event,
                     || queue(request_main_window_show),
-                    || queue(AppHandle::request_search_window),
+                    || queue(request_search_window),
                 );
             })
             .map_err(|error| {
@@ -193,7 +196,9 @@ impl ShortcutBackend for AppHandle {
 pub(crate) fn initialize(app: &AppHandle) {
     let edition = crate::edition::for_product(&app.package_info().name);
     let state = app.state::<LaunchpadShortcutState>();
-    *state.lock() = Bindings::initialize(app, &edition);
+    // The keyboard listener can already be live while we persist the default keys.
+    let mut bindings = state.lock();
+    *bindings = Bindings::initialize(app, &edition);
 }
 
 impl Bindings {

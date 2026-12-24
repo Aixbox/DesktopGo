@@ -1,6 +1,6 @@
 //! The global shortcut owns a single independent, initially hidden WebView.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 use super::{
@@ -16,28 +16,89 @@ const WIDTH: f64 = 640.0;
 const INPUT_HEIGHT: f64 = 52.0;
 const EXPANDED_HEIGHT: f64 = 576.0;
 
-pub(crate) trait SearchWindow {
-    fn request_search_window(&self);
+#[cfg(windows)]
+mod pending_focus;
+
+#[derive(Default)]
+pub(crate) struct SearchWindowState {
+    request: Mutex<OpenRequest>,
+    build: Mutex<()>,
 }
 
-impl SearchWindow for AppHandle {
-    fn request_search_window(&self) {
-        let app = self.clone();
-        // Building a WebView inside the shortcut callback can block the event loop.
-        tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = open(&app) {
-                log::error!("Failed to open DesktopGo search: {error}");
-            }
-        });
+#[derive(Default, PartialEq)]
+enum OpenRequest {
+    #[default]
+    Idle,
+    Pending,
+    Claimed,
+}
+
+impl OpenRequest {
+    fn claim(&mut self) -> bool {
+        if *self != Self::Pending {
+            return false;
+        }
+        *self = Self::Claimed;
+        true
+    }
+
+    fn consume(&mut self) -> bool {
+        // An older cached page calls show directly, including on first load.
+        // Only a real shortcut can grant a reveal, and it is valid just once.
+        std::mem::take(self) != Self::Idle
     }
 }
 
-fn open(app: &AppHandle) -> tauri::Result<()> {
-    // A second release during cold start must not build another window with the same label.
-    static BUILD: Mutex<()> = Mutex::new(());
-    let _guard = BUILD.lock().unwrap_or_else(|error| error.into_inner());
+impl SearchWindowState {
+    fn request(&self) -> MutexGuard<'_, OpenRequest> {
+        self.request
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+// Shortcut dispatch already runs on a worker, outside both native callbacks.
+pub(crate) fn request_search_window(app: &AppHandle) {
+    let state = app.state::<SearchWindowState>();
+    *state.request() = OpenRequest::Pending;
+    if let Err(error) = prepare(app) {
+        log::error!("Failed to open DesktopGo search: {error}");
+    }
+}
+
+pub(crate) fn warm(app: &AppHandle) {
+    let app = app.clone();
+    // Building a WebView inside the main event loop can block it.
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = prepare(&app) {
+            log::error!("Failed to prepare DesktopGo search: {error}");
+        }
+    });
+}
+
+// The wakeup event can arrive before the WebView has installed its listener.
+// Claim the same request on registration and on subsequent wakeups. It is only
+// consumed by show_search_window once the input and blur listener are ready.
+#[tauri::command]
+pub(crate) fn take_search_window_request(
+    window: WebviewWindow,
+    state: tauri::State<'_, SearchWindowState>,
+) -> bool {
+    window.label() == LABEL && state.request().claim()
+}
+
+fn prepare(app: &AppHandle) -> tauri::Result<()> {
+    // Startup warmup and the first shortcut must share a single hidden window.
+    let state = app.state::<SearchWindowState>();
+    let _guard = state
+        .build
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     if let Some(window) = app.get_webview_window(LABEL) {
-        return window.emit_to(LABEL, "search:open", ());
+        if *state.request() == OpenRequest::Pending {
+            window.emit_to(LABEL, "search:open", ())?;
+        }
+        return Ok(());
     }
 
     let (width, height) = window_size_with_shadow(WIDTH, INPUT_HEIGHT);
@@ -135,12 +196,25 @@ pub(crate) fn set_search_window_expanded(
 
 // The input and the reopen listener are mounted before the first reveal.
 #[tauri::command]
-pub(crate) fn show_search_window(window: WebviewWindow) -> Result<(), String> {
+pub(crate) fn show_search_window(
+    window: WebviewWindow,
+    state: tauri::State<'_, SearchWindowState>,
+) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Expected the standalone search window".into());
+    }
+    if !state.request().consume() {
+        log::debug!("Ignored search reveal without a shortcut request");
+        return Ok(());
+    }
     place(&window, Placement::Show)?;
     #[cfg(windows)]
     activation::watch(&window)?;
     window.show().map_err(|error| error.to_string())?;
+    super::yield_launchpad_focus_to_search(&window.state::<crate::MainWindowState>());
     activate_webview_window(&window)?;
+    #[cfg(windows)]
+    pending_focus::verify(window.hwnd().map_err(|error| error.to_string())?);
     // Focus the WebView2 child, without invoking tao's native window focus fallback.
     window
         .as_ref()
@@ -158,6 +232,7 @@ mod activation {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetAncestor, GetForegroundWindow, GA_ROOTOWNER, WA_INACTIVE, WM_ACTIVATE, WM_NCDESTROY,
+        WM_SHOWWINDOW, WM_TIMER,
     };
 
     thread_local! {
@@ -166,6 +241,7 @@ mod activation {
 
     pub(super) fn watch(window: &WebviewWindow) -> Result<(), String> {
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        pending_focus::stop(hwnd);
         // The same procedure and ID update the existing subclass on a shortcut reopen.
         if !unsafe { SetWindowSubclass(hwnd, Some(on_message), 1, 0) }.as_bool() {
             return Err("Failed to watch search window activation".into());
@@ -182,17 +258,26 @@ mod activation {
         id: usize,
         _: usize,
     ) -> LRESULT {
-        match message {
-            WM_ACTIVATE if wparam.0 as u16 as u32 == WA_INACTIVE => {
-                if let Some(app) = OWNER.with_borrow(Clone::clone) {
-                    let _ = app.emit_to(LABEL, DEACTIVATED, ());
-                }
+        let deactivated = match message {
+            WM_ACTIVATE if wparam.0 as u16 as u32 == WA_INACTIVE => true,
+            WM_TIMER if wparam.0 == pending_focus::TIMER => pending_focus::tick(hwnd),
+            WM_SHOWWINDOW if wparam.0 == 0 => {
+                pending_focus::stop(hwnd);
+                false
             }
             WM_NCDESTROY => {
+                pending_focus::stop(hwnd);
                 OWNER.take();
                 let _ = RemoveWindowSubclass(hwnd, Some(on_message), id);
+                false
             }
-            _ => {}
+            _ => false,
+        };
+        if deactivated {
+            pending_focus::stop(hwnd);
+            if let Some(app) = OWNER.with_borrow(Clone::clone) {
+                let _ = app.emit_to(LABEL, DEACTIVATED, ());
+            }
         }
         DefSubclassProc(hwnd, message, wparam, lparam)
     }
@@ -245,6 +330,27 @@ pub(crate) fn check_search_window_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loading_or_reloading_a_search_page_never_grants_a_reveal() {
+        let mut request = OpenRequest::default();
+        assert!(!request.claim());
+        assert!(!request.consume()); // A cached page may call show without claiming.
+
+        request = OpenRequest::Pending;
+        assert!(request.claim());
+        assert!(!request.claim());
+        assert!(request.consume());
+        assert!(!request.consume());
+        assert!(!request.claim());
+    }
+
+    #[test]
+    fn direct_show_requires_a_fresh_shortcut_each_time() {
+        let mut request = OpenRequest::Pending;
+        assert!(request.consume());
+        assert!(!request.consume());
+    }
 
     fn assert_placements(
         layout: &DisplayLayout,

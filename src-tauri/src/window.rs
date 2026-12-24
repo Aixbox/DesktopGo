@@ -67,6 +67,19 @@ fn clear_main_window_blur_guard(state: &MainWindowState) {
     }
 }
 
+// A newer search shortcut supersedes a regular launchpad's startup activation.
+// The desktop tile still needs to be shown, but never asks for foreground focus.
+fn yield_launchpad_focus_to_search(state: &MainWindowState) {
+    if !main_window_desktop_tile_enabled(state)
+        && !state.desktop_tile_transitioning.load(Ordering::SeqCst)
+    {
+        if !state.ready.load(Ordering::SeqCst) || state.warming.load(Ordering::SeqCst) {
+            state.pending_show.store(false, Ordering::SeqCst);
+        }
+        clear_main_window_blur_guard(state);
+    }
+}
+
 fn main_window_blur_guard_active(state: &MainWindowState) -> bool {
     state
         .suppress_blur_until
@@ -377,7 +390,10 @@ fn schedule_main_window_focus_retry(app: tauri::AppHandle) {
             FocusRetryStep::Activate => {
                 // SetActiveWindow / SetFocus 只对调用线程自己的窗口生效，激活必须回到主线程。
                 let _ = app.run_on_main_thread(move || {
-                    let _ = activate_webview_window(&window);
+                    // Search may have taken over since this retry was queued.
+                    if main_window_blur_guard_active(&window.state::<MainWindowState>()) {
+                        let _ = activate_webview_window(&window);
+                    }
                 });
             }
         }
