@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as policy from '../domain/edgePagingPolicy.ts'
 import * as session from '../domain/edgePagingSession.ts'
 import * as motionTokens from '../domain/motionTokens.ts'
+import * as pagedWheel from '../domain/pagedWheelInput.ts'
 import * as slots from '../domain/slots.ts'
 import * as wheelPolicy from '../domain/wheelPagePolicy.ts'
 import * as model from '../model.ts'
@@ -179,7 +180,7 @@ test('edge hook uses latest page/drag refs, extends one empty page, and blocks f
   assert.equal(timers.size, 0)
 })
 
-test('page animation continues from peek, locks duration across drop, and acknowledges completion', async () => {
+function pageMotionHarness(wheel) {
   const hooks = hookRunner(),
     motions = [],
     completed = [],
@@ -197,22 +198,7 @@ test('page animation continues from peek, locks duration across drop, and acknow
     currentPageLayerRef: node(),
     peekLayerRef: node(),
   }
-  let data = { page: 0, dragContext: 'outer' }
-  let wheelTransitionPage = null
-  let transitionStarts = 0
-  let transitionFinishes = 0
-  let transitionCancels = 0
   let reducedMotion = false
-  const wheel = {
-    startPageTransition(page) {
-      transitionStarts++
-      const fromWheel = page === wheelTransitionPage
-      wheelTransitionPage = null
-      return fromWheel
-    },
-    completePageTransition: () => transitionFinishes++,
-    cancelPageTransition: () => transitionCancels++,
-  }
   const edge = {
     state: { phase: 'peeking', target: { direction: 'right' } },
     onTransitionStart: page => starts.push(page),
@@ -263,8 +249,9 @@ test('page animation continues from peek, locks duration across drop, and acknow
       },
     }
   )
-  const render = () =>
-    hooks.render(
+  const render = (data, reduced = false) => {
+    reducedMotion = reduced
+    return hooks.render(
       () => useOuterPageMotion(data, 872, edge, undefined, wheel),
       result => {
         Object.entries(nodes).forEach(([key, n]) => {
@@ -272,11 +259,30 @@ test('page animation continues from peek, locks duration across drop, and acknow
         })
       }
     )
-  render()
+  }
+  return { render, nodes, motions, edge, completed, starts, frames, unmount: hooks.unmount }
+}
+
+test('page animation continues from peek, locks duration across drop, and acknowledges completion', async () => {
+  let wheelTransitionPage = null
+  let transitionStarts = 0
+  let transitionFinishes = 0
+  let transitionCancels = 0
+  const harness = pageMotionHarness({
+    startPageTransition(page) {
+      transitionStarts++
+      const fromWheel = page === wheelTransitionPage
+      wheelTransitionPage = null
+      return fromWheel ? 'normal' : null
+    },
+    completePageTransition: () => transitionFinishes++,
+    cancelPageTransition: () => transitionCancels++,
+  })
+  const { render, nodes, motions, edge, completed, starts, frames } = harness
+  render({ page: 0, dragContext: 'outer' })
   nodes.peekLayerRef.x = -60
-  data = { page: 1, dragContext: 'outer' }
   edge.state = { phase: 'paging', target: { direction: 'right' } }
-  render()
+  render({ page: 1, dragContext: 'outer' })
   // Both incoming/outgoing pages must remain visible beyond the padded grid bounds.
   for (const node of Object.values(nodes)) assert.notEqual(node.style.overflow, 'hidden')
   const pageMotions = motions.slice(-3)
@@ -291,23 +297,21 @@ test('page animation continues from peek, locks duration across drop, and acknow
   })
   assert.deepEqual(starts, [1])
   const count = motions.length
-  data = { page: 1, dragContext: null }
-  render()
+  render({ page: 1, dragContext: null })
   assert.equal(motions.length, count, 'drop must not restart animation')
   pageMotions.forEach(m => m.finish())
   await new Promise(resolve => setImmediate(resolve))
   frames.splice(0).forEach(fn => fn())
-  render()
+  render({ page: 1, dragContext: null })
   assert.deepEqual(completed, [1])
   for (const node of Object.values(nodes)) assert.notEqual(node.style.overflow, 'hidden')
   assert.equal(nodes.peekLayerRef.x, 0)
 
   wheelTransitionPage = 2
-  data = { page: 2, dragContext: null }
-  render()
+  render({ page: 2, dragContext: null })
   const wheelMotions = motions.slice(-3)
   wheelMotions.forEach(motion => {
-    assert.equal(motion.duration, 280)
+    assert.equal(motion.duration, 240)
     assert.equal(motion.easing, motionTokens.pageSlideProgress)
   })
   wheelMotions[0].finish()
@@ -317,15 +321,13 @@ test('page animation continues from peek, locks duration across drop, and acknow
   wheelMotions.forEach(motion => motion.finish())
   await new Promise(resolve => setImmediate(resolve))
   frames.splice(0).forEach(fn => fn())
-  render()
+  render({ page: 2, dragContext: null })
   assert.equal(transitionFinishes, 2)
 
-  data = { page: 1, dragContext: null }
-  render()
+  render({ page: 1, dragContext: null })
   const interrupted = motions.slice(-3)
   assert.equal(interrupted[1].from, -1400)
-  data = { page: 2, dragContext: null }
-  render()
+  render({ page: 2, dragContext: null })
   const replacement = motions.slice(-3)
   assert.equal(replacement[1].from, 1400)
   await Promise.all(interrupted.map(motion => motion.finished))
@@ -336,15 +338,13 @@ test('page animation continues from peek, locks duration across drop, and acknow
   assert.equal(frames.length, 1)
 
   wheelTransitionPage = 3
-  reducedMotion = true
-  data = { page: 3, dragContext: null }
-  render()
+  render({ page: 3, dragContext: null }, true)
   frames.splice(0).forEach(fn => fn())
   assert.equal(transitionFinishes, 2, 'a superseded completion frame must not release the lock')
   assert.deepEqual(completed, [1, 2])
   assert.equal(transitionStarts, 5)
   motions.slice(-3).forEach(motion => assert.equal(motion.duration, 0))
-  hooks.unmount()
+  harness.unmount()
   await new Promise(resolve => setImmediate(resolve))
   frames.splice(0).forEach(fn => fn())
   assert.equal(transitionFinishes, 2, 'cancelled motions cannot report completion')
@@ -361,6 +361,7 @@ function wheelHarness(overrides = {}) {
     './useWheelPageStep.ts',
     {
       react: hooks.react,
+      '../domain/pagedWheelInput': pagedWheel,
       '../domain/wheelPagePolicy': wheelPolicy,
     },
     {
@@ -387,7 +388,7 @@ function wheelHarness(overrides = {}) {
     let prevented = false
     listener({
       deltaY,
-      deltaX: 0,
+      deltaX: eventOverrides.deltaX ?? 0,
       deltaMode,
       timeStamp,
       target: eventOverrides.target ?? viewport,
@@ -442,21 +443,21 @@ test('a mounted wheel listener reads current page count and interaction guards a
 
 test('wheel paging commits promptly and merges one pending step until the page transition finishes', () => {
   const { events, pageRef, motion, input, unmount } = wheelHarness({ dragContext: 'outer' })
-  input(27)
+  input(35)
   assert.equal(events.length, 0)
-  input(27)
+  input(35)
   assert.deepEqual(events, [['cancel'], ['prepare'], ['page', 1]])
-  assert.equal(motion.startPageTransition(1), true)
+  assert.equal(motion.startPageTransition(1), 'normal')
 
-  for (let index = 0; index < 5; index++) input(3, 1)
-  input(-27)
+  input(3, 1, 150)
+  input(-35)
   assert.equal(events.length, 3, 'rapid wheel input must wait for the active transition')
-  input(-27)
+  input(-35)
   assert.equal(events.length, 3, 'direction changes must wait for the active transition')
 
   motion.completePageTransition()
   assert.deepEqual(events.slice(3), [['cancel'], ['prepare'], ['page', 0]])
-  assert.equal(motion.startPageTransition(0), true)
+  assert.equal(motion.startPageTransition(0), 'normal')
   const eventsAtBoundary = events.length
   input(-3, 1)
   input(-3, 1)
@@ -466,18 +467,23 @@ test('wheel paging commits promptly and merges one pending step until the page t
   unmount()
 })
 
-test('a second wheel gesture during the slide queues exactly one more page', () => {
+test('a slow slide coalesces multiple wheel steps and a fresh gesture resumes normal speed', () => {
   const { pageRef, motion, input, unmount } = wheelHarness()
   input(90)
-  assert.equal(motion.startPageTransition(1), true)
-  input(90, 0, 265)
-  input(90)
+  assert.equal(motion.startPageTransition(1), 'normal')
+  for (let index = 0; index < 8; index++) input(90, 0, 150)
   assert.equal(pageRef.current, 1)
   motion.completePageTransition()
   assert.equal(pageRef.current, 2)
-  assert.equal(motion.startPageTransition(2), true)
+  assert.equal(motion.startPageTransition(2), 'fast')
   motion.completePageTransition()
   assert.equal(pageRef.current, 2)
+  input(90, 0, 300)
+  assert.equal(motion.startPageTransition(3), 'normal')
+  input(90, 0, 150)
+  input(0, 0, 12, { deltaX: -35 })
+  motion.completePageTransition()
+  assert.equal(pageRef.current, 3, 'a partial reversal cancels a queued tick')
   unmount()
 })
 
@@ -486,7 +492,7 @@ test('a final outward wheel step at either boundary clears a queued reversal', (
     const { events, pageRef, motion, input, unmount } = wheelHarness({ pageCount: 3 })
     pageRef.current = 1
     input(direction * 90)
-    assert.equal(motion.startPageTransition(1 + direction), true)
+    assert.equal(motion.startPageTransition(1 + direction), 'normal')
     input(-direction * 90)
     input(direction * 90)
     motion.completePageTransition()
@@ -495,47 +501,67 @@ test('a final outward wheel step at either boundary clears a queued reversal', (
   }
 })
 
-test('one wheel sequence pages once across transition time and a paused input pages again', () => {
-  const { events, motion, input, unmount } = wheelHarness()
-  input(90)
-  assert.equal(motion.startPageTransition(1), true)
-  for (let index = 0; index < 30; index++) input(70, 0, 50)
-  assert.deepEqual(events, [['cancel'], ['page', 1]])
-  motion.completePageTransition()
-  assert.deepEqual(events, [['cancel'], ['page', 1]])
-
-  input(90, 0, 261)
-  assert.equal(motion.startPageTransition(2), true)
-  for (let index = 0; index < 20; index++) input(48 - index * 2, 0, 50)
-  motion.completePageTransition()
-  assert.deepEqual(events, [['cancel'], ['page', 1], ['cancel'], ['page', 2]])
-
-  input(3, 1, 261)
-  assert.equal(motion.startPageTransition(3), true)
-  for (let index = 0; index < 6; index++) input(3, 1)
-  motion.completePageTransition()
-  input(3, 1, 261)
-  assert.equal(motion.startPageTransition(4), true)
-  motion.completePageTransition()
-  assert.deepEqual(
-    events.filter(([kind]) => kind === 'page').map(([, page]) => page),
-    [1, 2, 3, 4]
-  )
-  unmount()
-})
+for (const [interval, pages, reduced] of [
+  [80, 4, false],
+  [150, 7, false],
+  [250, 8, false],
+  [150, 8, true],
+]) {
+  test(`eight wheel ticks ${interval}ms apart finish ${pages} slides, reduced ${reduced}`, async () => {
+    const wheel = wheelHarness({ pageCount: 20 })
+    const view = pageMotionHarness(wheel.motion)
+    view.edge.state = { phase: 'idle' }
+    view.render({ page: 0 }, reduced)
+    let finishAt = Infinity
+    function render(now) {
+      const { pageTransition } = view.render({ page: wheel.pageRef.current }, reduced)
+      if (!pageTransition) return
+      const duration = view.motions.at(-2).duration
+      assert.equal(duration, reduced ? 0 : view.starts.length === 1 ? 240 : 170)
+      for (const layer of view.motions.slice(-3)) assert.equal(layer.duration, duration)
+      finishAt = now + duration + 16 // Include the completion frame after all layers settle.
+    }
+    async function advanceTo(time) {
+      while (finishAt <= time) {
+        const now = finishAt
+        finishAt = Infinity
+        view.motions.slice(-3).forEach(layer => layer.finish())
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(view.frames.length, 1)
+        view.frames.shift()()
+        render(now)
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      await advanceTo(i * interval)
+      const page = wheel.pageRef.current
+      wheel.input(100, 0, i ? interval : 0)
+      if (finishAt === Infinity) render(i * interval)
+      else assert.equal(wheel.pageRef.current, page, 'never interrupt an active slide')
+    }
+    await advanceTo(8 * interval + 1000)
+    assert.deepEqual(
+      view.completed,
+      Array.from({ length: pages }, (_, i) => i + 1)
+    )
+    assert.deepEqual(view.starts, view.completed)
+    view.unmount()
+    wheel.unmount()
+  })
+}
 
 test('wheel paging discards queued input on reset, view lock, or a new non-wheel transition', () => {
   const { events, motion, input, render, unmount } = wheelHarness({ layoutResetToken: 0 })
   input(90)
-  assert.equal(motion.startPageTransition(1), true)
-  input(90)
+  assert.equal(motion.startPageTransition(1), 'normal')
+  input(90, 0, 150)
   render({ layoutResetToken: 1 })
   motion.completePageTransition()
   assert.deepEqual(events, [['cancel'], ['page', 1]])
 
   input(90)
-  assert.equal(motion.startPageTransition(2), true)
-  input(90)
+  assert.equal(motion.startPageTransition(2), 'normal')
+  input(90, 0, 150)
   render({ enabled: false })
   input(90)
   motion.cancelPageTransition()
@@ -544,9 +570,9 @@ test('wheel paging discards queued input on reset, view lock, or a new non-wheel
 
   const resumed = render({ enabled: true })
   input(90)
-  assert.equal(motion.startPageTransition(3), true)
-  input(90)
-  assert.equal(motion.startPageTransition(1), false)
+  assert.equal(motion.startPageTransition(3), 'normal')
+  input(90, 0, 150)
+  assert.equal(motion.startPageTransition(1), null)
   motion.completePageTransition()
   assert.deepEqual(events.slice(4), [['cancel'], ['page', 3]])
   assert.equal(resumed.motion.completePageTransition, motion.completePageTransition)
@@ -557,6 +583,7 @@ test('wheel paging yields to browser zoom, prevented events, protected controls,
   const { events, input, unmount } = wheelHarness()
   const page = { parentElement: null }
   const dock = { closest: selector => (selector.includes('[data-dock]') ? dock : null) }
+  const pagination = { closest: selector => selector.includes('[data-pagination]') }
   const folderScroller = {
     closest: selector => (selector.includes('[data-folder-scrollable]') ? folderScroller : null),
   }
@@ -574,6 +601,7 @@ test('wheel paging yields to browser zoom, prevented events, protected controls,
   assert.equal(input(90, 0, 12, { ctrlKey: true }), false)
   assert.equal(input(90, 0, 12, { defaultPrevented: true }), false)
   assert.equal(input(90, 0, 12, { target: dock }), false)
+  assert.equal(input(90, 0, 12, { target: pagination }), false)
   assert.equal(input(90, 0, 12, { target: folderScroller }), false)
   assert.equal(input(90, 0, 12, { target: nested }), false)
   assert.deepEqual(events, [])

@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type WheelEvent } from 'react'
 import {
-  accumulateWheelPageInput,
-  canNestedScrollConsumeWheel,
-  getPrimaryWheelDelta,
-  type WheelPageSequence,
-} from '../domain/wheelPagePolicy'
+  accumulatePagedWheelInput,
+  type PagedWheelSequence,
+  type WheelPagePace,
+  type WheelStep,
+} from '../domain/pagedWheelInput'
+import { canNestedScrollConsumeWheel, getPrimaryWheelDelta } from '../domain/wheelPagePolicy'
 import type { DragContext } from '../model'
 
 interface WheelPagingParams {
@@ -20,7 +21,7 @@ interface WheelPagingParams {
 }
 
 export interface WheelPageMotion {
-  startPageTransition: (page: number) => boolean
+  startPageTransition: (page: number) => WheelPagePace | null
   completePageTransition: () => void
   cancelPageTransition: () => void
 }
@@ -28,13 +29,28 @@ export interface WheelPageMotion {
 const canPage = ({ enabled, folderOpen, dragContext, pageCount }: WheelPagingParams) =>
   enabled && pageCount > 1 && (dragContext === 'outer' || (!dragContext && !folderOpen))
 
+function readPageDelta(event: WheelEvent<HTMLDivElement>) {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('[data-dock], [data-pagination], [data-folder-scrollable]')) return 0
+  const delta = getPrimaryWheelDelta(event, event.currentTarget)
+  if (Math.abs(delta) < 0.1) return 0
+  if (
+    canNestedScrollConsumeWheel(target, event.currentTarget, event.deltaX, event.deltaY, element =>
+      window.getComputedStyle(element)
+    )
+  ) {
+    return 0
+  }
+  return delta
+}
+
 /** Manual paging cancels edge alarms before sharing the page-transition lifecycle. */
 export function useWheelPageStep(params: WheelPagingParams) {
   const paramsRef = useRef(params)
-  const sequenceRef = useRef<WheelPageSequence | null>(null)
-  const pendingDirectionRef = useRef(0)
+  const sequenceRef = useRef<PagedWheelSequence | null>(null)
+  const pendingRef = useRef<WheelStep | null>(null)
   const transitioningRef = useRef(false)
-  const wheelTransitionTargetRef = useRef<number | null>(null)
+  const wheelTargetRef = useRef<{ page: number; pace: WheelPagePace } | null>(null)
 
   useLayoutEffect(() => {
     paramsRef.current = params
@@ -42,45 +58,52 @@ export function useWheelPageStep(params: WheelPagingParams) {
 
   const clearWheelInput = useCallback(() => {
     sequenceRef.current = null
-    pendingDirectionRef.current = 0
-    wheelTransitionTargetRef.current = null
+    pendingRef.current = null
+    wheelTargetRef.current = null
   }, [])
 
   useLayoutEffect(() => {
     clearWheelInput()
   }, [params.layoutResetToken, params.enabled, params.folderOpen, clearWheelInput])
 
-  const stepPage = useCallback((direction: number) => {
+  const stepPage = useCallback((step: WheelStep) => {
     const current = paramsRef.current
     if (!canPage(current)) return
-    const nextPage = current.currentPageRef.current + direction
-    if (nextPage < 0 || nextPage >= current.pageCount) return
+    const nextPage = current.currentPageRef.current + step.direction
+    if (nextPage < 0 || nextPage >= current.pageCount) {
+      pendingRef.current = null
+      return
+    }
+    if (transitioningRef.current) {
+      pendingRef.current = step
+      return
+    }
 
     current.clearEdgeSwitchTimer()
     if (current.dragContext === 'outer') current.clearOuterDragInteractionForPageSwitch()
 
     transitioningRef.current = true
-    wheelTransitionTargetRef.current = nextPage
+    wheelTargetRef.current = { page: nextPage, pace: step.pace }
     current.currentPageRef.current = nextPage
     current.setCurrentPage(nextPage)
   }, [])
 
   const startPageTransition = useCallback(
     (page: number) => {
-      const fromWheel = wheelTransitionTargetRef.current === page
-      if (!fromWheel) clearWheelInput()
-      wheelTransitionTargetRef.current = null
+      const target = wheelTargetRef.current
+      if (target?.page !== page) clearWheelInput()
+      wheelTargetRef.current = null
       transitioningRef.current = true
-      return fromWheel
+      return target?.page === page ? target.pace : null
     },
     [clearWheelInput]
   )
 
   const completePageTransition = useCallback(() => {
     transitioningRef.current = false
-    const direction = pendingDirectionRef.current
-    pendingDirectionRef.current = 0
-    if (direction !== 0) stepPage(direction)
+    const pending = pendingRef.current
+    pendingRef.current = null
+    if (pending) stepPage(pending)
   }, [stepPage])
 
   const cancelPageTransition = useCallback(() => {
@@ -92,35 +115,14 @@ export function useWheelPageStep(params: WheelPagingParams) {
     (event: WheelEvent<HTMLDivElement>) => {
       const currentParams = paramsRef.current
       if (event.defaultPrevented || event.ctrlKey || !canPage(currentParams)) return
-      const target = event.target as HTMLElement | null
-      if (target?.closest('[data-dock], [data-pagination], [data-folder-scrollable]')) return
-
-      const delta = getPrimaryWheelDelta(event, event.currentTarget)
-      if (Math.abs(delta) < 0.1) return
-      if (
-        canNestedScrollConsumeWheel(
-          target,
-          event.currentTarget,
-          event.deltaX,
-          event.deltaY,
-          element => window.getComputedStyle(element)
-        )
-      ) {
-        return
-      }
+      const delta = readPageDelta(event)
+      if (!delta) return
       event.preventDefault()
 
-      const next = accumulateWheelPageInput(sequenceRef.current, delta, event.timeStamp)
-      sequenceRef.current = next
-      if (!next.shouldStep) return
-
-      const nextPage = currentParams.currentPageRef.current + next.direction
-      if (nextPage < 0 || nextPage >= currentParams.pageCount) {
-        pendingDirectionRef.current = 0
-        return
-      }
-      if (transitioningRef.current) pendingDirectionRef.current = next.direction
-      else stepPage(next.direction)
+      const { sequence, step } = accumulatePagedWheelInput(sequenceRef.current, delta, event)
+      sequenceRef.current = sequence
+      if (pendingRef.current?.direction !== Math.sign(delta)) pendingRef.current = null
+      if (step) stepPage(step)
     },
     [stepPage]
   )

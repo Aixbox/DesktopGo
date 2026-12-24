@@ -61,7 +61,7 @@ export function useOuterPageMotion(
       const pitch =
         released?.width ?? (track?.offsetWidth || track?.getBoundingClientRect().width || width)
       const direction = (data.page > previous.current.page ? 1 : -1) * (rtl ? -1 : 1)
-      startWheelTransition?.(data.page)
+      const wheelPace = startWheelTransition?.(data.page)
       setMotionState({
         page: data.page,
         transition: {
@@ -69,7 +69,7 @@ export function useOuterPageMotion(
           toPage: data.page,
           offset: released?.offset ?? 0,
           distance: direction * pitch,
-          duration: resolvePageSlideDuration(released),
+          duration: resolvePageSlideDuration(released, wheelPace),
         },
       })
       start?.(data.page)

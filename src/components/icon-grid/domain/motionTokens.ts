@@ -5,6 +5,7 @@ import {
   MOTION_SPRING_EASING,
   PAGE_SLIDE_MS,
 } from '../constants'
+import type { WheelPagePace } from './pagedWheelInput'
 
 /**
  * Motion values shared by the paged and scrollable launchpad surfaces.
@@ -38,7 +39,11 @@ export function pageSlideProgress(progress: number): number {
   return slideEasing(Math.max(0, Math.min(1, progress)))
 }
 
-export function resolvePageSlideDuration(release?: { width: number; offset: number } | null) {
+export function resolvePageSlideDuration(
+  release?: { width: number; offset: number } | null,
+  wheelPace?: WheelPagePace | null
+) {
+  if (!release && wheelPace) return wheelPace === 'fast' ? 170 : 240
   if (!release || release.width <= 0) return PAGE_SLIDE_MS
   const remaining = 1 - Math.abs(release.offset) / release.width
   return remaining <= 0 ? 0 : Math.max(120, PAGE_SLIDE_MS * remaining)
