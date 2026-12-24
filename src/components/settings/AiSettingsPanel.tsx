@@ -12,12 +12,16 @@ import { IconCategoryManager } from '@/components/settings/IconCategoryManager'
 import {
   AI_COMPATIBLE_PROTOCOLS,
   AI_PROVIDERS,
-  AI_REASONING_EFFORTS,
+  AI_EFFORT_LABELS,
   DEFAULT_AI_CONFIG,
+  changeAiBaseUrl,
+  getAiReasoningEfforts,
   getDefaultAiBaseUrl,
   isAiConfigReady,
   loadAiConfig,
   saveAiConfig,
+  switchAiProvider,
+  withAiReasoning,
   type AiConfig,
 } from '@/lib/aiConfigStore'
 import { Button } from '@/components/ui/button'
@@ -27,6 +31,20 @@ import { Select } from '@/components/ui/select'
 import { SettingCard } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
 
+const PROVIDER_LABELS = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic Claude',
+  deepseek: 'DeepSeek',
+}
+
+const CONNECTION_HINTS = {
+  openai:
+    '填写 OpenAI 官方地址或兼容网关地址，按服务商支持的协议选择 Responses API 或 Chat Completions。',
+  anthropic: 'Anthropic Claude 使用 Messages 流式接口。',
+  deepseek:
+    '填写 DeepSeek API Key 后可直接使用 deepseek-flash，也可以获取模型或手动输入模型 ID。整理使用 Chat Completions 流式接口。',
+}
+
 export function AiSettingsPanel() {
   useI18n()
   const toast = useToast()
@@ -35,7 +53,7 @@ export function AiSettingsPanel() {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const updateModels = (selection: Pick<AiConfig, 'model' | 'modelOptions'>) => {
-    setConfig(current => ({ ...current, ...selection }))
+    setConfig(current => withAiReasoning({ ...current, ...selection }))
   }
   const discovery = useAiModelDiscovery(config, updateModels)
 
@@ -58,22 +76,6 @@ export function AiSettingsPanel() {
 
   const updateField = <K extends keyof AiConfig>(key: K, value: AiConfig[K]) => {
     setConfig(current => ({ ...current, [key]: value }))
-  }
-
-  const updateProvider = (provider: AiConfig['provider']) => {
-    if (provider === config.provider) return
-    setConfig(current => ({
-      ...current,
-      provider,
-      model: '',
-      modelOptions: [],
-      modelMetadata: {},
-      limits: {},
-      baseUrl:
-        current.baseUrl.trim() === getDefaultAiBaseUrl(current.provider)
-          ? getDefaultAiBaseUrl(provider)
-          : current.baseUrl,
-    }))
   }
 
   const handleSave = async () => {
@@ -142,7 +144,7 @@ export function AiSettingsPanel() {
         <h2 className="text-lg font-semibold">{translate('AI 助手')}</h2>
         <p className="text-sm text-muted-foreground">
           {translate(
-            '配置 OpenAI 或 Anthropic Claude。OpenAI 的 Base URL 支持官方服务或兼容网关。配置完成后，右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。'
+            '选择 OpenAI、Anthropic Claude 或 DeepSeek 并保存配置。右键点击启动台空白处，选择「AI 整理」即可按用途整理图标。'
           )}
         </p>
       </div>
@@ -151,9 +153,7 @@ export function AiSettingsPanel() {
       <SettingCard
         settingId="ai-model-connection"
         label={translate('模型接入配置')}
-        desc={translate(
-          'OpenAI 的 Base URL 可填写官方服务或兼容网关，协议按网关能力选择 Responses API 或 Chat Completions；Anthropic Claude 使用 Messages 流式接口。'
-        )}
+        desc={translate(CONNECTION_HINTS[config.provider])}
       >
         <div className="space-y-3">
           <div className="space-y-1.5">
@@ -161,10 +161,12 @@ export function AiSettingsPanel() {
             <div data-setting-id="ai-provider-control">
               <Select
                 value={config.provider}
-                onValueChange={value => updateProvider(value as AiConfig['provider'])}
+                onValueChange={value =>
+                  setConfig(current => switchAiProvider(current, value as AiConfig['provider']))
+                }
                 options={AI_PROVIDERS.map(value => ({
                   value,
-                  label: translate(value === 'openai' ? 'OpenAI' : 'Anthropic Claude'),
+                  label: PROVIDER_LABELS[value],
                 }))}
               />
             </div>
@@ -178,19 +180,9 @@ export function AiSettingsPanel() {
               value={config.baseUrl}
               onChange={event => {
                 const baseUrl = event.target.value
-                setConfig(current => ({
-                  ...current,
-                  baseUrl,
-                  modelOptions: [],
-                  limits: {},
-                  modelMetadata: {},
-                }))
+                setConfig(current => changeAiBaseUrl(current, baseUrl))
               }}
-              placeholder={
-                config.provider === 'anthropic'
-                  ? 'https://api.anthropic.com'
-                  : 'https://api.openai.com/v1'
-              }
+              placeholder={getDefaultAiBaseUrl(config.provider)}
               spellCheck={false}
               autoCorrect="off"
               autoCapitalize="off"
@@ -240,17 +232,9 @@ export function AiSettingsPanel() {
               onValueChange={value =>
                 updateField('reasoningEffort', value as AiConfig['reasoningEffort'])
               }
-              options={AI_REASONING_EFFORTS.map(value => ({
+              options={getAiReasoningEfforts(config).map(value => ({
                 value,
-                label: translate(
-                  value === 'none'
-                    ? '不启用'
-                    : value === 'low'
-                      ? '低'
-                      : value === 'medium'
-                        ? '中'
-                        : '高'
-                ),
+                label: translate(AI_EFFORT_LABELS[value]),
               }))}
             />
             <p className="text-xs leading-5 text-muted-foreground">

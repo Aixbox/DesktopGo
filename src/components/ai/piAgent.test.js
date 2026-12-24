@@ -11,7 +11,10 @@ import {
 } from '@earendil-works/pi-ai'
 import { executePiAgent } from './piAgent.ts'
 import { createAiReplyStream } from './aiReplyStream.ts'
+import { normalizeAiConfig } from '../../lib/aiConfigStore.ts'
 import { loadAiOrganizeSessions, saveAiOrganizeSessions } from '../../lib/aiOrganizeSessions.ts'
+import { historyMessages } from './agentContext.ts'
+import { normalizeTurnContext } from '../../lib/aiTurnContext.ts'
 import { piConnection } from './piTransport.ts'
 import { createPlanStore, listIcons, validateGroups } from './organizePlan.ts'
 
@@ -305,6 +308,164 @@ test('Pi consumes a native SSE response split inside UTF-8 text', async context 
   assert.equal(result.content, '已整理')
   assert.equal(events.find(event => event.phase === 'token').token, '已整理')
 })
+
+function deepSeekStream(deltas, finish = 'stop') {
+  const chunks = [...deltas, {}].map((delta, index) => {
+    const choice = { index: 0, delta, finish_reason: index === deltas.length ? finish : null }
+    return `data: ${JSON.stringify({ id: 'sse', choices: [choice] })}\n\n`
+  })
+  return new Response(chunks.join('') + 'data: [DONE]\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  })
+}
+
+function deepSeekTransport(requests) {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    requests.push({ url: request.url, body: await request.json() })
+    if (requests.length === 1) {
+      return deepSeekStream(
+        [
+          { role: 'assistant', reasoning_content: '先核对' },
+          { reasoning_content: '分组。' },
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call_1',
+                type: 'function',
+                function: {
+                  name: 'organize_icons',
+                  arguments: '{"groups":[',
+                },
+              },
+            ],
+          },
+          {
+            tool_calls: [
+              {
+                index: 0,
+                function: {
+                  arguments: '{"folder_name":"工具","icon_keys":["i1","i128"]}]}',
+                },
+              },
+            ],
+          },
+        ],
+        'tool_calls'
+      )
+    }
+    return deepSeekStream([
+      { role: 'assistant', reasoning_content: '检查结果。' },
+      { content: '请确认' },
+      { content: '草稿。' },
+    ])
+  }
+}
+
+test('DeepSeek streams a tool call, returns a preview and replays reasoning across requests', async () => {
+  const { run, events } = makeRun([])
+  const requests = []
+  const settings = normalizeAiConfig({
+    provider: 'deepseek',
+    reasoningEffort: 'low',
+    cacheRetention: 'long',
+    apiKey: 'offline-test',
+    limits: { 'deepseek-flash': { maxTokens: 4096 } },
+  })
+  const connection = piConnection(
+    { ...settings, compatibleProtocol: 'responses' },
+    deepSeekTransport(requests)
+  )
+  const task = { ...run, ...connection, config: settings, sessionId: 'test-session' }
+  const result = await executePiAgent({ ...task, requireGroups: true })
+  assert.equal(result.warning, undefined)
+  assert.equal(result.content, '请确认草稿。')
+  assert.deepEqual(result.groups[0].icon_keys, group.icon_keys)
+  assert.equal(result.draft.version, snapshot.version)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[0].url, 'https://api.deepseek.com/chat/completions')
+  const { body } = requests[0]
+  assert.equal(body.model, 'deepseek-flash')
+  assert.equal(body.messages[0].role, 'system')
+  assert.equal(body.stream, true)
+  assert.equal(body.max_tokens, 4096)
+  assert.deepEqual(body.thinking, { type: 'enabled' })
+  assert.equal(body.reasoning_effort, 'low')
+  assert.ok(body.tools.some(tool => tool.function.name === 'organize_icons'))
+  assert.ok(
+    body.tools.every(tool => tool.function.name !== 'commit' && !('strict' in tool.function))
+  )
+  for (const key of [
+    'max_completion_tokens',
+    'store',
+    'prompt_cache_key',
+    'prompt_cache_retention',
+  ]) {
+    assert.ok(!(key in body), key)
+  }
+  assert.deepEqual(
+    events.filter(e => e.phase === 'token').map(e => e.token),
+    ['请确认', '草稿。']
+  )
+  assert.equal(events.find(e => e.phase === 'toolResult').toolCallId, 'call_1')
+  const [call, tool] = requests[1].body.messages.slice(-2)
+  assert.equal(call.reasoning_content, '先核对分组。')
+  assert.equal(call.tool_calls[0].function.name, 'organize_icons')
+  assert.equal(tool.role, 'tool')
+  assert.equal(tool.tool_call_id, call.tool_calls[0].id)
+  assert.equal(JSON.parse(tool.content).folders, 1)
+
+  const contextMessages = normalizeTurnContext(JSON.parse(JSON.stringify(result.contextMessages)))
+  const messages = [
+    ...task.messages,
+    { role: 'assistant', content: result.content, contextMessages },
+    { role: 'user', content: '继续' },
+  ]
+  const next = await executePiAgent({ ...task, messages })
+  assert.equal(next.contextMessages[0].deepSeekReasoning.text, '检查结果。')
+  const history = requests[2].body.messages.filter(m => m.role === 'assistant')
+  assert.deepEqual(
+    history.map(m => m.reasoning_content),
+    ['先核对分组。', '检查结果。']
+  )
+  for (const override of [
+    { provider: 'desktopgo' },
+    { baseUrl: 'https://other.example' },
+    { id: 'other' },
+  ]) {
+    const changed = historyMessages(messages, { ...connection.model, ...override })
+    assert.doesNotMatch(JSON.stringify(changed), /先核对分组|检查结果/)
+  }
+})
+
+for (const [model, effort, sent] of [
+  ['deepseek-flash', 'none', undefined],
+  ['deepseek-v4-pro', 'max', 'max'],
+  ['gateway/alias', 'medium', 'high'],
+]) {
+  test(`DeepSeek sends ${model} with ${effort} reasoning through a gateway`, async () => {
+    const { run } = makeRun([])
+    const config = normalizeAiConfig({
+      provider: 'deepseek',
+      model,
+      reasoningEffort: effort,
+      baseUrl: 'https://gateway.example/api/v1/chat/completions/',
+    })
+    let request
+    const connection = piConnection(config, async (input, init) => {
+      request = new Request(input, init)
+      return deepSeekStream([{ role: 'assistant', content: 'ok' }])
+    })
+    await executePiAgent({ ...run, ...connection, config })
+    assert.equal(request.url, 'https://gateway.example/api/v1/chat/completions')
+    const body = await request.json()
+    assert.equal(body.model, model)
+    assert.ok(body.max_tokens > 1)
+    assert.equal(body.thinking.type, sent ? 'enabled' : 'disabled')
+    assert.equal(body.reasoning_effort, sent)
+  })
+}
 
 test('Pi does not accept conversational text as a classification or run a cancelled request', async () => {
   const { run } = makeRun([fauxAssistantMessage('没有分组')])

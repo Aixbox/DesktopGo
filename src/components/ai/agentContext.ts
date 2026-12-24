@@ -5,7 +5,7 @@ import {
   estimateMessageTokens,
 } from '@earendil-works/pi-ai/utils/estimate'
 import type { AiOrganizeMessage, AiOrganizeSession } from '../../lib/aiOrganizeSessions'
-import { turnContext, type AiContextMessage } from '../../lib/aiTurnContext'
+import { replayAssistantContent, turnContext, type AiContextMessage } from '../../lib/aiTurnContext'
 
 export interface ChatTurn {
   role: string
@@ -268,7 +268,8 @@ export function historyMessages(turns: ChatTurn[], model: Model<Api>): Message[]
         messages.push({ ...message, timestamp })
       } else {
         messages.push({
-          ...message,
+          role: 'assistant',
+          content: replayAssistantContent(message, model),
           api: model.api,
           provider: model.provider,
           model: model.id,

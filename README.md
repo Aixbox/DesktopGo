@@ -99,7 +99,8 @@ DesktopGo 是一个使用 Tauri 2 + React 19 + Rust 构建的 Windows 桌面启�
 ### 🤖 AI 智能整理
 
 - AI 整理使用独立窗口，重复点击会激活已有窗口，不改变启动台尺寸
-- 使用 Pi Agent Core 和 Pi AI，支持 OpenAI Responses、Chat Completions、Anthropic Messages 及支持工具调用的兼容网关
+- 使用 Pi Agent Core 和 Pi AI，支持 OpenAI（Responses / Chat Completions）、Anthropic Claude、DeepSeek 及支持工具调用的兼容网关
+- 在 **设置 → AI 助手** 选择 **DeepSeek**，填写自己的 API Key，保存后即可用 `deepseek-flash` 整理图标。也可点击“获取模型”或手动输入模型 ID
 - 流式回复，可查看工具调用并停止生成。分组和网页快捷方式先在对话中生成草稿，确认「应用布局」后才写入当前分页或滚动布局
 - 内置“图标分类知识库”，分类条目可编辑，内置条目支持删除与恢复
 - 内置助手无需安装 CLI。普通聊天不读取启动台布局；可按名称搜索图标、移动到指定页或 Dock、修改文件夹，手动拖动后继续调整
@@ -189,7 +190,7 @@ desktopgo-cli layout restore --plan-id $preview.planId
 
 - 当前仅支持 Windows
 - 文件搜索目前仅支持“已安装版 Everything”
-- AI 整理需要自行配置模型 API（OpenAI / Anthropic 或兼容接口）
+- AI 整理需要自行配置模型 API（OpenAI / Anthropic / DeepSeek 或兼容接口）
 - `customapp` 目录目前只扫描一级，不递归子目录
 
 ## 🛠 快速开始
@@ -235,7 +236,7 @@ pnpm tauri dev
 - 本地能力：Rust、Windows API、rusqlite
 - 状态与交互：Zustand、dnd-kit、Framer Motion、Radix UI
 - 搜索：Everything SDK + IPC
-- AI：OpenAI / Anthropic 协议直连（支持兼容网关）
+- AI：OpenAI / Anthropic / DeepSeek 直连（支持兼容网关）
 - 持久化：Tauri Store + SQLite
 
 ## 📁 项目结构

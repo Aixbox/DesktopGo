@@ -13,8 +13,9 @@ import { translate } from '@/lib/i18n'
 import { AiModelList } from './AiModelList'
 import { AiInspector, type InspectorProps } from './AiInspector'
 import {
-  AI_REASONING_EFFORTS,
+  AI_EFFORT_LABELS,
   getAiModelOptions,
+  getAiReasoningEfforts,
   type AiConfig,
   type AiReasoningEffort,
 } from '@/lib/aiConfigStore'
@@ -49,10 +50,7 @@ interface AiOrganizeComposerProps extends InspectorProps {
   onStopRun: () => void
 }
 
-const effortLabel = (effort: AiReasoningEffort) =>
-  translate(
-    effort === 'none' ? '不启用' : effort === 'low' ? '低' : effort === 'medium' ? '中' : '高'
-  )
+const effortLabel = (effort: AiReasoningEffort) => translate(AI_EFFORT_LABELS[effort])
 
 export function AiOrganizeComposer({
   phase,
@@ -261,7 +259,7 @@ export function AiOrganizeComposer({
                     className="absolute bottom-full left-0 z-20 mb-1.5 w-44 overflow-hidden rounded-xl border border-border/85 bg-popover p-1.5 shadow-xl"
                     role="menu"
                   >
-                    {AI_REASONING_EFFORTS.map(effort => {
+                    {getAiReasoningEfforts(aiConfig).map(effort => {
                       const active = (aiConfig?.reasoningEffort ?? 'none') === effort
                       return (
                         <button

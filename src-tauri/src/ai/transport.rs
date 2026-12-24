@@ -116,3 +116,27 @@ pub async fn pi_stream(
         _ = token.cancelled() => Err(AI_RUN_CANCELLED_MESSAGE.into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deepseek_stream_uses_chat_completions_and_bearer_auth() {
+        let input: PiRequest = serde_json::from_value(serde_json::json!({
+            "api": "openai-completions",
+            "baseUrl": "https://api.deepseek.com/",
+            "apiKey": " offline-test ",
+            "body": "{}"
+        }))
+        .unwrap();
+        let request = input.build().unwrap().build().unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(
+            request.url().as_str(),
+            "https://api.deepseek.com/chat/completions"
+        );
+        assert_eq!(request.headers()["authorization"], "Bearer offline-test");
+        assert_eq!(request.headers()["accept"], "text/event-stream");
+    }
+}

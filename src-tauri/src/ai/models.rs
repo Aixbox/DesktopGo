@@ -64,13 +64,29 @@ async fn fetch_page(request: reqwest::RequestBuilder) -> Result<ModelPage, Strin
     serde_json::from_slice(&bytes).map_err(|_| "接口未返回有效的模型列表。".into())
 }
 
-async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<Model>, String> {
-    let anthropic = match provider {
-        "openai" => false,
-        "anthropic" => true,
+fn model_request(
+    client: &reqwest::Client,
+    provider: &str,
+    base_url: &str,
+    api_key: &str,
+    cursor: Option<&str>,
+) -> Result<reqwest::RequestBuilder, String> {
+    let request = match provider {
+        "openai" | "deepseek" => client
+            .get(endpoint::models_url(base_url, false)?)
+            .bearer_auth(api_key.trim()),
+        "anthropic" => client
+            .get(endpoint::models_url(base_url, true)?)
+            .header("x-api-key", api_key.trim())
+            .header("anthropic-version", "2023-06-01")
+            .query(&[("limit", 1000)])
+            .query(&[("after_id", cursor)]),
         _ => return Err("不支持的模型服务商。".into()),
     };
-    let url = endpoint::models_url(base_url, anthropic)?;
+    Ok(request.header("Accept", "application/json"))
+}
+
+async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<Model>, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -79,18 +95,9 @@ async fn list(provider: &str, base_url: &str, api_key: &str) -> Result<Vec<Model
     let mut seen = HashSet::new();
     let mut cursor = None;
     for _ in 0..20 {
-        let request = client.get(&url).header("Accept", "application/json");
-        let request = if anthropic {
-            let request = request
-                .header("x-api-key", api_key.trim())
-                .header("anthropic-version", "2023-06-01")
-                .query(&[("limit", 1000)]);
-            request.query(&[("after_id", &cursor)])
-        } else {
-            request.bearer_auth(api_key.trim())
-        };
+        let request = model_request(&client, provider, base_url, api_key, cursor.as_deref())?;
         let next = fetch_page(request).await?.append(&mut models, &mut seen);
-        if !anthropic || next.is_none() || next == cursor {
+        if provider != "anthropic" || next.is_none() || next == cursor {
             break;
         }
         cursor = next;
@@ -119,6 +126,32 @@ pub async fn list_ai_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_requests_use_the_provider_endpoint_and_authentication() {
+        let client = reqwest::Client::new();
+        let request = |provider, base| {
+            model_request(&client, provider, base, " offline-test ", Some("next"))
+                .unwrap()
+                .build()
+                .unwrap()
+        };
+        for (provider, base) in [
+            ("deepseek", "https://api.deepseek.com"),
+            ("deepseek", "https://gateway.example/api/v1"),
+            ("openai", "https://api.openai.com/v1"),
+        ] {
+            let req = request(provider, base);
+            assert_eq!(req.url().as_str(), format!("{base}/models"));
+            assert_eq!(req.headers()["authorization"], "Bearer offline-test");
+            assert!(!req.headers().contains_key("x-api-key"));
+        }
+        let req = request("anthropic", "https://api.anthropic.com");
+        assert_eq!(req.url().path(), "/v1/models");
+        assert_eq!(req.url().query(), Some("limit=1000&after_id=next"));
+        assert_eq!(req.headers()["x-api-key"], "offline-test");
+        assert!(!req.headers().contains_key("authorization"));
+    }
 
     #[test]
     fn model_pages_keep_exact_ids_in_service_order_without_duplicates() {

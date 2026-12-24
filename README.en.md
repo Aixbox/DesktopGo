@@ -98,7 +98,8 @@ Install flow:
 
 ### 🤖 AI Smart Organization
 
-- A built-in conversational AI panel works with OpenAI (Responses / Chat Completions), Anthropic, or any OpenAI-compatible endpoint (custom base URL, model, and reasoning effort)
+- The built-in assistant works with OpenAI (Responses / Chat Completions), Anthropic Claude, DeepSeek and compatible gateways that support tool calls
+- Choose **DeepSeek** in **Settings → AI Assistant**, enter your API key and save to organize icons with `deepseek-flash`. You can also select **Fetch models** or enter a model ID manually
 - Streaming output with visible model thinking; generation can be stopped at any time
 - AI analyzes icon purposes, proposes a grouping plan, and applies it after a grid preview; the scroll grouped layout is supported too
 - An editable "icon category knowledge base"; built-in entries can be deleted and restored
@@ -157,7 +158,7 @@ Install flow:
 
 - Windows only for now
 - File search currently supports installed Everything only
-- AI organization requires your own model API (OpenAI / Anthropic or a compatible endpoint)
+- AI organization requires your own model API (OpenAI / Anthropic / DeepSeek or a compatible endpoint)
 - `customapp` scans one directory level only
 - Updates depend on signed release artifacts and `latest.json`
 
@@ -201,7 +202,7 @@ Notes:
 - Native layer: Rust, Windows API, rusqlite
 - State and interaction: Zustand, dnd-kit, Framer Motion, Radix UI
 - Search: Everything SDK + IPC
-- AI: direct OpenAI / Anthropic protocol support (compatible gateways welcome)
+- AI: direct OpenAI / Anthropic / DeepSeek support (compatible gateways welcome)
 - Persistence: Tauri Store + SQLite
 
 ## 📁 Project Structure

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import * as jsx from 'react/jsx-runtime'
 import ts from 'typescript'
-import { DEFAULT_AI_CONFIG, mergeAiModels } from '../../lib/aiConfigStore.ts'
+import { DEFAULT_AI_CONFIG, mergeAiModels, switchAiProvider } from '../../lib/aiConfigStore.ts'
 
 function load(file, dependencies) {
   const exports = {}
@@ -70,6 +70,20 @@ test('fetch models uses the current connection only and ignores superseded or fa
   await empty
   assert.match(status.message, /没有返回模型/)
   assert.equal(changed.length, 1)
+  const deepSeek = switchAiProvider(DEFAULT_AI_CONFIG, 'deepseek')
+  const discovery = connect({ ...deepSeek, apiKey: ' offline-test ' }).fetchModels()
+  assert.deepEqual(
+    { ...requests[4].input },
+    {
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'offline-test',
+    }
+  )
+  requests[4].resolve([{ id: 'deepseek-v4-pro' }, { id: 'deepseek-flash' }])
+  await discovery
+  assert.equal(changed[1].model, 'deepseek-flash')
+  assert.deepEqual(changed[1].modelOptions, ['deepseek-flash', 'deepseek-v4-pro'])
   cleanup()
 })
 

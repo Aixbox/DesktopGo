@@ -1,11 +1,17 @@
 import { LazyStore } from '@tauri-apps/plugin-store'
-import { cleanLimits, type ModelLimits } from './aiModelProfile'
+import {
+  aiConnectionOrigin,
+  cleanLimits,
+  DEFAULT_DEEPSEEK_MODEL,
+  deepSeekModel,
+  type ModelLimits,
+} from './aiModelProfile'
 import { storePath } from './storePath'
 
 const KEY = 'aiConfig'
 const store = new LazyStore(storePath('aiConfig.json'))
 
-export const AI_PROVIDERS = ['openai', 'anthropic'] as const
+export const AI_PROVIDERS = ['openai', 'anthropic', 'deepseek'] as const
 export type AiProvider = (typeof AI_PROVIDERS)[number]
 
 type LegacyAiProvider = 'openai-compatible'
@@ -13,15 +19,29 @@ type LegacyAiProvider = 'openai-compatible'
 const DEFAULT_BASE_URLS: Record<AiProvider, string> = {
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com',
+  deepseek: DEFAULT_DEEPSEEK_MODEL.baseUrl,
 }
 
 export const getDefaultAiBaseUrl = (provider: AiProvider) => DEFAULT_BASE_URLS[provider]
 
+const officialProviders = new Map(
+  AI_PROVIDERS.map(provider => [aiConnectionOrigin(getDefaultAiBaseUrl(provider)), provider])
+)
+
 export const AI_COMPATIBLE_PROTOCOLS = ['responses', 'chat-completions'] as const
 export type AiCompatibleProtocol = (typeof AI_COMPATIBLE_PROTOCOLS)[number]
 
-export const AI_REASONING_EFFORTS = ['none', 'low', 'medium', 'high'] as const
-export type AiReasoningEffort = (typeof AI_REASONING_EFFORTS)[number]
+const STANDARD_EFFORTS = ['none', 'low', 'medium', 'high'] as const
+const DEEPSEEK_EFFORTS = ['none', 'low', 'high', 'max'] as const
+export type AiReasoningEffort = (typeof STANDARD_EFFORTS | typeof DEEPSEEK_EFFORTS)[number]
+
+export const AI_EFFORT_LABELS: Record<AiReasoningEffort, string> = {
+  none: '不启用',
+  low: '低',
+  medium: '中',
+  high: '高',
+  max: '最高',
+}
 
 export interface AiConfig {
   provider: AiProvider
@@ -62,6 +82,66 @@ const asBoolean = (value: unknown, fallback: boolean): boolean =>
 const asOption = <T extends string>(value: unknown, options: readonly T[], fallback: T): T =>
   typeof value === 'string' && options.includes(value as T) ? (value as T) : fallback
 
+export function getAiReasoningEfforts(
+  config: Pick<AiConfig, 'provider' | 'model'> | null
+): readonly AiReasoningEffort[] {
+  if (config?.provider !== 'deepseek') return STANDARD_EFFORTS
+  const { thinkingLevelMap } = deepSeekModel(config.model)
+  return DEEPSEEK_EFFORTS.filter(level => level === 'none' || thinkingLevelMap?.[level] != null)
+}
+
+function resolveEffort(
+  config: Pick<AiConfig, 'provider' | 'model'>,
+  requested: unknown
+): AiReasoningEffort {
+  // Pi promotes unavailable low/medium levels to high. Reflect that in both selectors.
+  const fallback =
+    config.provider === 'deepseek' && (requested === 'low' || requested === 'medium')
+      ? 'high'
+      : 'none'
+  return asOption(requested, getAiReasoningEfforts(config), fallback)
+}
+
+export function withAiReasoning(config: AiConfig): AiConfig {
+  return { ...config, reasoningEffort: resolveEffort(config, config.reasoningEffort) }
+}
+
+export function changeAiBaseUrl(current: AiConfig, baseUrl: string): AiConfig {
+  const origin = aiConnectionOrigin(baseUrl)
+  const sameOrigin = origin && origin === aiConnectionOrigin(current.baseUrl)
+  return {
+    ...current,
+    baseUrl,
+    apiKey: sameOrigin ? current.apiKey : '',
+    enabled: Boolean(sameOrigin && current.enabled),
+    modelOptions: [],
+    modelMetadata: {},
+    limits: {},
+  }
+}
+
+export function switchAiProvider(current: AiConfig, provider: AiProvider): AiConfig {
+  if (provider === current.provider) return current
+  const origin = aiConnectionOrigin(current.baseUrl)
+  const gateway = origin && !officialProviders.has(origin)
+  const baseUrl = gateway
+    ? current.baseUrl.trim().replace(/\/(chat\/completions|responses|messages)\/?$/, '')
+    : getDefaultAiBaseUrl(provider)
+  return withAiReasoning({
+    ...changeAiBaseUrl(current, baseUrl),
+    provider,
+    apiKey: '',
+    enabled: false,
+    model: provider === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL.id : '',
+    compatibleProtocol:
+      provider === 'deepseek'
+        ? 'chat-completions'
+        : current.provider === 'deepseek' && !gateway
+          ? DEFAULT_AI_CONFIG.compatibleProtocol
+          : current.compatibleProtocol,
+  })
+}
+
 const asModelOptions = (value: unknown): string[] => {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
@@ -83,28 +163,37 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
     rawProvider === 'openai-compatible'
       ? 'openai'
       : asOption(rawProvider, AI_PROVIDERS, DEFAULT_AI_CONFIG.provider)
-  return {
+  const deepSeek = provider === 'deepseek'
+  const baseUrl = asString(source.baseUrl, getDefaultAiBaseUrl(provider))
+  const model = asString(
+    source.model,
+    deepSeek ? DEFAULT_DEEPSEEK_MODEL.id : DEFAULT_AI_CONFIG.model
+  ).trim()
+  const config: AiConfig = {
     provider,
-    baseUrl: asString(source.baseUrl, DEFAULT_AI_CONFIG.baseUrl),
+    baseUrl,
     apiKey: asString(source.apiKey, DEFAULT_AI_CONFIG.apiKey),
-    model: asString(source.model, DEFAULT_AI_CONFIG.model).trim(),
+    model,
     customPrompt: asString(source.customPrompt, DEFAULT_AI_CONFIG.customPrompt),
-    compatibleProtocol: asOption(
-      source.compatibleProtocol,
-      AI_COMPATIBLE_PROTOCOLS,
-      DEFAULT_AI_CONFIG.compatibleProtocol
-    ),
-    reasoningEffort: asOption(
-      source.reasoningEffort,
-      AI_REASONING_EFFORTS,
-      DEFAULT_AI_CONFIG.reasoningEffort
-    ),
+    compatibleProtocol: deepSeek
+      ? 'chat-completions'
+      : asOption(
+          source.compatibleProtocol,
+          AI_COMPATIBLE_PROTOCOLS,
+          DEFAULT_AI_CONFIG.compatibleProtocol
+        ),
+    reasoningEffort: resolveEffort({ provider, model }, source.reasoningEffort),
     enabled: asBoolean(source.enabled, DEFAULT_AI_CONFIG.enabled),
     modelOptions: asModelOptions(source.modelOptions),
     limits: cleanLimits(source.limits),
     modelMetadata: cleanLimits(source.modelMetadata),
     cacheRetention: asOption(source.cacheRetention, ['none', 'short', 'long'], 'short'),
   }
+  // A partially updated provider must not forward an old key to the new host.
+  const official = officialProviders.get(aiConnectionOrigin(baseUrl))
+  if (deepSeek && official && official !== provider)
+    return switchAiProvider({ ...config, provider: official }, provider)
+  return config
 }
 
 export async function loadAiConfig(): Promise<AiConfig> {
@@ -140,11 +229,11 @@ export function mergeAiModels(config: AiConfig, fetched: Array<string | Discover
   const models = asModelOptions(fetched.map(row => (typeof row === 'string' ? row : row.id)))
   if (!models.length) return null
   const current = config.model.trim()
+  const defaultModel =
+    config.provider === 'deepseek' ? DEFAULT_DEEPSEEK_MODEL.id : DEFAULT_AI_CONFIG.model
   const keepCurrent =
     current &&
-    (current !== DEFAULT_AI_CONFIG.model ||
-      config.modelOptions.length > 0 ||
-      models.includes(current))
+    (current !== defaultModel || config.modelOptions.length > 0 || models.includes(current))
   const model = keepCurrent ? current : models[0]
   const selection = {
     model,
