@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
+import * as React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import * as dnd from '@dnd-kit/core'
+import * as sortable from '@dnd-kit/sortable'
 import ts from 'typescript'
 import * as folderVisualPolicy from '../icon-grid/views/folderVisualPolicy.ts'
 import * as geometry from '../icon-grid/domain/geometry.ts'
@@ -64,8 +68,8 @@ test('the grid menu displays the localized sidebar choice and still dispatches s
   }
 })
 
-function loadNavigation(globals) {
-  const react = {
+function loadNavigation(globals, overrides = {}) {
+  const react = overrides.react ?? {
     useRef: current => ({ current }),
     useMemo: compute => compute(),
     useEffect() {},
@@ -88,10 +92,104 @@ function loadNavigation(globals) {
     '../../ui/context-menu': menu,
     '../../ui/input': {},
     react,
-    '@dnd-kit/core': { DndContext: 'dnd', useSensor() {}, useSensors() {} },
+    '@dnd-kit/core': {
+      DndContext: 'dnd',
+      useDndContext: () => ({ active: null }),
+      useSensor() {},
+      useSensors() {},
+    },
     '@dnd-kit/sortable': { SortableContext: 'sortable', useSortable: () => ({}) },
+    ...overrides,
   }).ScrollableGroupNavigation
 }
+
+// Server rendering keeps the interval between sensor activation and the first layout
+// effect open: a fast release here resets DndContext without a public drag-end event.
+function mountBeforeDragCommit() {
+  const buttons = []
+  const Navigation = loadNavigation(undefined, {
+    react: React,
+    '@dnd-kit/core': dnd,
+    '@dnd-kit/sortable': sortable,
+    '../../ui/context-menu': {
+      ContextMenu: ({ children }) => children,
+      ContextMenuTrigger({ children }) {
+        // Register the draggable as the mount effect would, without committing a drag.
+        const id = children.props['data-scroll-group-id']
+        dnd.useDndContext().draggableNodes.set(id, { id, data: { current: {} } })
+        const button = React.Children.toArray(children.props.children).find(
+          el => el.type === 'button'
+        )
+        buttons.push(button.props)
+        return children
+      },
+      ContextMenuContent: () => null,
+      ContextMenuItem: () => null,
+    },
+  })
+  const selected = []
+  renderToStaticMarkup(
+    React.createElement(Navigation, {
+      sections: ['a', 'b', 'c', 'd'].map((groupId, index) => ({
+        groupId,
+        index,
+        previewItems: [],
+      })),
+      currentPage: 0,
+      containerRef: { current: null },
+      onActivePageChange: page => selected.push(page),
+      onReorderGroup: assert.fail,
+    })
+  )
+  return { buttons, selected }
+}
+
+test('a release or cancellation before drag commit cannot lock subsequent sidebar clicks', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { buttons, selected } = mountBeforeDragCommit()
+  const previous = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = new EventTarget()
+  globalThis.document = Object.assign(new EventTarget(), { getSelection: () => null })
+  t.after(() => Object.assign(globalThis, previous))
+
+  function gesture(index, distance, end = 'pointerup') {
+    const pointer = type =>
+      Object.assign(new Event(type), {
+        isPrimary: true,
+        button: 0,
+        clientX: 0,
+        clientY: type === 'pointerdown' ? 0 : distance,
+      })
+    const button = buttons[index]
+    button.onPointerDown({ nativeEvent: pointer('pointerdown') })
+    if (distance) document.dispatchEvent(pointer('pointermove'))
+    document.dispatchEvent(pointer(end))
+    const click = new Event('click', { cancelable: true })
+    document.dispatchEvent(click)
+    if (!click.cancelBubble && end === 'pointerup') button.onClick(click)
+    return click.cancelBubble
+  }
+
+  function switchRepeatedly() {
+    for (let i = 0; i < 48; i++) {
+      const index = [2, 1, 3, 0][i % 4]
+      gesture(index, i % 2 ? 4 : 0)
+      assert.deepEqual(selected.splice(0), [index], `click ${i + 1} should select group ${index}`)
+      t.mock.timers.tick(20)
+    }
+  }
+
+  switchRepeatedly()
+  for (const end of ['pointerup', 'pointercancel']) {
+    assert.equal(gesture(1, 7, end), true, 'the real pointer sensor intercepted the drag click')
+    t.mock.timers.runAll()
+    assert.deepEqual(selected, [])
+    switchRepeatedly()
+    t.mock.timers.runAll()
+    gesture(3, 0)
+    assert.deepEqual(selected.splice(0), [3], `a later click must still work after ${end}`)
+  }
+})
 
 test('only the current sidebar group gets the Dock material in both layouts', () => {
   const ScrollableGroupNavigation = loadNavigation()
@@ -158,7 +256,6 @@ test('only the current sidebar group gets the Dock material in both layouts', ()
     assert.match(second.className, /scroll-grid-group-drop-target/)
     buttons[1].onClick()
     const dnd = nodes.find(props => props.onDragEnd)
-    dnd.onDragStart({ active: { id: 'a' } })
     dnd.onDragEnd({ active: { id: 'a' }, over: { id: 'b' } })
     assert.deepEqual(calls, [1, { top: 0, behavior: 'smooth' }, [0, 1]])
   }

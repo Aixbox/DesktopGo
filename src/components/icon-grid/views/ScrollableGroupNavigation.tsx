@@ -87,11 +87,10 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
+  useDndContext,
   useSensor,
   useSensors,
-  type DragCancelEvent,
   type DragEndEvent,
-  type DragStartEvent,
 } from '@dnd-kit/core'
 import {
   SortableContext,
@@ -286,6 +285,7 @@ interface SortableGroupBindings {
   setNodeRef: ReturnType<typeof useSortable>['setNodeRef']
   style: CSSProperties
   isDragging: boolean
+  isSorting: boolean
 }
 
 function SortableScrollGroup({
@@ -297,16 +297,18 @@ function SortableScrollGroup({
   disabled: boolean
   children: (bindings: SortableGroupBindings) => ReactNode
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id,
-    disabled,
-  })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isSorting } =
+    useSortable({
+      id,
+      disabled,
+    })
   return children({
     attributes,
     listeners,
     setNodeRef,
     style: { transform: CSS.Transform.toString(transform), transition },
     isDragging,
+    isSorting,
   })
 }
 
@@ -340,12 +342,10 @@ export function ScrollableGroupNavigation({
   onDeleteGroup,
 }: ScrollableGroupNavigationProps) {
   const groupItemRefs = useRef(new Map<number, HTMLDivElement>())
-  const groupDragDidMoveRef = useRef(false)
   const [groupComposerOpen, setGroupComposerOpen] = useState(false)
   const [editingGroupIndex, setEditingGroupIndex] = useState<number | null>(null)
   const [selectedGroupIcon, setSelectedGroupIcon] = useState<ScrollGroupIcon>('briefcase')
   const [groupName, setGroupName] = useState(() => translate('工作'))
-  const [activeDraggedGroupIndex, setActiveDraggedGroupIndex] = useState<number | null>(null)
   const { resizeProps, toggleSidebar } = useScrollSidebarResize(
     sidebarCompact,
     onSidebarCompactChange
@@ -355,10 +355,6 @@ export function ScrollableGroupNavigation({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
   const groupSortIds = useMemo(() => sections.map(section => section.groupId), [sections])
-  const activeDraggedSection =
-    activeDraggedGroupIndex === null
-      ? null
-      : (sections.find(section => section.index === activeDraggedGroupIndex) ?? null)
 
   const selectSection = (index: number) => {
     onActivePageChange(index)
@@ -399,27 +395,13 @@ export function ScrollableGroupNavigation({
     setSelectedGroupIcon('briefcase')
     setGroupName(translate('工作'))
   }
-  const finishGroupDrag = () => {
-    setActiveDraggedGroupIndex(null)
-    window.setTimeout(() => {
-      groupDragDidMoveRef.current = false
-    }, 0)
-  }
-  const handleGroupDragStart = (event: DragStartEvent) => {
-    const sourceIndex = groupSortIds.indexOf(String(event.active.id))
-    if (sourceIndex < 0) return
-    groupDragDidMoveRef.current = true
-    setActiveDraggedGroupIndex(sourceIndex)
-  }
   const handleGroupDragEnd = (event: DragEndEvent) => {
     const sourceIndex = groupSortIds.indexOf(String(event.active.id))
     const targetIndex = groupSortIds.indexOf(String(event.over?.id))
-    finishGroupDrag()
     if (sourceIndex >= 0 && targetIndex >= 0 && sourceIndex !== targetIndex) {
       onReorderGroup(sourceIndex, targetIndex)
     }
   }
-  const handleGroupDragCancel = (_event: DragCancelEvent) => finishGroupDrag()
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -474,18 +456,16 @@ export function ScrollableGroupNavigation({
           </button>
         </div>
 
-        <div
-          className={[
-            'scroll-grid-sidebar-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto py-1.5',
-            sidebarCompact ? 'px-1.5' : 'px-2',
-          ].join(' ')}
+        <DndContext
+          sensors={groupSensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleGroupDragEnd}
         >
-          <DndContext
-            sensors={groupSensors}
-            collisionDetection={closestCenter}
-            onDragStart={handleGroupDragStart}
-            onDragEnd={handleGroupDragEnd}
-            onDragCancel={handleGroupDragCancel}
+          <div
+            className={[
+              'scroll-grid-sidebar-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto py-1.5',
+              sidebarCompact ? 'px-1.5' : 'px-2',
+            ].join(' ')}
           >
             <SortableContext items={groupSortIds} strategy={verticalListSortingStrategy}>
               <div className={sidebarCompact ? 'grid min-w-0 gap-0.5' : 'grid min-w-0 gap-1'}>
@@ -540,7 +520,7 @@ export function ScrollableGroupNavigation({
                                 {...sortable.attributes}
                                 {...sortable.listeners}
                                 onClick={event => {
-                                  if (groupDragDidMoveRef.current) {
+                                  if (sortable.isSorting) {
                                     event.preventDefault()
                                     return
                                   }
@@ -598,101 +578,37 @@ export function ScrollableGroupNavigation({
                 })}
               </div>
             </SortableContext>
-            {typeof document !== 'undefined'
-              ? createPortal(
-                  <DragOverlay
-                    zIndex={250}
-                    dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
-                  >
-                    {activeDraggedSection ? (
-                      <div
-                        data-grid-mode-nav
-                        className={[
-                          'flex h-full w-full min-w-0 cursor-grabbing items-center overflow-hidden rounded-md bg-background/96 text-foreground shadow-[0_14px_36px_rgba(15,23,42,0.24)] ring-1 ring-border/80 dark:shadow-[0_16px_42px_rgba(0,0,0,0.5)]',
-                          sidebarCompact
-                            ? 'flex-col justify-center gap-1 px-1 py-1.5 text-center'
-                            : 'gap-2 px-2.5 py-1.5 text-left',
-                        ].join(' ')}
-                      >
-                        {activeDraggedSection.meta ? (
-                          <CustomGroupIcon icon={activeDraggedSection.meta.icon} />
-                        ) : (
-                          <GroupPreviewIcon items={activeDraggedSection.previewItems} />
-                        )}
-                        <span
-                          className={
-                            sidebarCompact
-                              ? 'w-full min-w-0 overflow-hidden'
-                              : 'min-w-0 flex-1 overflow-hidden'
-                          }
-                        >
-                          <span
-                            className={[
-                              'block w-full truncate font-medium',
-                              sidebarCompact ? 'text-[11px] leading-3.5' : 'text-[13px] leading-4',
-                            ].join(' ')}
-                          >
-                            {activeDraggedSection.meta?.name ??
-                              translate('网格 {index}', {
-                                index: activeDraggedSection.index + 1,
-                              })}
-                          </span>
-                          {!sidebarCompact ? (
-                            <span className="mt-0.5 block truncate text-[11px] leading-3.5 text-muted-foreground">
-                              {translate('{count} 项', { count: activeDraggedSection.itemCount })}
-                            </span>
-                          ) : null}
-                        </span>
-                        {!sidebarCompact ? (
-                          <GripVertical
-                            aria-hidden="true"
-                            className="h-4 w-4 shrink-0 text-muted-foreground/65"
-                          />
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </DragOverlay>,
-                  document.body
-                )
-              : null}
-          </DndContext>
-        </div>
-
-        <div
-          className={[
-            'scroll-grid-sidebar-footer flex h-12 shrink-0 items-center border-t',
-            sidebarCompact ? 'justify-center px-1' : 'justify-end px-3',
-          ].join(' ')}
-        >
-          <button
-            type="button"
-            data-grid-mode-nav
-            aria-label={translate(sidebarCompact ? '展开侧栏' : '收起侧栏')}
-            title={translate(sidebarCompact ? '展开侧栏' : '收起侧栏')}
-            aria-pressed={sidebarCompact}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-foreground/70 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-            onClick={toggleSidebar}
+          </div>
+          <div
+            className={[
+              'scroll-grid-sidebar-footer flex h-12 shrink-0 items-center border-t',
+              sidebarCompact ? 'justify-center px-1' : 'justify-end px-3',
+            ].join(' ')}
           >
-            {sidebarCompact ? (
-              <PanelLeftOpen className="h-4 w-4" />
-            ) : (
-              <PanelLeftClose className="h-4 w-4" />
+            <button
+              type="button"
+              data-grid-mode-nav
+              aria-label={translate(sidebarCompact ? '展开侧栏' : '收起侧栏')}
+              title={translate(sidebarCompact ? '展开侧栏' : '收起侧栏')}
+              aria-pressed={sidebarCompact}
+              className="flex h-8 w-8 items-center justify-center rounded-md text-foreground/70 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+              onClick={toggleSidebar}
+            >
+              {sidebarCompact ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+
+          <SidebarResizer resizeProps={resizeProps} />
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <GroupDragOverlay sections={sections} sidebarCompact={sidebarCompact} />,
+              document.body
             )}
-          </button>
-        </div>
-        <button
-          type="button"
-          role="separator"
-          disabled={activeDraggedGroupIndex !== null}
-          aria-label={translate('调整侧栏宽度')}
-          aria-orientation="vertical"
-          aria-keyshortcuts="ArrowLeft ArrowRight Home End"
-          title={translate('调整侧栏宽度')}
-          data-grid-mode-nav
-          data-no-window-drag="true"
-          className="scroll-grid-sidebar-resizer absolute inset-y-0 z-10 touch-none cursor-col-resize"
-          {...resizeProps}
-        />
+        </DndContext>
       </aside>
 
       {groupComposerOpen && typeof document !== 'undefined'
@@ -809,5 +725,88 @@ export function ScrollableGroupNavigation({
           )
         : null}
     </>
+  )
+}
+
+// A quick release can precede the first drag commit, so dnd-kit may never publish
+// an end/cancel callback. Read its live state instead of latching drag start locally.
+function GroupDragOverlay({
+  sections,
+  sidebarCompact,
+}: Pick<ScrollableGroupNavigationProps, 'sections' | 'sidebarCompact'>) {
+  const { active } = useDndContext()
+  const activeDraggedSection = sections.find(section => section.groupId === active?.id)
+  return (
+    <DragOverlay
+      zIndex={250}
+      dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }}
+    >
+      {activeDraggedSection ? (
+        <div
+          data-grid-mode-nav
+          className={[
+            'flex h-full w-full min-w-0 cursor-grabbing items-center overflow-hidden rounded-md bg-background/96 text-foreground shadow-[0_14px_36px_rgba(15,23,42,0.24)] ring-1 ring-border/80 dark:shadow-[0_16px_42px_rgba(0,0,0,0.5)]',
+            sidebarCompact
+              ? 'flex-col justify-center gap-1 px-1 py-1.5 text-center'
+              : 'gap-2 px-2.5 py-1.5 text-left',
+          ].join(' ')}
+        >
+          {activeDraggedSection.meta ? (
+            <CustomGroupIcon icon={activeDraggedSection.meta.icon} />
+          ) : (
+            <GroupPreviewIcon items={activeDraggedSection.previewItems} />
+          )}
+          <span
+            className={
+              sidebarCompact ? 'w-full min-w-0 overflow-hidden' : 'min-w-0 flex-1 overflow-hidden'
+            }
+          >
+            <span
+              className={[
+                'block w-full truncate font-medium',
+                sidebarCompact ? 'text-[11px] leading-3.5' : 'text-[13px] leading-4',
+              ].join(' ')}
+            >
+              {activeDraggedSection.meta?.name ??
+                translate('网格 {index}', {
+                  index: activeDraggedSection.index + 1,
+                })}
+            </span>
+            {!sidebarCompact ? (
+              <span className="mt-0.5 block truncate text-[11px] leading-3.5 text-muted-foreground">
+                {translate('{count} 项', { count: activeDraggedSection.itemCount })}
+              </span>
+            ) : null}
+          </span>
+          {!sidebarCompact ? (
+            <GripVertical
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-muted-foreground/65"
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </DragOverlay>
+  )
+}
+
+function SidebarResizer({
+  resizeProps,
+}: Pick<ReturnType<typeof useScrollSidebarResize>, 'resizeProps'>) {
+  const { active } = useDndContext()
+  return (
+    <button
+      type="button"
+      role="separator"
+      disabled={active !== null}
+      aria-label={translate('调整侧栏宽度')}
+      aria-orientation="vertical"
+      aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+      title={translate('调整侧栏宽度')}
+      data-grid-mode-nav
+      data-no-window-drag="true"
+      className="scroll-grid-sidebar-resizer absolute inset-y-0 z-10 touch-none cursor-col-resize"
+      {...resizeProps}
+    />
   )
 }
