@@ -1,3 +1,4 @@
+import type { PlanRef } from '../components/ai/contracts/capability'
 import type { PersistedLayout } from '../components/icon-grid/model'
 import type { AgentUsage } from '../components/ai/agentContext'
 import { invoke } from '@tauri-apps/api/core'
@@ -77,6 +78,8 @@ export interface AiOrganizeMessage {
 export interface AiOrganizeSnapshot {
   id: string
   planNumber?: number
+  /** Local journal link only; never authorization or execution data. */
+  planRef?: PlanRef
   layoutVersion?: string
   layout?: PersistedLayout
   /** Only valid in the current pair of windows; never restored from disk. */
@@ -340,6 +343,14 @@ const normalizeMessage = (value: unknown): AiOrganizeMessage | null => {
   }
 }
 
+function normalizePlanRef(value: unknown): PlanRef | undefined {
+  if (!isRecord(value)) return
+  const planId = asString(value.planId)
+  const revision = asNumber(value.revision, 0)
+  if (/^[\w-]{1,128}$/.test(planId) && Number.isSafeInteger(revision) && revision > 0)
+    return { planId, revision }
+}
+
 const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
   if (!isRecord(value)) return null
   const groups = normalizeGroups(value.groups)
@@ -366,6 +377,7 @@ const normalizeSnapshot = (value: unknown): AiOrganizeSnapshot | null => {
   return {
     id: asString(value.id, createAiOrganizeId('ai-snapshot')),
     planNumber: asNumber(value.planNumber, 0) || undefined,
+    planRef: normalizePlanRef(value.planRef),
     layoutVersion: asString(value.layoutVersion) || undefined,
     layout: normalizeDraftLayout(value.layout),
     createdAt: asNumber(value.createdAt),

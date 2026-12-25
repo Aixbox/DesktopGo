@@ -17,7 +17,15 @@ const icons = ['one', 'two', 'three', 'four'].map(id => ({
 
 for (const scope of ['paged', 'scroll']) {
   test(`${scope} CLI and chat share version checks and the real layout writer`, async context => {
-    globalThis.window = { crypto: globalThis.crypto }
+    let approved = false
+    const prompts = []
+    globalThis.window = {
+      crypto: globalThis.crypto,
+      confirm: prompt => {
+        prompts.push(prompt)
+        return approved
+      },
+    }
     setLayoutHistoryPaused(true)
     context.after(() => {
       setLayoutHistoryPaused(false)
@@ -105,16 +113,32 @@ for (const scope of ['paged', 'scroll']) {
     assert.equal(writes, previousWrites)
     assert.deepEqual(await readLayoutStrict(scope), baseline)
     assert.equal(refreshes, 0)
+    await assert.rejects(run('apply', { planId }), /取消/)
+    assert.match(prompts[0], /DesktopGo CLI/)
+    assert.match(prompts[0], scope === 'paged' ? /分页/ : /侧栏/)
+    assert.match(prompts[0], /文件夹.*工具/)
+    assert.match(prompts[0], /图标.*two/)
+    assert.doesNotMatch(prompts[0], /Private|\[\]|folder:/)
+    assert.deepEqual(await readLayoutStrict(scope), baseline)
+    approved = true
     await run('apply', { planId })
     const applied = await readLayoutStrict(scope)
+    assert.equal(prompts[1], prompts[0])
     assert.equal(applied.items[0].name, '工具')
     assert.deepEqual(applied.items[0].children, ['two', 'one'])
     assert.deepEqual(applied.dockKeys, ['four'])
     assert.equal(refreshes, 1)
+    const writesAfterApply = writes
+    const repeated = await run('preview', { version: (await run('list')).version, groups })
+    assert.equal(repeated.unchanged, true)
+    assert.equal(repeated.planId, undefined)
+    assert.equal(writes, writesAfterApply)
     await assert.rejects(run('showPreview', plan), /变更/)
     assert.equal(previews.length, 3)
     await assert.rejects(run('commit', plan), /变更/)
     await run('restore', { planId })
+    assert.match(prompts[2], /撤销/)
+    assert.match(prompts[2].split('变更后')[0], /文件夹.*工具/)
     const restored = await readLayoutStrict(scope)
     assert.deepEqual(restored.items, baseline.items)
     assert.deepEqual(restored.slots, baseline.slots)

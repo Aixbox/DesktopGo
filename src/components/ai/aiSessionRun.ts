@@ -18,9 +18,10 @@ import type { PersistedLayout } from '../icon-grid/model'
 // Only an explicit selection of a saved plan may adopt a new baseline. Applying
 // still checks that baseline again, including changes made during the preview.
 export function selectSavedPlan(plan: AiOrganizeSnapshot, current: OrganizeSnapshot) {
-  if (plan.layoutVersion === current.version) return { ...plan, sourcePreview: undefined }
   const layout = plan.layout
   if (!plan.layoutVersion) throw new Error('该方案没有布局版本，请重新生成。')
+  if (!layout && plan.layoutVersion === current.version && plan.groups.length)
+    return { ...plan, sourcePreview: undefined }
   if (!layout || Boolean(layout.scrollGroups) !== (current.scope === 'scroll'))
     throw new Error('该方案与当前布局模式不兼容，请重新生成。')
   const widgets = (value?: PersistedLayout) =>
@@ -41,7 +42,12 @@ export function selectSavedPlan(plan: AiOrganizeSnapshot, current: OrganizeSnaps
   } catch {
     throw new Error('该方案与当前图标库不兼容，请重新生成。')
   }
-  return { ...plan, layoutVersion: current.version, sourcePreview: undefined }
+  return {
+    ...plan,
+    planRef: plan.layoutVersion === current.version ? plan.planRef : undefined,
+    layoutVersion: current.version,
+    sourcePreview: undefined,
+  }
 }
 
 function planContents(
@@ -64,10 +70,11 @@ export function updatePlan(
   session: AiOrganizeSession,
   id: string,
   layout: PersistedLayout | undefined,
-  groups = layout ? draftGroups(layout) : []
+  groups = layout ? draftGroups(layout) : [],
+  planRef?: AiOrganizeSnapshot['planRef']
 ) {
   const snapshots = session.snapshots.map(plan =>
-    plan.id === id ? { ...plan, ...planContents(layout, groups, plan.leftover) } : plan
+    plan.id === id ? { ...plan, planRef, ...planContents(layout, groups, plan.leftover) } : plan
   )
   return { ...session, updatedAt: Date.now(), snapshots }
 }
