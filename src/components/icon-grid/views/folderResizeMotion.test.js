@@ -63,7 +63,8 @@ function loadResizeComponents(rtl) {
   const { OuterFolderTile } = loadModule('./OuterFolderTile.tsx', {
     react: { memo: component => component },
     '../../../lib/i18n': { translate: value => value },
-    '../../../stores/iconStore': { useIconStore: selector => selector({ titleLineCount: 'two' }) },
+    '../../ai/preview/entry': {},
+    '../../ai/preview/store': { useIconStore: selector => selector({ titleLineCount: 'two' }) },
     '../../ui/menu': new Proxy({}, { get: (_, name) => `menu.${name}` }),
     '../../icons/FocusedItemMenu': { FocusedItemMenu: 'FocusedItemMenu' },
     '../model': gridModel,

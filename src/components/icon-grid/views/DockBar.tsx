@@ -747,6 +747,7 @@ export function DockBar({
                       </IconContextMenu>
                     ) : item.kind === 'folder' ? (
                       <DockFolderContextMenu
+                        folderId={id}
                         name={item.name}
                         folderOpen={folderOpen}
                         sharedLayoutActive={folderLayoutActive}

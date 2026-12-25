@@ -13,7 +13,7 @@ import { ResizableIcon } from './ResizableIcon'
 import { getIconPreviewSurfaceRadius } from './iconTileMetrics'
 import { scaledRadius } from './folderVisualPolicy'
 import { translate } from '../../../lib/i18n'
-import { useIconStore } from '../../../stores/iconStore'
+import { useIconStore } from '../../ai/preview/store'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import {
   getIconGridTitleMetrics,

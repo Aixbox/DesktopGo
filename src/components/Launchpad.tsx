@@ -29,7 +29,8 @@ import { AppLaunchStatus } from '@/components/launchpad/AppLaunchStatus'
 import { LaunchpadWindowControls } from '@/components/launchpad/LaunchpadWindowControls'
 import { useLayoutRequests } from '@/components/launchpad/useLayoutRequests'
 import { AiLayoutPreviewBar } from '@/components/launchpad/AiLayoutPreviewBar'
-import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
+import { useLaunchpadAssistant } from '@/components/ai/useOpenAiWindow'
+import { usePlanPreview } from './ai/preview/usePlanPreview'
 import { LaunchpadIconArea } from '@/components/launchpad/LaunchpadIconArea'
 import { LaunchpadSearchBar } from '@/components/launchpad/LaunchpadSearchBar'
 import { LaunchpadSelectionToolbar } from '@/components/launchpad/LaunchpadSelectionToolbar'
@@ -178,8 +179,10 @@ export function Launchpad() {
   }, [])
   const [isQuickImportOpen, setIsQuickImportOpen] = useState(openImportOnReplacement)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [previewActive, setPreviewActive] = useState(false)
   const iconImport = useLaunchpadIconImportController({
-    dropEnabled: !onboarding && !isQuickImportOpen && !editingHiddenEntry && !drawerOpen,
+    dropEnabled:
+      !previewActive && !onboarding && !isQuickImportOpen && !editingHiddenEntry && !drawerOpen,
     icons,
     fetchIcons,
     customNames,
@@ -246,28 +249,41 @@ export function Launchpad() {
     deleteLayoutVersion,
     closeLayoutNameDialog,
   } = layoutLibrary
-  const {
-    preview: aiPreview,
-    editPreview,
-    dismiss: dismissAiPreview,
-  } = useLayoutRequests(
+  const blocked =
     Boolean(onboarding) ||
-      isLayoutLibraryOpen ||
-      drawerOpen ||
-      selectionMode ||
-      loading ||
-      isImportingDrop ||
-      addIconDialogOpen ||
-      isQuickImportOpen,
-    bumpLayoutToken,
-    closeSearchAndSelection
+    isLayoutLibraryOpen ||
+    drawerOpen ||
+    selectionMode ||
+    loading ||
+    isImportingDrop ||
+    addIconDialogOpen ||
+    isQuickImportOpen
+  const legacy = useLayoutRequests(blocked, bumpLayoutToken, closeSearchAndSelection)
+  const plan = usePlanPreview(
+    entries,
+    blocked || !!legacy.preview || entryPending,
+    closeSearchAndSelection,
+    windowMode
   )
+  const aiPreview = plan.view ?? legacy.preview
+  const editPreview = plan.view?.edit ?? legacy.editPreview
+  const dismissAiPreview = plan.view?.dismiss ?? legacy.dismiss
+  const displayedMode = aiPreview?.scope ?? launchpadGridViewMode
   const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
+  useLayoutEffect(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setPreviewActive(!!aiPreview)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [aiPreview])
   const drawerAvailable =
-    drawerModeEnabled &&
+    (plan.view?.request.grid.drawerModeEnabled ?? drawerModeEnabled) &&
     !onboarding &&
     !selectionMode &&
-    !layoutLocked &&
+    (!layoutLocked || plan.ready) &&
     !layoutNameDialog &&
     !isQuickImportOpen &&
     !addIconDialogOpen &&
@@ -322,13 +338,12 @@ export function Launchpad() {
   const paginationBottom = isLayoutLibraryOpen
     ? (layoutDrawerCollapsed ? LAYOUT_DRAWER_COLLAPSED_HEIGHT : LAYOUT_DRAWER_HEIGHT) + 16
     : 0
-  const openAi = useOpenAiWindow()
-  const enterAiOrganizeMode = useCallback(() => {
-    clearSelection()
-    setIsSearchPanelOpen(false)
-    setIsFilterMenuOpen(false)
-    void openAi()
-  }, [clearSelection, openAi])
+  const enterAiOrganizeMode = useLaunchpadAssistant(
+    launchpadGridViewMode,
+    selectedIconKeys,
+    closeSearchAndSelection,
+    !!aiPreview
+  )
 
   const handleEnterSelectionMode = useCallback(
     (initialKey?: string) => {
@@ -671,13 +686,15 @@ export function Launchpad() {
       <ContextMenuTrigger asChild>
         <div
           ref={launchpadSurfaceRef}
-          data-window-expanded={windowMode === 'fullscreen'}
+          style={plan.bounds}
+          data-plan-preview={plan.view ? 'true' : undefined}
+          data-window-expanded={(plan.view?.request.grid.windowMode ?? windowMode) === 'fullscreen'}
           data-edit-mode={selectionMode ? 'true' : 'false'}
           tabIndex={-1}
           className={[
             'launchpad-bg relative flex h-full w-full select-none flex-col items-center justify-center overflow-hidden outline-none',
-            launchpadGridViewMode === 'scroll' ? 'launchpad-scroll-layout' : '',
-            launchpadGridViewMode === 'scroll' && isScrollSidebarCompact
+            displayedMode === 'scroll' ? 'launchpad-scroll-layout' : '',
+            displayedMode === 'scroll' && isScrollSidebarCompact
               ? 'launchpad-scroll-sidebar-compact'
               : '',
           ].join(' ')}
@@ -697,11 +714,14 @@ export function Launchpad() {
             desktopTileEnabled={desktopTileEnabled}
             desktopTileBusy={desktopTileBusy}
             onToggleAi={enterAiOrganizeMode}
-            onToggleAlwaysOnTop={handleToggleAlwaysOnTop}
-            onToggleDesktopTile={handleToggleDesktopTile}
+            onToggleAlwaysOnTop={aiPreview ? () => {} : handleToggleAlwaysOnTop}
+            onToggleDesktopTile={aiPreview ? () => {} : handleToggleDesktopTile}
             onCenterDesktopTile={handleCenterDesktopTile}
             onMinimize={handleMinimizeWindow}
-            onClose={requestCloseLaunchpad}
+            onClose={() => {
+              if (aiPreview) dismissAiPreview()
+              requestCloseLaunchpad()
+            }}
           />
 
           {windowPersistentEnabled || desktopTileEnabled ? (
@@ -725,12 +745,15 @@ export function Launchpad() {
                     <AiLayoutPreviewBar
                       id={aiPreview.id}
                       planNumber={aiPreview.planNumber}
+                      onApply={plan.view?.apply}
+                      disabled={!!plan.view && !plan.ready}
                       onDismiss={dismissAiPreview}
                       onEdit={enterAiOrganizeMode}
                     />
                   ) : selectionMode ? (
                     <LaunchpadSelectionToolbar
                       count={selectedIconKeys.length}
+                      onAssistant={enterAiOrganizeMode}
                       onHide={handleHideSelected}
                       onDelete={handleDeleteSelected}
                       onCancel={clearSelection}
@@ -872,14 +895,16 @@ export function Launchpad() {
                 error={iconLoadError}
                 icons={aiPreview?.icons ?? entries}
                 previewLayout={previewLayout}
+                previewSettings={plan.view?.request.grid}
+                previewLocked={!!plan.view && !plan.ready}
                 onPreviewChange={aiPreview ? editPreview : layoutLibrary.editPreview}
                 onRetry={() => void fetchIcons()}
-                gridViewMode={aiPreview?.scope ?? launchpadGridViewMode}
+                gridViewMode={displayedMode}
                 layoutResetToken={aiPreview ? 0 : layoutResetToken}
                 sidebarCompact={isScrollSidebarCompact}
                 onSidebarCompactChange={setIsScrollSidebarCompact}
                 importPlacementRequest={previewLayout ? null : importPlacementRequest}
-                addIconDisabled={isImportingDrop || addIconDialogOpen}
+                addIconDisabled={!!aiPreview || isImportingDrop || addIconDialogOpen}
                 onAddIcon={() => handleAddIcons()}
                 onQuickImport={openQuickImport}
                 interactionLocked={isLayoutLibraryOpen && !previewLayout}

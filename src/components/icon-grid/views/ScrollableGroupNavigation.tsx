@@ -560,6 +560,17 @@ export function ScrollableGroupNavigation({
                             </div>
                           </ContextMenuTrigger>
                           <ContextMenuContent className="w-40">
+                            <ContextMenuItem
+                              onSelect={() =>
+                                window.dispatchEvent(
+                                  new CustomEvent('desktopgo:ask-assistant', {
+                                    detail: { kind: 'group', id: section.groupId },
+                                  })
+                                )
+                              }
+                            >
+                              {translate('AI 助手')}
+                            </ContextMenuItem>
                             <ContextMenuItem onSelect={() => openGroupEditor(section)}>
                               {translate('编辑分组')}
                             </ContextMenuItem>

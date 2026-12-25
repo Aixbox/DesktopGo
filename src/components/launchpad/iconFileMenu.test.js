@@ -45,6 +45,7 @@ function setup() {
       translate: (key, values) => (values ? Object.values(values).join('/') : key),
     },
     '@/lib/settingsStore': { getSetting: () => assert.fail('must not read move settings') },
+    '../ai/preview/entry': {},
     '@/stores/iconStore': { useIconStore, buildIconSelectionKey: icon => icon.id },
     '@tauri-apps/plugin-opener': {
       revealItemInDir: async path => {

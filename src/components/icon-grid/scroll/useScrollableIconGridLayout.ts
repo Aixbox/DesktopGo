@@ -23,7 +23,6 @@ import { resolveOuterItemIds } from '../domain/dock'
 import {
   buildPersistedItemCoordinates,
   canPlaceItemAtAnchorIndex,
-  getFootprintIndices,
   normalizeOuterSlots,
   resizeSlotPages,
 } from '../domain/topLevelLayout'
@@ -50,6 +49,8 @@ import { compactOuterSlotsWithinPages } from './scrollTopLevelLayout'
 import { normalizeScrollGroups, placeItemsInScrollGroup } from './scrollGroupLayout'
 import { measureLayoutPerformance } from '../domain/layoutPerformance'
 import { GRID_GAP, IMPORT_HIGHLIGHT_MS } from '../constants'
+import { gridProbe, initialPage } from '../../ai/preview/measurement'
+import { durableDock, forLayoutWrite } from '../domain/dockPersistence'
 import { hydrateHotseatEntries } from '../domain/hotseatLayout'
 import { getFolderLayoutProfile } from '../domain/folderLayout'
 import { useWidgetResizeHandler } from '../hooks/useWidgetResizeHandler'
@@ -115,6 +116,8 @@ export function useScrollableIconGridLayout({
   const appliedImportPlacementTokenRef = useRef<number | null>(null)
   const itemsRef = useRef<GridItem[]>([])
   const outerSlotsRef = useRef<Array<string | null>>([])
+  const wasEnabled = useRef(dockEnabled)
+  const storedDock = useRef(durableDock(null, []))
   const dockKeysRef = useRef<Array<string | null>>([])
   const hotseatEntriesRef = useRef<HotseatEntry[] | undefined>(undefined)
   const scrollGroupsRef = useRef<ScrollGroupMeta[]>([])
@@ -198,7 +201,7 @@ export function useScrollableIconGridLayout({
     const hydrationEnvironment = readLayoutHydrationEnvironment()
 
     const hydrate = async () => {
-      if (!hydratedRef.current && icons.length === 0) return
+      if (!hydratedRef.current && icons.length === 0 && !previewLayout) return
       let persisted: PersistedLayout | null = null
       const hydrationSource = resolveLayoutHydrationSource({
         hydrated: hydratedRef.current,
@@ -266,6 +269,11 @@ export function useScrollableIconGridLayout({
       const nextItems = hydratedLayout.items
       const persistedForItems = hydratedLayout.layout
       const nextItemIds = nextItems.map(getId)
+      if (hydrationSource !== 'memory' || previewLayout)
+        storedDock.current = durableDock(
+          persistedForItems,
+          hydrateDockKeys(nextItemIds, persistedForItems?.dockKeys)
+        )
       const nextDockKeys = hydrationEnvironment.dockEnabled
         ? hydrateDockKeys(nextItemIds, persistedForItems?.dockKeys)
         : []
@@ -323,6 +331,7 @@ export function useScrollableIconGridLayout({
       setDockKeys(nextDockKeys)
       setHotseatEntries(nextHotseatEntries)
       setScrollGroups(nextScrollGroups)
+      if (previewLayout) setCurrentPage(initialPage(previewLayout))
       hydratedRef.current = true
       hydratedLayoutResetTokenRef.current = layoutResetToken
       setLayoutHydrationTick(tick => tick + 1)
@@ -366,23 +375,36 @@ export function useScrollableIconGridLayout({
       })
       return
     }
+    if (dockEnabled !== wasEnabled.current) return
+    const output = forLayoutWrite(
+      storedDock.current,
+      dockEnabled,
+      items,
+      outerSlots,
+      dockKeys,
+      hotseatEntries,
+      scrollGroups,
+      layoutDimensions.pageSize
+    )
+    storedDock.current = { keys: output.keys, entries: output.entries }
     layoutWriteQueueRef.current = layoutWriteQueueRef.current
       .then(() =>
         writeLayout(
           items,
-          outerSlots,
-          dockKeys,
+          output.slots,
+          output.keys,
           layoutDimensions.pageSize,
           layoutDimensions.columns,
           nextGeometryKey,
-          scrollGroups,
+          output.groups,
           'scroll',
           persistedFolderProfileIdRef.current,
-          hotseatEntriesRef.current
+          output.entries
         )
       )
       .catch(error => console.error('Failed to persist launchpad layout:', error))
   }, [
+    dockEnabled,
     dockKeys,
     geometryKey,
     hotseatEntries,
@@ -493,6 +515,14 @@ export function useScrollableIconGridLayout({
       ) {
         captureScrollGridItemPositions()
       }
+      if (hydratedRef.current && width > 0 && height > 0)
+        gridProbe(previewLayout)?.({
+          geometryKey,
+          width,
+          height,
+          columns: finalColumns,
+          rows: finalRows,
+        })
       latestColumnsRef.current = finalColumns
       setItemWidth(columnWidth)
       setItemHeight(rowHeight)
@@ -545,6 +575,7 @@ export function useScrollableIconGridLayout({
     dockEnabled,
     geometryKey,
     itemLayoutSignature,
+    previewLayout,
     launchpadGridViewMode,
     layoutHydrationTick,
     onInitialGridReady,
@@ -641,47 +672,16 @@ export function useScrollableIconGridLayout({
   ])
 
   useEffect(() => {
-    if (!hydratedRef.current || !layoutBaselineRef.current || dockEnabled) return
-    const dockItemIds = dockKeysRef.current.filter(
-      (entry): entry is string => typeof entry === 'string'
+    wasEnabled.current = dockEnabled
+    if (!hydratedRef.current || previewLayout) return
+    const keys = hydrateDockKeys(itemsRef.current.map(getId), storedDock.current.keys)
+    setDockKeys(dockEnabled ? keys : [])
+    setHotseatEntries(
+      dockEnabled
+        ? hydrateHotseatEntries(storedDock.current.entries, keys, itemsRef.current.map(getId))
+        : undefined
     )
-    if (dockItemIds.length === 0) return
-    const layoutMetrics = getLayoutNormalizationMetrics(
-      itemsRef.current,
-      Math.max(1, columns),
-      pageSizeRef.current
-    )
-    const safePageSize = Math.max(1, layoutMetrics.pageSize)
-    const safeColumns = Math.max(1, layoutMetrics.columns)
-    const remainder = outerSlotsRef.current.length % safePageSize
-    const padded =
-      remainder > 0
-        ? [
-            ...outerSlotsRef.current,
-            ...Array.from({ length: safePageSize - remainder }, () => null),
-          ]
-        : [...outerSlotsRef.current]
-    const newPage: Array<string | null> = Array.from({ length: safePageSize }, () => null)
-    const itemById = new Map(itemsRef.current.map(item => [getId(item), item]))
-    let nextSlot = 0
-    for (const id of dockItemIds) {
-      const item = itemById.get(id)
-      if (!item) continue
-      const span = getGridItemSpan(item)
-      for (let index = nextSlot; index < safePageSize; index += 1) {
-        const indices = getFootprintIndices(index, span, safeColumns, safePageSize)
-        if (!indices || !indices.every(footprintIndex => !newPage[footprintIndex])) continue
-        newPage[index] = id
-        nextSlot = index + 1
-        break
-      }
-    }
-    const nextOuterSlots = compactEmptyPages([...padded, ...newPage], safePageSize)
-    outerSlotsRef.current = nextOuterSlots
-    dockKeysRef.current = []
-    setOuterSlots(nextOuterSlots)
-    setDockKeys([])
-  }, [columns, dockEnabled])
+  }, [dockEnabled, previewLayout])
 
   useEffect(() => {
     const request = importPlacementRequest

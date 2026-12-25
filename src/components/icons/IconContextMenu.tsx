@@ -4,6 +4,7 @@ import { Copy, EyeOff, FolderCog, FolderOpen, Minus, Pencil, Play, Trash2 } from
 import { translate } from '@/lib/i18n'
 import { shouldOpenCustomIconContextMenu } from '@/lib/iconContextMenu'
 import { getSetting, setSetting } from '@/lib/settingsStore'
+import { askAssistant } from '../ai/preview/entry'
 import { useIconStore } from '@/stores/iconStore'
 import type { DesktopIcon } from '@/types'
 import { MenuItem, MenuSeparator, MenuShortcut } from '@/components/ui/menu'
@@ -200,6 +201,9 @@ function IconMenuActions({
       >
         <Copy className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         <span>{translate('复制')}</span>
+      </MenuItem>
+      <MenuItem className="gap-2 px-2.5 py-2" onSelect={() => askAssistant('icon', icon.id)}>
+        {translate('AI 助手')}
       </MenuItem>
       <MenuItem className="gap-2 px-2.5 py-2" onSelect={() => requestIconEdit(icon)}>
         <Pencil className="h-4 w-4 text-muted-foreground" aria-hidden="true" />

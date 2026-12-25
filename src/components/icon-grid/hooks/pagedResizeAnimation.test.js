@@ -16,7 +16,7 @@ const mocks = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'framer-motion': { LayoutGroup: 'LayoutGroup' },
   'lucide-react': { ChevronLeft: 'Left', ChevronRight: 'Right' },
-  '../stores/iconStore': null,
+  './ai/preview/store': null,
   './icon-grid/hooks/usePagedIconGridLayout': null,
   './icon-grid/hooks/useGridItemResizeController': null,
   './icon-grid/hooks/usePagedGridReorderAnimations': null,
@@ -233,7 +233,7 @@ function fixture(t, kind, reduced = false) {
       return layout
     },
   }
-  modules['../stores/iconStore'] = {
+  modules['./ai/preview/store'] = {
     useIconStore: () => ({ iconSize: 'medium', selectedIconKeys: [], dockEnabled: false }),
   }
   const { IconGrid } = loadGrid(modules, window)
@@ -275,7 +275,7 @@ for (const mode of ['paged', 'scroll']) {
     const keyboard = { activeId: null }
     const modules = {
       react: runtime.react,
-      '../stores/iconStore': {
+      './ai/preview/store': {
         useIconStore: () => ({
           iconSize: 'medium',
           launchpadGridViewMode: mode,

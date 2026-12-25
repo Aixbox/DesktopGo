@@ -160,7 +160,7 @@ export function LaunchpadContextMenuContent({
       </ContextMenuCheckboxItem>
       <ContextMenuItem className="gap-2" onSelect={onAiOrganize}>
         <Bot className={MENU_ICON_CLASS} aria-hidden="true" />
-        {translate('AI 整理')}
+        {translate('AI 助手')}
       </ContextMenuItem>
       <ContextMenuSeparator />
       <MenuRadioSub

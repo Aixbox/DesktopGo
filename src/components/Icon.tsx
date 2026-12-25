@@ -6,7 +6,7 @@ import {
   ICON_GRID_TITLE_GAP,
   ICON_SIZE_CONFIG,
 } from '../types'
-import { useIconStore } from '../stores/iconStore'
+import { useIconStore } from './ai/preview/store'
 import { IconContextMenu } from './icons/IconContextMenu'
 import { useIconRename } from './icons/useIconRename'
 import { IconResizeHandle } from './icon-grid/views/IconResizeHandle'

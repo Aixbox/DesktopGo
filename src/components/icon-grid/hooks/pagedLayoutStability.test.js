@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
+import { observeGrid } from '../../ai/preview/measurement.ts'
 import * as layoutStore from '../services/layoutStore.ts'
 import { buildGridGeometryKey } from '../domain/gridGeometry.ts'
 import { buildPersistedItemCoordinates } from '../domain/topLevelLayout.ts'
@@ -27,6 +28,41 @@ const geometryKey = (width, height, dpr = 1, mode = 'medium') =>
     viewportHeight: height,
     devicePixelRatio: dpr,
   })
+
+test('hidden Dock exposes whole folders but live saves keep sparse pins through restart and toggle', async () => {
+  const data = fixture()
+  data.layout.slots[2] = null
+  data.layout.dockKeys = ['dock', null, 'folder:work']
+  data.layout.hotseatEntries = [
+    { kind: 'item', id: 'dock' },
+    null,
+    { kind: 'item', id: 'folder:work' },
+  ]
+  const grid = harness(data)
+  grid.update({ dockEnabled: false })
+  await grid.settle()
+  assert.ok(grid.value.outerSlots.includes('folder:work'))
+  assert.ok(grid.value.outerSlots.includes('dock'))
+  const saved = grid.writes.at(-1)
+  assert.deepEqual([...saved[2]], data.layout.dockKeys)
+  assert.deepEqual(saved[9], data.layout.hotseatEntries)
+  assert.ok(!saved[1].includes('folder:work'))
+  const restart = harness({
+    ...data,
+    layout: layoutStore.buildPersistedLayout(...saved.slice(0, 7), saved[8], saved[9]),
+  })
+  await restart.settle()
+  assert.deepEqual([...restart.value.dockKeys], ['dock', 'folder:work'])
+  grid.update({ dockEnabled: true })
+  await grid.settle()
+  assert.deepEqual([...grid.value.dockKeys], ['dock', 'folder:work'])
+  assert.ok(!grid.value.outerSlots.includes('dock'))
+  assert.ok(grid.writes.every(write => write[2].join() === data.layout.dockKeys.join()))
+  const preview = harness(data)
+  preview.update({ dockEnabled: false, previewLayout: data.layout })
+  await preview.settle()
+  assert.equal(preview.writes.length, 0)
+})
 
 function fixture() {
   const icons = ['a', 'b', 'c', 'large', 'last', 'dock'].map(id => ({
@@ -61,7 +97,7 @@ function fixture() {
   }
 }
 
-function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) {
+function harness({ icons, layout, key = layout.geometryKey, read, scroll } = fixture()) {
   const state = [],
     effects = [],
     frames = new Map(),
@@ -78,6 +114,7 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
       width = value
     },
     clientHeight: 480,
+    closest: () => null,
   }
   const writes = []
   const renders = []
@@ -108,6 +145,7 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
       const i = cursor++
       return (state[i] ??= { current: initial })
     },
+    useCallback: (fn, deps) => react.useMemo(() => fn, deps),
     useMemo(callback, deps) {
       const i = cursor++
       if (!sameDeps(state[i]?.deps, deps)) state[i] = { deps, value: callback() }
@@ -134,6 +172,7 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
   }
   const modules = {
     ...dependencies,
+    ...scroll?.modules,
     react,
     '../services/layoutStore': {
       ...layoutStore,
@@ -145,7 +184,7 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
     './useWidgetResizeHandler': { useWidgetResizeHandler: () => () => {} },
   }
   const exports = {}
-  runInNewContext(compiled, {
+  runInNewContext(scroll?.compiled ?? compiled, {
     exports,
     console,
     require: name => {
@@ -171,6 +210,7 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
       }
     },
     window: {
+      getComputedStyle: () => ({}),
       setTimeout,
       clearTimeout,
       addEventListener: (name, callback) => {
@@ -187,11 +227,16 @@ function harness({ icons, layout, key = layout.geometryKey, read } = fixture()) 
     dockEnabled: true,
     columnWidth: 96,
     rowHeight: 112,
+    ...(scroll && {
+      launchpadGridViewMode: 'scroll',
+      layoutRowHeight: 112,
+      tileRefs: { current: new Map() },
+    }),
   }
   const render = () => {
     cursor = 0
     dirty = false
-    output = exports.usePagedIconGridLayout(params)
+    output = (exports.usePagedIconGridLayout ?? exports.useScrollableIconGridLayout)(params)
     renders.push({
       ready: output.layoutReady,
       pageCount: getPageCountBySlots(output.outerSlots, output.pageSize, output.layoutReady),
@@ -256,6 +301,50 @@ const snapshot = value =>
       value.columns
     ),
   })
+
+test('both real grid hooks report the observed viewport and keep hidden Dock cells out of the writer', async t => {
+  const compiled = ts.transpileModule(
+    readFileSync(new URL('../scroll/useScrollableIconGridLayout.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }
+  ).outputText
+  const modules = {
+    '../../../lib/i18n': { translate: x => x },
+    '../hooks/useWidgetResizeHandler': { useWidgetResizeHandler: () => () => {} },
+    './scrollTopLevelLayout': await import('../scroll/scrollTopLevelLayout.ts'),
+    './scrollGroupLayout': await import('../scroll/scrollGroupLayout.ts'),
+  }
+  for (const scroll of [undefined, { compiled, modules }]) {
+    const data = { ...fixture(), scroll }
+    data.layout.scrollGroups = [
+      { id: 'home', name: 'Home', icon: 'grid', itemIds: ['a', 'folder:work', 'large', 'last'] },
+    ]
+    data.layout.scrollGroupItemsExplicit = true
+    data.layout.dockKeys = [null, 'dock']
+    const grid = harness(data)
+    const results = []
+    t.after(observeGrid(data.layout, m => results.push(m)))
+    t.after(() => grid.dispose())
+    grid.update({ previewLayout: data.layout, dockEnabled: false })
+    await grid.settle()
+    assert.equal(results.at(-1).width, 1120)
+    grid.resize(760, 400)
+    await grid.settle()
+    assert.equal(results.at(-1).width, 760)
+    assert.ok(results.at(-1).columns < results[0].columns)
+    assert.deepEqual(grid.writes, [])
+    const live = harness(data)
+    t.after(() => live.dispose())
+    live.update({ dockEnabled: false })
+    await live.settle()
+    if (scroll) assert.ok(live.value.scrollGroups.at(-1).itemIds.includes('dock'))
+    for (const save of live.writes) {
+      assert.equal(save[2].join(), ',dock')
+      assert.ok(!save[1].includes('dock'))
+      assert.ok(!save[6].some(group => group.itemIds.includes('dock')))
+    }
+    assert.ok(live.writes.length)
+  }
+})
 
 test('AI previews hydrate the visible grid without reading or persisting a layout', async context => {
   const { icons, layout } = fixture()

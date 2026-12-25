@@ -1,10 +1,12 @@
 import type { ReactElement } from 'react'
 import { translate } from '../../../lib/i18n'
 import { FocusedItemMenu } from '../../icons/FocusedItemMenu'
+import { askAssistant } from '../../ai/preview/entry'
 import { MenuItem } from '../../ui/menu'
 
 export function DockFolderContextMenu({
   name,
+  folderId,
   folderOpen,
   sharedLayoutActive,
   onOpen,
@@ -12,6 +14,7 @@ export function DockFolderContextMenu({
   children,
 }: {
   name: string
+  folderId: string
   folderOpen: boolean
   sharedLayoutActive: boolean
   onOpen: () => void
@@ -26,6 +29,7 @@ export function DockFolderContextMenu({
       disabled={folderOpen}
       deferOpen={sharedLayoutActive}
     >
+      <MenuItem onSelect={() => askAssistant('folder', folderId)}>{translate('AI 助手')}</MenuItem>
       <MenuItem className="px-3 py-2 text-foreground/85" onSelect={onOpen}>
         {translate('打开')}
       </MenuItem>
