@@ -17,9 +17,18 @@ import {
   resetApprovedLayouts,
 } from './iconManagerApproval.ts'
 
+import { commitDeletion, readDeletion } from './managerDeletion.ts'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const targets = [{ id: 'a' }]
-const row = { id: 'a', name: 'Private name', hidden: true, path: 'not-for-prompt' }
+const row = {
+  id: 'a',
+  name: 'Private name',
+  hidden: true,
+  path: 'not-for-prompt',
+  target_path: 'app',
+  item_type: 'file',
+  origin: 'new',
+}
 const invalid = {
   id: 'a',
   name: 'A',
@@ -59,6 +68,12 @@ function setup(t) {
       case 'lock_hidden_icons':
         return
       case 'get_icons':
+        if (args.manualSnapshot) {
+          assert.equal(args.iconSize, 64)
+          assert.equal(!!args.access, args.manualSnapshot.hidden)
+          state.before = structuredClone(args)
+          return { managed_versions: { '': state.stamp ?? state.version } }
+        }
         assert.deepEqual(args.managedVersions, { purpose: 'baseline' })
         return { managed_versions: { '': state.version } }
       case 'get_icon_manager_items':
@@ -73,7 +88,14 @@ function setup(t) {
         return
       case 'delete_icons':
         state.writes.push(args)
-        return args.targets.length
+        assert.deepEqual(args.manualBatch, state.before.manualSnapshot)
+        assert.equal(args.access, state.before.access)
+        assert.equal(args.expectedBatch, state.stamp ?? state.version)
+        assert.deepEqual(
+          args.targets,
+          args.manualBatch.items.map(({ id }) => ({ id }))
+        )
+        return state.count ?? args.targets.length
       default:
         throw Error(`Unexpected IPC: ${cmd}`)
     }
@@ -101,8 +123,16 @@ function setup(t) {
     approval.run({
       access,
       message: 'Remove 1?',
-      read,
-      commit: () => hiddenIcons.mutate('delete', targets, access),
+      read: async () =>
+        (await read())
+          ? readDeletion(
+              access ? 'managerBulk' : 'invalid',
+              [access ? row : invalid],
+              [true, true],
+              access
+            )
+          : null,
+      commit: commitDeletion,
     })
   const reset = () =>
     approval.run({ message: 'Reset?', read: readResetBaseline, commit: resetApprovedLayouts })
@@ -121,7 +151,7 @@ test('real adapter awaits the plugin window.confirm promise before rechecking an
   const pending = createManagerApproval().run({
     message: 'Remove?',
     read: () => checkLibrary(undefined, [], state.version),
-    commit: () => hiddenIcons.mutate('delete', targets),
+    commit: () => assert.fail('cancelled'),
   })
   await tick()
   assert.deepEqual(state.writes, [])
@@ -143,7 +173,16 @@ for (const answer of [true, false, undefined, 1, 'true', 'error'])
     await first
     assert.deepEqual(
       state.writes,
-      answer === true ? [{ targets, access: undefined, preserveSourceFiles: true }] : []
+      answer === true
+        ? [
+            {
+              targets,
+              expectedBatch: state.version,
+              manualBatch: state.before.manualSnapshot,
+              preserveSourceFiles: true,
+            },
+          ]
+        : []
     )
   })
 
@@ -194,7 +233,17 @@ for (const change of [
     await pending
     assert.deepEqual(
       state.writes,
-      change === 'modal-blur' ? [{ targets, access, preserveSourceFiles: true }] : []
+      change === 'modal-blur'
+        ? [
+            {
+              targets,
+              access,
+              expectedBatch: state.version,
+              manualBatch: state.before.manualSnapshot,
+              preserveSourceFiles: true,
+            },
+          ]
+        : []
     )
     if (change === 'native-revoked') assert.equal(hiddenIcons.snapshot().access, undefined)
     hiddenIcons.onBlur()
@@ -289,11 +338,37 @@ for (const change of [
   })
 
 test('source preference requires the explicit single-entry confirmation, not a bulk request', async t => {
-  const { state } = setup(t)
-  await hiddenIcons.mutate('delete', targets, undefined, 'confirmed-single')
-  await hiddenIcons.mutate('delete', [...targets, { id: 'b' }], undefined, 'confirmed-single')
-  assert.deepEqual(
-    state.writes.map(w => w.preserveSourceFiles),
-    [false, true]
+  const { state, prompt, approval } = setup(t)
+  const visible = { ...row, hidden: false }
+  const read = () => readDeletion('managerSingle', [visible], [false, true])
+  const pending = approval.run({ read, message: 'Recycle?', commit: commitDeletion })
+  await tick()
+  assert.deepEqual(state.writes, [])
+  prompt.resolve(true)
+  await pending
+  assert.equal(state.writes[0].preserveSourceFiles, false)
+  assert.equal(
+    (await readDeletion('managerBulk', [visible], [true, true])).manualBatch.items[0]
+      .preserveSourceFiles,
+    true
   )
+  for (const item_type of ['website', 'special'])
+    assert.equal(
+      (await readDeletion('managerSingle', [{ ...visible, item_type }], [true, true])).manualBatch
+        .items[0].preserveSourceFiles,
+      true
+    )
+  state.count = 0
+  await assert.rejects(commitDeletion(await read()), /conflict/)
+  assert.equal(state.writes.length, 2)
 })
+for (const stamp of ['', 'A'.repeat(64), 'b'.repeat(64)])
+  test(`no fallback on missing or stale stamp: ${stamp}`, async t => {
+    const { state, prompt, run } = setup(t)
+    const pending = run()
+    await tick()
+    state.stamp = stamp
+    prompt.resolve(true)
+    await pending
+    assert.deepEqual(state.writes, [])
+  })

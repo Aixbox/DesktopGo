@@ -136,8 +136,8 @@ export function VisibilityChooser({
   onSelect,
 }: Language & {
   hide: boolean
-  allowedIds: readonly string[]
-  onSelect: (id: string, hide: boolean) => void
+  allowedIds: readonly string[] | 'verified-hidden'
+  onSelect: (id: string, hide: boolean, name: string) => void
 }) {
   const { access, prompt } = useHiddenAccess()
   const t = categoryMessages[language]
@@ -183,7 +183,9 @@ export function VisibilityChooser({
   }, [access, hide])
   const items =
     access && result?.access === access && result.hide === hide
-      ? result.items.filter(r => allowedIds.includes(r.id))
+      ? result.items.filter(r =>
+          allowedIds === 'verified-hidden' ? !hide : allowedIds.includes(r.id)
+        )
       : null
   return (
     <section className="space-y-2 text-sm">
@@ -205,7 +207,7 @@ export function VisibilityChooser({
             <Button
               variant="ghost"
               onClick={() => {
-                if (hiddenIcons.snapshot().access === access) onSelect(id, hide)
+                if (hiddenIcons.snapshot().access === access) onSelect(id, hide, name)
               }}
             >
               {t.preview} · {hide ? t.hide : t.unhide} · <bdi>{name}</bdi>

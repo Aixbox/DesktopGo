@@ -105,16 +105,20 @@ export async function checkLayout(preview: LayoutDraft) {
   )
   ensure(validatePersistedLayout(preview.draft).valid)
 }
-export async function commitLayout(preview: LayoutDraft) {
+export async function commitLayout(preview: LayoutDraft, beforeWrite?: () => Promise<void>) {
   await checkLayout(preview)
   const acknowledged = await writePersistedLayout(
     preview.draft,
     preview.mode,
     preview.layoutRevision,
-    true
+    true,
+    beforeWrite
   ).then(
     () => true,
-    () => false
+    error => {
+      if (error instanceof PlanError) throw error
+      return false
+    }
   )
   const live = await readLayoutStrict(preview.mode)
   // A lost IPC result is not grounds to issue a second write. Only claim a
@@ -133,9 +137,13 @@ export async function checkUndoLayout(preview: LayoutDraft, after: PersistedLayo
   ensure(live, 'conflict')
   return { live, restored: restoreLayout(preview.original, after, live) }
 }
-export async function undoLayout(preview: LayoutDraft, after: PersistedLayout) {
+export async function undoLayout(
+  preview: LayoutDraft,
+  after: PersistedLayout,
+  beforeWrite?: () => Promise<void>
+) {
   const { live, restored } = await checkUndoLayout(preview, after)
-  await writePersistedLayout(restored, preview.mode, live.revision ?? 0, false)
+  await writePersistedLayout(restored, preview.mode, live.revision ?? 0, false, beforeWrite)
   const actual = await readLayoutStrict(preview.mode)
   ensure(
     actual && (restored ? equal(content(actual), content(restored)) : !actual.items.length),

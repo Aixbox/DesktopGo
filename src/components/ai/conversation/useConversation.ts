@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { listenSettingsEntry } from '../../settings/aiUsage/context'
 import { listenLaunchpadEntry } from '../useOpenAiWindow'
+import { listenResourceEntry } from './resourceEntry'
 import { createConversation } from './controller'
 
 export function useConversation(session: string | null, open: boolean) {
@@ -11,6 +12,7 @@ export function useConversation(session: string | null, open: boolean) {
   useEffect(() => {
     if (!open) return
     let disposed = false
+    const resources = listenResourceEntry(chat.entry)
     const stop = listenSettingsEntry(chat.entry)
     const launch = Promise.resolve()
       .then(() =>
@@ -26,6 +28,7 @@ export function useConversation(session: string | null, open: boolean) {
     return () => {
       disposed = true
       window.removeEventListener('pagehide', close)
+      resources()
       stop()
       void launch.then(off => off?.())
       chat.release()

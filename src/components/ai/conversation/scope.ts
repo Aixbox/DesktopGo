@@ -8,15 +8,19 @@ import {
   type SettingKey,
 } from '../contracts/index'
 import { descriptions, publicLabel, reserveLayoutIds } from '../groups/index'
+import { layoutIndex, settingImpact, protectedTopic } from './impacts'
 import { protectScope, type PreferenceImpact, type PreferencePolicy } from '../preferences/index'
 import type { LaunchpadEntry } from '../preview/entry'
 import { describeSetting, settingKeys } from '../settings/index'
 import { publicValue } from '../runtime/privacy'
 import { ensure } from '../plans/journal'
+import type { ResourceChoice } from './resourceEntry'
+import { widgetSchemas, pageId } from '../resources/widgets/index'
 import { pinnedIds } from './inventory'
 
 export type Choice =
-  | LaunchpadEntry
+  | (LaunchpadEntry & { libraryVersion?: string })
+  | ResourceChoice
   | SettingsHint
   | { kind: 'all'; layoutMode: LaunchpadGridViewMode }
   | { kind: 'settings' | 'chat' }
@@ -28,6 +32,9 @@ export type Selection = {
   generation: number
   destinationId?: string
   related?: readonly SettingKey[]
+  original?: boolean
+  replaceDock?: boolean
+  categories?: boolean
 }
 export type Inventory = {
   identity?: string
@@ -38,22 +45,8 @@ export type Inventory = {
 export const isLayout = (
   choice: Choice
 ): choice is LaunchpadEntry | { kind: 'all'; layoutMode: LaunchpadGridViewMode } =>
-  'layoutMode' in choice
+  'layoutMode' in choice && choice.kind !== 'versions' && choice.kind !== 'resources'
 export const callerId = 'desktopgo.assistant.v1'
-export function impact(id: string, setting = false): PreferenceImpact {
-  if (!setting) return { id, topics: ['layout', 'grouping', 'icons', 'folders', 'sidebar'] }
-  const category = describeSetting(id as SettingKey).category
-  return {
-    id,
-    topics: [
-      'settings',
-      ...(['theme', 'wallpaper'].includes(category) ? ['theme' as const] : []),
-      ...(/dock/i.test(id) ? ['dock' as const] : []),
-      ...(/icon/i.test(id) ? ['icons' as const] : []),
-      ...(/grid/i.test(id) ? ['layout' as const, 'sidebar' as const] : []),
-    ],
-  }
-}
 export function settingsFor(choice: Choice): SettingKey[] {
   if (choice.kind === 'item') return settingKeys.filter(k => k === choice.key)
   if (choice.kind === 'category')
@@ -83,7 +76,11 @@ export function resolveScope(
 ) {
   const { choice, locked, suggest, generation } = selection
   const { layout, icons, mode } = inventory
-  const reserved = reserveLayoutIds(choice.kind === 'all' ? 24 : 0)
+  const reserved = {
+    ...reserveLayoutIds(choice.kind === 'all' ? 24 : 0),
+    reservedWidgetIds:
+      choice.kind === 'all' ? Array.from({ length: 8 }, () => `widget:${crypto.randomUUID()}`) : [],
+  }
   const settings = [
     ...settingsFor(choice),
     ...(choice.kind === 'item' ? (selection.related ?? []) : []),
@@ -98,13 +95,14 @@ export function resolveScope(
           i.hiddenEntry || i.item_type === 'special' || /[\\/]/.test(i.id) || !publicValue(i.id, [])
       )
       .map(i => i.id),
-    ...pinnedIds(layout),
+    ...(choice.kind === 'versions' ? [] : pinnedIds(layout)),
   ])
   const selectedIds = 'selectedIds' in choice ? [...choice.selectedIds] : []
   const explicitFolders = folders.filter(f => selectedIds.includes(`folder:${f.id}`))
   // Only the explicitly picked unit may move. Its members are part of the local
   // write set, not loose icons and never separate model-visible targets.
   for (const f of folders) {
+    if (choice.kind === 'versions' || choice.kind === 'resources') continue
     const id = `folder:${f.id}`
     if (
       explicitFolders.includes(f) &&
@@ -137,7 +135,18 @@ export function resolveScope(
       }
       reserved.reservedGroupIds.forEach(id => allowed.add(id))
       allowed.add(reserved.reservedFolderId)
-      operations.push(...Object.keys(descriptions))
+      operations.push(...Object.keys(descriptions), ...Object.keys(widgetSchemas))
+      reserved.reservedWidgetIds.forEach(id => allowed.add(id))
+      layout?.items.forEach(i => {
+        if (i.type === 'widget') allowed.add(`widget:${i.id}`)
+      })
+      if (mode === 'paged')
+        for (
+          let i = 1;
+          i <= Math.ceil((layout?.slots?.length ?? 0) / (layout?.pageSize || 1)) + 1;
+          i++
+        )
+          allowed.add(pageId(i))
     } else if (choice.kind === 'background' || choice.kind === 'group') {
       ensure(containerId && candidates(inventory).some(g => g.id === containerId), 'missing')
       const group = groups.find(g => g.id === containerId)
@@ -193,18 +202,36 @@ export function resolveScope(
       allowed.add(reserved.reservedFolderId)
       if (!operations.includes('folder.create')) operations.push('folder.create')
     }
-    if (selection.web) operations.push('web.lookup')
+    if (selection.web && !protectedTopic(policy, 'categories')) operations.push('web.lookup')
+  }
+  if (choice.kind === 'resources' || choice.kind === 'versions') {
+    ensure(choice.layoutMode === sourceMode, 'conflict')
+    selectedIds.forEach(id => allowed.add(id))
+    if (choice.kind === 'resources')
+      ensure(
+        selectedIds.every(id => ids.has(id)),
+        'missing'
+      )
   }
   const allowedIds = [...allowed].filter(id => !protectedIds.has(id))
+  const byId = layoutIndex(layout)
   const scope = protectScope(
     policy,
     { allowedIds, protectedIds: [...protectedIds], operations },
-    allowedIds.map(id =>
-      impact(
-        id,
-        settings.some(k => k === id)
-      )
-    )
+    allowedIds.map((id): PreferenceImpact => {
+      const key = settings.find(k => k === id)
+      if (key) return ids.has(id) || byId.has(id) ? { id, topics: [] } : settingImpact(key)
+      if (choice.kind === 'resources') return { id, topics: ['icons'] }
+      if (choice.kind === 'versions') return { id, topics: ['layout'] }
+      if (reserved.reservedWidgetIds.includes(id)) return { id, topics: ['layout', 'widgets'] }
+      if (reserved.reservedFolderId === id) return { id, topics: ['layout', 'folders', 'grouping'] }
+      if (reserved.reservedGroupIds.includes(id))
+        return { id, topics: ['layout', 'sidebar', 'grouping'] }
+      const topics =
+        byId.get(id) ?? new Set<import('../preferences/index').PreferenceTopic>(['layout'])
+      if (ids.has(id)) topics.add('icons')
+      return { id, topics: [...topics] }
+    })
   )
   const context: OperationContext = {
     source: 'source' in choice ? choice.source : 'chat',

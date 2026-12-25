@@ -1,4 +1,29 @@
+export const resourceEnglish = {
+  放弃本次资源草稿: 'Discard this resource draft',
+  '仅限本次布局版本，应用将替换当前布局':
+    'Selected layout version only. Applying a version replaces the current layout.',
+  '旧壁纸授权已失效，请在外观设置中手动恢复。':
+    'The old wallpaper grant has expired. Restore it manually in Appearance.',
+  '布局中保留固定栏；如需替换请明确授权': 'Keep the Dock unless you explicitly approve replacement',
+  允许按布局版本替换固定栏: 'Allow this layout version to replace the Dock',
+  布局库: 'Layout library',
+  全部版本: 'All versions',
+  '比较布局版本，先不要应用': 'Compare layout versions without applying them',
+  仅本次允许读取本机壁纸原图以生成预览: 'Allow local wallpaper original for this preview only',
+  在布局中整理所选对象: 'Organize selected items in the layout',
+  '请在图标库勾选后打开 AI 助手；也可在本机添加入口。':
+    'Select items in Icon Manager and open AI Assistant, or add entries locally.',
+  '仅更改可见性，需本人验证': 'Visibility only. Personal verification required.',
+  '允许读写全局分类规则（按名称匹配，不移动图标）':
+    'Allow global category rules by name (no icon moves)',
+  打开本机管理工具: 'Open local management tools',
+  只读扫描重复和失效入口: 'Scan duplicates and invalid entries (read only)',
+  仅处理勾选项: 'Limit to checked items',
+  本人验证并隐藏: 'Verify to hide',
+  本人验证并恢复隐藏项: 'Verify to restore hidden entries',
+}
 export const conversationEnglish: Record<string, string> = {
+  ...resourceEnglish,
   'AI 助手': 'AI assistant',
   仅聊天: 'Chat only',
   设置: 'Settings',

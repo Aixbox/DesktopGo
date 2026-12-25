@@ -171,7 +171,8 @@ export function createWebSettings(
   async function remember(
     name: string,
     category: string | null,
-    expected: AiIconCategoryState
+    expected: AiIconCategoryState,
+    beforeWrite?: () => Promise<void>
   ): Promise<Result<AiIconCategoryState>> {
     const edit = async (): Promise<Result<AiIconCategoryState>> => {
       if (!name.trim() || (category !== null && !category.trim()))
@@ -187,9 +188,10 @@ export function createWebSettings(
         const builtin = builtins.find(b => same(b.name))
         if (builtin) deletedBuiltinNames.push(builtin.name)
       }
+      if (beforeWrite) await beforeWrite()
+      await store.save({ entries, deletedBuiltinNames }, user.revision, beforeWrite)
       invalidate(name)
       notify()
-      await store.save({ entries, deletedBuiltinNames }, user.revision)
       const value = await store.load()
       if (
         (user.revision !== undefined && value.revision !== user.revision + 1) ||

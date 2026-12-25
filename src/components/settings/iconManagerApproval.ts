@@ -31,6 +31,7 @@ interface Approval<T> {
   message: string
   read: () => Promise<T | null>
   commit: (snapshot: T) => Promise<void>
+  stale?: () => Promise<void>
 }
 
 /** One pending prompt per view. Replacing a selection (even A → B → A), a
@@ -41,7 +42,7 @@ export function createManagerApproval(port = desktop) {
   const invalidate = () => {
     epoch++
   }
-  async function run<T>({ access, message, read, commit }: Approval<T>) {
+  async function run<T>({ access, message, read, commit, stale }: Approval<T>) {
     if (pending) return
     const ticket = epoch
     const deadline = port.now() + 120_000
@@ -60,15 +61,18 @@ export function createManagerApproval(port = desktop) {
       let before: T | null
       try {
         before = await read()
-        if (!current() || before === null) return
+        if (!current()) return
+        if (before === null) return stale?.()
         const baseline = JSON.stringify(before)
         const ask = () => port.ask(message)
         const answer = access ? await port.access.pickFile(access, ask, port.focused) : await ask()
         if (answer !== true || !current()) return
         const after = await read()
-        if (after === null || JSON.stringify(after) !== baseline || !current()) return
+        if (!current()) return
+        if (after === null || JSON.stringify(after) !== baseline) return stale?.()
       } catch {
         // An unavailable dialog, lost grant or failed validation is not consent.
+        if (current()) return stale?.()
         return
       }
       // No await between the last guard and dispatching the actual command.

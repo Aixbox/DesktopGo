@@ -36,6 +36,16 @@ import * as scope from './scope.ts'
 import * as workspace from './workspace.ts'
 import { captureEntry } from '../preview/entry.ts'
 import { F1 } from '../contracts/tests/fixtures.ts'
+import * as wallpaperHost from '../effects/wallpaperHost.ts'
+import * as themePolicy from '../../../lib/themePolicy.ts'
+import * as resourceScope from './resourceScope.ts'
+import * as impacts from './impacts.ts'
+import { protectionFlow } from './protectionFlow.js'
+import * as resources from './resources.ts'
+import * as webCandidates from './webCandidates.ts'
+import * as reopen from './reopen.ts'
+import { resourceFlow, resourceFixture } from './resourceFlow.js'
+import { imageProof } from '../effects/proof.ts'
 const globals = {
   crypto,
   structuredClone,
@@ -66,7 +76,31 @@ async function setup(t, mode = 'scroll', initial = scroll) {
     frames = [],
     usage = [],
     sent = []
-  globalThis.window = { crypto, addEventListener() {}, removeEventListener() {} }
+  globalThis.window = {
+    crypto,
+    addEventListener() {},
+    removeEventListener() {},
+    matchMedia: () => ({ matches: true }),
+  }
+  const classes = new Set()
+  globalThis.document = {
+    documentElement: {
+      classList: {
+        add: key => classes.add(key),
+        remove: key => classes.delete(key),
+        contains: key => classes.has(key),
+      },
+    },
+  }
+  const { applyTheme, observedThemeMode } = renderModule(
+    '../../lib/theme.ts',
+    { '@/lib/settingsStore': settingsStore, './themePolicy': themePolicy },
+    { document, window }
+  )
+  applyTheme('light')
+  t.after(() => {
+    delete globalThis.document
+  })
   setLayoutHistoryPaused(true)
   const saved = {
     ...settings.settingDefaults,
@@ -92,14 +126,39 @@ async function setup(t, mode = 'scroll', initial = scroll) {
     },
   }
   let reads = 0
+  const fixture = resourceFixture(t, icons)
   const off = inventory.listenInventory(() => {
       reads++
       return state
     }),
+    base = consumers.mainConsumers(
+      () => state,
+      () => false,
+      () => true
+    ),
     offConsumer = consumers.listenAssistantConsumers(
-      consumers.mainConsumers(
-        () => state,
-        () => false,
+      consumers.afterPreview(
+        {
+          async refresh(keys) {
+            Object.assign(state, saved)
+            await base.refresh(keys.filter(k => k !== 'themeMode'))
+            if (keys.includes('themeMode')) applyTheme(saved.themeMode)
+          },
+          effective: async key =>
+            key === 'themeMode'
+              ? observedThemeMode()
+              : key === 'launchpadBackgroundImage'
+                ? imageProof(state[key], state.launchpadBackgroundSource)
+                : [
+                      'showHiddenIconsEntry',
+                      'launchpadOpenFocusTarget',
+                      'autoExtractThemeColor',
+                      'drawerModeEnabled',
+                    ].includes(key)
+                  ? state[key]
+                  : base.effective(key),
+        },
+        () => fixture.preview,
         () => true
       )
     )
@@ -112,6 +171,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
   })
   mockIPC((cmd, a) => {
     ipc.push(cmd)
+    fixture.observe?.(cmd, a)
     switch (cmd) {
       case 'plugin:store|load':
         return 1
@@ -131,6 +191,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
         return
       case 'ai_memory':
         assert.equal(a.action, 'policy')
+        if (fixture.policy) return structuredClone(fixture.policy)
         return { revision: 3, entries: [] }
       case 'get_builtin_icon_categories':
         return {
@@ -146,7 +207,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
       case 'get_window_persistent_enabled':
         return saved.windowPersistent
       default:
-        throw Error(cmd)
+        return fixture.invoke(cmd, a)
     }
   })
   await layoutStore.writePersistedLayout({ geometryKey: t.name, ...initial }, mode, 0, false)
@@ -167,6 +228,11 @@ async function setup(t, mode = 'scroll', initial = scroll) {
           async emitTo(to, event, data) {
             assert.equal(to, 'main')
             frames.push(data)
+            if (data.action === 'show') fixture.preview = true
+            if (data.action === 'clear')
+              setTimeout(() => {
+                fixture.preview = false
+              }, 10)
             const hello = event.endsWith(':hello')
             const action =
               data.action === 'measure'
@@ -220,6 +286,12 @@ async function setup(t, mode = 'scroll', initial = scroll) {
     './conversation/controller.ts',
     {
       '@tauri-apps/api/event': { emitTo: async () => {} },
+      '../effects/wallpaperHost': wallpaperHost,
+      './resourceScope': resourceScope,
+      './impacts': impacts,
+      './resources': resources,
+      './webCandidates': webCandidates,
+      './reopen': reopen,
       './classification': classification,
       '../../../lib/aiIconCategories': categories,
       './inventory': inventory,
@@ -324,6 +396,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
   }
   return {
     chat,
+    fixture,
     prompt,
     begin,
     apply,
@@ -340,6 +413,8 @@ async function setup(t, mode = 'scroll', initial = scroll) {
     layout: () => layoutStore.readLayoutStrict(mode),
   }
 }
+resourceFlow(setup)
+protectionFlow(setup)
 test('P0-03: create, edit and reorder an empty group, then explicitly authorize its stable ID for whole-folder movement', async t => {
   const f = await setup(t)
   f.chat.choose({ kind: 'all', layoutMode: 'scroll' })

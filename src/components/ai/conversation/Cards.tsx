@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Answer, ChangePlan, Clarification, PlanDiff } from '../contracts'
+import { consumerTiming } from '../effects/labels'
 import { describeSetting } from '../settings'
 import { descriptions } from '../groups'
 import { requiresSeparate, selected } from './approval'
@@ -117,6 +118,8 @@ export function PlanCard({
             disabled={
               disabled ||
               !preview ||
+              (d.kind === 'action' &&
+                /^(entry\.|resources\.|library\.|widget\.)/.test(d.capabilityId)) ||
               !!review ||
               d.dependsOn.some(id => !p.selectedDiffIds.includes(id))
             }
@@ -132,6 +135,9 @@ export function PlanCard({
             ? `${JSON.stringify(d.saved)} (${JSON.stringify(d.effective)}) → ${JSON.stringify(d.target)}`
             : `${d.before} → ${d.after} · ${d.targetIds.length}`}
         </p>
+        {d.kind === 'setting' && Object.prototype.hasOwnProperty.call(consumerTiming, d.key) && (
+          <p>{consumerTiming[d.key as keyof typeof consumerTiming][en ? 'en' : 'zh']}</p>
+        )}
         {d.dependsOn.length > 0 && (
           <p>
             {t('依赖')}:{' '}
@@ -176,9 +182,17 @@ export function PlanCard({
         {t('方案')} v{p.revision} · {status(p.state)} · {p.selectedDiffIds.length}/{p.diffs.length}{' '}
         {manual && `· ${t('手动调整')} v${manual}`}
       </header>
-      <p>{t('保留 Dock 与固定文件夹')}</p>
+      {!p.diffs.some(
+        d => d.kind === 'action' && /^(entry\.|library\.|resources\.)/.test(d.capabilityId)
+      ) && <p>{t('保留 Dock 与固定文件夹')}</p>}
       {p.diffs.some(d => d.kind === 'setting' && d.key === 'launchpadGridViewMode') && (
         <p>{t('取消模式将同时取消相关分组和移动')}</p>
+      )}
+      {p.diffs.some(d => d.kind === 'action' && d.capabilityId.startsWith('library.')) && (
+        <p>
+          {t('仅限本次布局版本，应用将替换当前布局')} · {p.context.layoutMode} ·{' '}
+          {p.context.selectedIds.join(', ')}
+        </p>
       )}
       <ul>{differences}</ul>
       {['partial', 'applying'].includes(p.state) && (
@@ -190,14 +204,15 @@ export function PlanCard({
             <button
               type="button"
               disabled={!ready}
-              onClick={() =>
+              onClick={event => {
+                if (separate.length && !event.nativeEvent.isTrusted) return
                 void work(() =>
                   c.confirm(
                     p,
                     p.confirmations.filter(scope => approved.includes(scope.diffIds[0]))
                   )
                 )
-              }
+              }}
             >
               {t(review === 'submit' ? '确认应用' : '确认撤销')} v{p.revision}
             </button>
@@ -213,7 +228,7 @@ export function PlanCard({
           </>
         ) : preview ? (
           <>
-            {!shown && (
+            {!shown && selected(p).some(d => d.preview === 'live') && (
               <button type="button" onClick={() => void work(c.show)}>
                 {t('预览')}
               </button>
@@ -226,7 +241,14 @@ export function PlanCard({
               {t('核对并应用')}
             </button>
             <button type="button" onClick={() => void work(c.dismiss)}>
-              {t('退出预览并保留草稿')}
+              {t(
+                p.diffs.some(
+                  d =>
+                    d.kind === 'action' && /^(entry\.|resources\.|library\.)/.test(d.capabilityId)
+                )
+                  ? '放弃本次资源草稿'
+                  : '退出预览并保留草稿'
+              )}
             </button>
           </>
         ) : p.state === 'applied' && p.undoRef ? (

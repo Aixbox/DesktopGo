@@ -42,7 +42,8 @@ import {
 } from '@/components/launchpad/useLaunchpadWindowController'
 import { useGridGeometryKey } from '@/components/icon-grid/hooks/useGridGeometryKey'
 import { getPagedGridGeometrySuffix } from '@/components/icon-grid/domain/pagedGridMetrics'
-import { LayoutLibraryDrawer } from '@/components/layout-library/LayoutLibraryDrawer'
+import { AssistantLibraryDrawer } from '@/components/ai/conversation/LibraryDrawer'
+import { libraryText } from '@/components/layout-library/messages'
 import { LayoutNameDialog } from '@/components/layout-library/LayoutNameDialog'
 import {
   LAYOUT_DRAWER_COLLAPSED_HEIGHT,
@@ -915,7 +916,7 @@ export function Launchpad() {
             </div>
 
             {isLayoutLibraryOpen ? (
-              <LayoutLibraryDrawer
+              <AssistantLibraryDrawer
                 currentGeometryKey={currentLayoutGeometryKey}
                 previewId={layoutPreviewId}
                 refreshToken={layoutVersionsRefreshToken}
@@ -958,7 +959,7 @@ export function Launchpad() {
           description={
             layoutNameDialog.mode === 'rename'
               ? translate('换个好记的名字，启动台的布局库里会同步显示。')
-              : translate('给当前的分页布局起个名字，之后可以在布局库里一键应用。')
+              : libraryText('给这份布局起个名字。')
           }
           initialName={layoutNameDialog.mode === 'rename' ? layoutNameDialog.initialName : ''}
           confirmLabel={

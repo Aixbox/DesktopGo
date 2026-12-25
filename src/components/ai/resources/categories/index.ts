@@ -1,5 +1,13 @@
 import { int, obj, opt, oneOf } from '@earendil-works/pi-schema'
-import { refuse, success, type CapabilityRegistry } from '../../contracts/index'
+import type { ActionDiff } from '../../plans'
+import {
+  refuse,
+  success,
+  type CapabilityRegistry,
+  type ExecutionRequest,
+  type PlanRef,
+  type Result,
+} from '../../contracts/index'
 import { catalog, categorySchema, iconIds, key, safeLabel } from './rules'
 import { CATEGORY_TABLE, targets, type CategoryService } from './service'
 
@@ -10,7 +18,8 @@ export { categoryMessages } from './messages'
 /** Only read and draft capabilities. Route returned actions through W02, never direct execution. */
 export function registerCategoryCapabilities(
   registry: CapabilityRegistry,
-  service: CategoryService
+  service: CategoryService,
+  stage?: (diff: ActionDiff, request: ExecutionRequest) => Promise<Result<PlanRef>>
 ) {
   const query = registry.register({
     id: 'resources.categories.query',
@@ -57,13 +66,19 @@ export function registerCategoryCapabilities(
     recoverable: true,
     parameters: categorySchema,
     resolve: args => success(targets(args)),
-    async execute(args, { context, signal }) {
+    async execute(args, request): Promise<Result<unknown>> {
+      const { context, signal } = request
       const result = await service.plan(args, context)
       if (signal.aborted) {
         if (result.ok && result.value) service.clear(result.value.id, context)
         return refuse('cancelled')
       }
       if (!result.ok) return refuse(result.reason)
+      if (stage && result.value) {
+        const ref = await stage(result.value, request)
+        if (!ref.ok) service.clear(result.value.id, context)
+        return ref
+      }
       return success(result.value)
     },
   })

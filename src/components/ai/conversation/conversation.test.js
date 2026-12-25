@@ -20,6 +20,7 @@ import { publicValue } from '../runtime/privacy.ts'
 import { renderModule } from '../renderAiTestModule.js'
 import * as approval from './approval.ts'
 import * as messages from './messages.ts'
+import * as labels from '../effects/labels.ts'
 import * as groups from '../groups/index.ts'
 import * as settings from '../settings/index.ts'
 
@@ -348,6 +349,7 @@ test('Clarifications and system approval are separate semantic controls', () => 
   const { QuestionCard, PlanCard } = renderModule('./conversation/Cards.tsx', {
     react: React,
     './messages': messages,
+    '../effects/labels': labels,
     './approval': approval,
     '../groups': groups,
     '../settings': settings,

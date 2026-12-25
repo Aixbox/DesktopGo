@@ -35,6 +35,10 @@ import {
   ToggleRow,
 } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
+import { listenPersonalPicker, type Picker } from '../ai/conversation/visibilityEntry'
+import { PersonalVisibility } from './PersonalVisibility'
+import { recycles } from './managerDeletion'
+import { askAboutIcons } from './askAboutIcons'
 import type { IconManagerItem, IconManagerViewMode, IconMutationTarget } from '@/types'
 import {
   RefreshCw,
@@ -64,7 +68,16 @@ const ICON_MANAGER_VIEW_MODE_OPTIONS: {
   { label: '宫格', value: 'grid', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
 ]
 
-export function IconManagerPanel({ target }: { target?: { id: string } }) {
+export function IconManagerPanel(props: { target?: { id: string } }) {
+  const [picker, show] = useState<Picker | null>(null)
+  useEffect(() => listenPersonalPicker(show), [])
+  return picker ? (
+    <PersonalVisibility key={picker.id} picker={picker} close={() => show(null)} />
+  ) : (
+    <ManagerContent {...props} />
+  )
+}
+function ManagerContent({ target }: { target?: { id: string } }) {
   const { access, prompt, configured } = useHiddenAccess()
   const [filter, setFilter] = useState<IconVisibilityFilter>('all')
   // 同一页面可再次收到跳转。仅在目标对象更新时发起验证，取消或锁定后不重弹。
@@ -111,7 +124,7 @@ function IconManagerList({
   const prefersReducedMotion = useReducedMotion()
 
   const [pendingMutation, setPendingMutation] = useState<{
-    type: 'hide' | 'unhide' | 'delete'
+    type: 'hide' | 'unhide'
     icon: IconManagerItem
   } | null>(null)
   const [addIconDialogOpen, setAddIconDialogOpen] = useState(false)
@@ -297,6 +310,8 @@ function IconManagerList({
         addIconDialogOpen,
         quickImportOpen,
         libraryVersion,
+        deleteSourceFile,
+        deleteNewFileSource,
       }),
       [
         access,
@@ -309,11 +324,14 @@ function IconManagerList({
         addIconDialogOpen,
         quickImportOpen,
         libraryVersion,
+        deleteSourceFile,
+        deleteNewFileSource,
       ]
     )
   )
 
-  const { handleBulkMutation } = useIconManagerBulkActions({
+  const { handleBulkMutation, removeSingle } = useIconManagerBulkActions({
+    policy: [deleteSourceFile, deleteNewFileSource],
     approval,
     allIcons,
     libraryVersion,
@@ -380,19 +398,10 @@ function IconManagerList({
     setMutating(true)
     try {
       const targets: IconMutationTarget[] = [{ id: mutation.icon.id }]
-      const actionLabel =
-        mutation.type === 'unhide' ? '显示' : mutation.type === 'delete' ? '删除' : '隐藏'
-      const affected = await hiddenIcons.mutate(
-        mutation.type,
-        targets,
-        access,
-        mutation.type === 'delete' && iconDeletesSource(mutation.icon)
-          ? 'confirmed-single'
-          : undefined
-      )
+      const actionLabel = mutation.type === 'unhide' ? '显示' : '隐藏'
+      const affected = await hiddenIcons.mutate(mutation.type, targets, access)
       if (affected === null) return
-      const visibilityMutation =
-        mutation.type === 'delete' ? null : { type: mutation.type, id: mutation.icon.id }
+      const visibilityMutation = { type: mutation.type, id: mutation.icon.id }
       await refreshIconManagerList()
       await notifyMainWindow()
       toast.success(
@@ -455,10 +464,6 @@ function IconManagerList({
     })
   }
 
-  // 该图标删除时是否会连同源文件：全局开关开启，或（仅新建开关开启且图标为新建创建）。
-  const iconDeletesSource = (icon: IconManagerItem) =>
-    deleteSourceFile || (deleteNewFileSource && icon.origin === 'new')
-
   const mutationDialogText = pendingMutation
     ? pendingMutation.type === 'hide'
       ? {
@@ -469,27 +474,14 @@ function IconManagerList({
           confirmLabel: translate('确认隐藏'),
           confirmVariant: 'default' as const,
         }
-      : pendingMutation.type === 'unhide'
-        ? {
-            title: translate('确认显示图标'),
-            desc: translate('图标“{name}”将重新显示在启动台。', {
-              name: pendingMutation.icon.name,
-            }),
-            confirmLabel: translate('确认显示'),
-            confirmVariant: 'default' as const,
-          }
-        : {
-            title: translate('确认删除'),
-            desc: iconDeletesSource(pendingMutation.icon)
-              ? translate('将“{name}”移出图标库，并将其源文件移入回收站。', {
-                  name: pendingMutation.icon.name,
-                })
-              : translate('将“{name}”移出图标库，不会删除原始程序、文件或文件夹。', {
-                  name: pendingMutation.icon.name,
-                }),
-            confirmLabel: translate('删除'),
-            confirmVariant: 'destructive' as const,
-          }
+      : {
+          title: translate('确认显示图标'),
+          desc: translate('图标“{name}”将重新显示在启动台。', {
+            name: pendingMutation.icon.name,
+          }),
+          confirmLabel: translate('确认显示'),
+          confirmVariant: 'default' as const,
+        }
     : null
 
   return (
@@ -555,11 +547,19 @@ function IconManagerList({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleOpenAiOrganize}
-                disabled={controlsDisabled || !!access || allIcons.length === 0}
+                onClick={() =>
+                  void askAboutIcons(
+                    filteredIcons.filter(i => selectedIconIdSet.has(i.id)),
+                    libraryVersion,
+                    handleOpenAiOrganize
+                  ).then(ok => {
+                    if (!ok) toast.error(translate('无法打开 AI 对话窗口，请重试。'))
+                  })
+                }
+                disabled={controlsDisabled || !!access || !filteredSelectedCount || !libraryVersion}
               >
                 <Bot className="h-3.5 w-3.5" />
-                {translate('AI 整理')}
+                {translate('AI 助手')} ({filteredSelectedCount})
               </Button>
               <InvalidIconScanDialog
                 disabled={controlsDisabled || !!access}
@@ -850,11 +850,11 @@ function IconManagerList({
                       <Button
                         variant="destructive"
                         size="sm"
-                        onClick={() => setPendingMutation({ type: 'delete', icon })}
+                        onClick={() => void removeSingle(icon)}
                         disabled={mutating}
                         className={viewMode === 'grid' ? 'min-w-0 flex-1' : 'shrink-0'}
                       >
-                        {iconDeletesSource(icon)
+                        {recycles(icon, [deleteSourceFile, deleteNewFileSource])
                           ? translate('删除（同时删除源文件）')
                           : translate('删除')}
                       </Button>

@@ -17,7 +17,11 @@ import { equal } from '../plans/layout'
 import { operation, targets } from '../plans/planning'
 import { checkPreferenceWrite } from '../preferences/index'
 import { describeSetting } from '../settings/index'
-import { callerId, impact } from './scope'
+import { widgetSchemas } from '../resources/widgets/index'
+import type { ResourcePorts } from './resources'
+import { callerId } from './scope'
+import { planImpacts } from './impacts'
+import { ensure, unwrap, type PlanRecord } from '../plans/journal'
 
 export const selected = (plan: ChangePlan) =>
   plan.diffs.filter(d => plan.selectedDiffIds.includes(d.id))
@@ -51,6 +55,7 @@ export async function approve(input: {
   separate: readonly ConfirmationScope[]
   current: () => OperationContext | undefined
   port: EffectsPort
+  resources?: ResourcePorts
   storage?: JournalStorage
   signal: AbortSignal
   checkPolicy?: typeof checkPreferenceWrite
@@ -71,9 +76,14 @@ export async function approve(input: {
   const approvals = plan.confirmations.filter(
     scope => scope.risk === 'L2' || input.separate.some(a => equal(a, scope))
   )
-  if (approvals.length !== selected(plan).length || selected(plan).some(d => d.risk === 'L4'))
+  if (
+    approvals.length !== selected(plan).length ||
+    (selected(plan).some(d => d.risk === 'L4') &&
+      (!input.resources || plan.diffs.length !== 1 || context.mode !== 'collaborate'))
+  )
     return refuse('confirmation-required')
-  const authority = scopeAuthority(current, Date.now() + 60000)
+  const expiresAt = Date.now() + 60000
+  const authority = scopeAuthority(current, expiresAt)
   const consumed = new Set<string>()
   authority.consume = check => {
     const args = check.args as { direction: string; diff: PlanDiff }
@@ -92,15 +102,23 @@ export async function approve(input: {
   }
   const bridge = createPlanEffectAuthority(authority)
   let effects: ReturnType<typeof createSettingsEffects> | undefined
-  const policy = () =>
-    checkPolicy(
-      Number(context.baseline.split(':')[0]),
-      selected(plan).flatMap(d => targets(d).map(id => impact(id, d.kind === 'setting')))
-    )
+  let record: PlanRecord | undefined
+  async function policy() {
+    ensure(record, 'missing')
+    return checkPolicy(Number(context.baseline.split(':')[0]), await planImpacts(plan, record))
+  }
+  async function beforeWrite() {
+    // Resource confirmations can stay open across several awaits (picker, Web Lock or dialog).
+    // Recheck the caller's private catalog/visibility binding after those waits too.
+    if (input.resources) ensure(await verify(), 'conflict')
+    unwrap(await policy())
+    ensure(!signal.aborted && Date.now() < expiresAt && equal(current(), context), 'denied')
+  }
   const guardedPort: EffectsPort = {
     read: port.read,
+    available: port.available,
     async write(changes, guard, restoring) {
-      if (!(await policy()).ok) throw new Error('protected')
+      await beforeWrite()
       guard()
       await port.write(changes, guard, restoring)
     },
@@ -108,19 +126,27 @@ export async function approve(input: {
   let verified = false
   const host: PlanHost = {
     authority: bridge.authority,
-    async resolve(row, d, action) {
+    beforeWrite,
+    actions: input.resources?.actions,
+    inspect: input.resources?.inspect,
+    async resolve(row, d, action, request) {
       if (
         action !== direction ||
         !equal(row.plan, plan) ||
         row.settingsVersion?.baseline !== context.baseline
       )
         return refuse('conflict')
+      record = row
       if (!verified) {
         if (!(await verify())) return refuse('conflict')
         verified = true
       }
       const live = await policy()
       if (!live.ok) return live
+      if (input.resources) {
+        if (plan.diffs.length !== 1 || d.kind !== 'action') return refuse('denied')
+        return input.resources.resolve(row, d, action, request)
+      }
       if (d.kind === 'setting') {
         const info = describeSetting(d.key)
         if (info.risk !== d.risk || info.preview !== d.preview || info.preview === 'none')
@@ -137,7 +163,11 @@ export async function approve(input: {
         !row.layoutIds.includes(d.id) ||
         !row.preview ||
         (d.capabilityId !== 'folder.rename' &&
-          !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId)) ||
+          !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId) &&
+          !(
+            d.capabilityId !== 'widget.query' &&
+            Object.prototype.hasOwnProperty.call(widgetSchemas, d.capabilityId)
+          )) ||
         d.risk !== 'L2' ||
         d.capabilityVersion !== 1 ||
         d.recovery !== 'undo'

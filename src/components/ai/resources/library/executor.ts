@@ -122,7 +122,8 @@ export function libraryPorts(
     })
   const apply = async (
     diff: ActionDiff,
-    request: ExecutionRequest
+    request: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
   ): Promise<Result<ActionEffect>> => {
     let attempted = false
     try {
@@ -131,7 +132,12 @@ export function libraryPorts(
       const { version, payload } = await source(diff, request, read)
       if (request.signal.aborted) return refuse('cancelled')
       snapshot(read, request.context)
-      attempted = true
+      const check = async () => {
+        if (beforeWrite) await beforeWrite()
+        ensure(!request.signal.aborted && snapshot(read, request.context), 'cancelled')
+        attempted = true
+      }
+      if (id === 'library.delete' || id === 'library.rename') await check()
       if (id === 'library.delete' && version) {
         await deleteLayoutVersion(version.id, version)
         ensure((await getLayoutVersion(version.id)) === null)
@@ -143,7 +149,7 @@ export function libraryPorts(
               ...version,
               revision: version.revision + 1,
             }))
-          : await saveNamed(scope, diff.after, version, payload)
+          : await saveNamed(scope, diff.after, version, payload, check)
       const actual = await getLayoutVersion(saved.id)
       ensure(
         actual &&
@@ -164,7 +170,7 @@ export function libraryPorts(
         : refuse('conflict')
     }
   }
-  const compensate: ActionExecutor['compensate'] = (ref, request) =>
+  const compensate: ActionExecutor['compensate'] = (ref, request, beforeWrite) =>
     guarded(async () => {
       const [prefix, diffId, versionId, revision] = JSON.parse(ref)
       ensure(prefix === 'library')
@@ -185,6 +191,7 @@ export function libraryPorts(
           current.name === diff.after,
         'conflict'
       )
+      if (beforeWrite) await beforeWrite()
       if (request.signal.aborted) return refuse('cancelled')
       if (id === 'library.rename') {
         ensure(current.id === diff.targetIds[1])
