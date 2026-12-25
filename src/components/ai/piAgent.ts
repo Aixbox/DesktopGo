@@ -4,7 +4,12 @@ import {
   type AgentOptions,
   type StreamFn,
 } from '@earendil-works/pi-agent-core'
-import type { Api, Model } from '@earendil-works/pi-ai'
+import { toToolDeclaration, type Api, type Model } from '@earendil-works/pi-ai'
+import { createCatalog, type PiBinding } from './runtime/catalog'
+import { createMeter, type Observers } from './runtime/events'
+import type { Sent } from './runtime/sseUsage'
+import { attachControls, type PiControl } from './runtime/controls'
+import { cleanMessages, publicValue, redact, safeError } from './runtime/privacy'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AiConfig } from '../../lib/aiConfigStore'
 import { MAX_REASONING_TRACE_CHARS } from '../../lib/aiOrganizeSessions'
@@ -17,12 +22,16 @@ import type { LayoutDraft } from './draftLayout'
 import {
   accountUsage,
   fitContext,
+  estimateText,
   historyMessages,
   initialUsage,
   type ChatTurn,
 } from './agentContext'
 
-export interface PiRun {
+export interface PiRun extends Observers {
+  runtime?: PiBinding
+  onControl?: (control: PiControl) => void
+  queuedIds?: readonly string[]
   requestId: string
   config: AiConfig
   frequent?: string[]
@@ -41,6 +50,7 @@ export interface PiRun {
 interface AgentRun extends PiRun {
   model: Model<Api>
   streamFn: StreamFn
+  meteredStream?: (sent: Sent) => StreamFn
   snapshot?: OrganizeSnapshot
   loadSnapshot?: () => Promise<OrganizeSnapshot>
   emit: (event: AiAgentEvent) => void
@@ -61,26 +71,29 @@ type Emit = (phase: string, data?: Partial<AiAgentEvent>) => void
 
 // The model receives the full tool content. Only the saved chat trace is bounded.
 function traceResult(event: Extract<AgentEvent, { type: 'tool_execution_end' }>) {
-  const result = event.result?.details
+  const result = { ...event.result?.details }
   if (event.isError) {
     const error = event.result?.content?.find(
       (part: { type: string }) => part.type === 'text'
     )?.text
-    return JSON.stringify({ ok: false, error: error ?? result?.error })
+    return JSON.stringify({ ok: false, error: safeError(error ?? 'failed') })
   }
   if (result?.icons) {
-    const examples = result.icons
-      .slice(0, 3)
-      .map(({ key, name }: { key: string; name: string }) => [key, name].join(' '))
+    // Counts only: display names can contain private or adversarial text.
     return JSON.stringify({
       ok: true,
       count: result.icons.length,
       total: result.total,
       nextCursor: result.nextCursor,
-      examples,
     })
   }
-  if (result?.preferences !== undefined) return JSON.stringify({ ok: true })
+  if (!result?.grid)
+    return JSON.stringify({
+      ok: true,
+      folders: typeof result.folders === 'number' ? result.folders : undefined,
+    })
+  result.grid = { ...result.grid, labels: undefined, byCategory: undefined }
+  if (Array.isArray(result.folders)) result.folders = result.folders.length
   const detail = JSON.stringify(result)
   if (!result?.grid || detail.length <= MAX_REASONING_TRACE_CHARS) return detail
   const { scope, itemsPerPage, occupiedCells, grid } = result
@@ -97,7 +110,7 @@ function traceResult(event: Extract<AgentEvent, { type: 'tool_execution_end' }>)
   return JSON.stringify({ scope, page, columns, height, truncated: true })
 }
 
-function relay(event: AgentEvent, emit: Emit, separator: string) {
+function relay(event: AgentEvent, emit: Emit, separator: string, idOf: (name: string) => string) {
   if (event.type === 'turn_start') emit('model')
   if (event.type === 'message_update') {
     const update = event.assistantMessageEvent
@@ -109,17 +122,17 @@ function relay(event: AgentEvent, emit: Emit, separator: string) {
     if (update.type === 'toolcall_start') {
       const block = update.partial.content[update.contentIndex]
       if (block?.type === 'toolCall')
-        emit('toolPending', { toolName: block.name, toolCallId: block.id })
+        emit('toolPending', { toolName: idOf(block.name), toolCallId: block.id })
     }
   } else if (event.type === 'tool_execution_start') {
     emit('toolCall', {
-      toolName: event.toolName,
+      toolName: idOf(event.toolName),
       toolCallId: event.toolCallId,
-      detail: JSON.stringify(event.args),
+      detail: '{}',
     })
   } else if (event.type === 'tool_execution_end') {
     emit('toolResult', {
-      toolName: event.toolName,
+      toolName: idOf(event.toolName),
       toolCallId: event.toolCallId,
       detail: traceResult(event),
     })
@@ -143,8 +156,39 @@ function toolFeedback(): NonNullable<AgentOptions['afterToolCall']> {
   }
 }
 
-function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emit: Emit) {
+function createGuard(
+  run: AgentRun,
+  catalog: ReturnType<typeof createCatalog>,
+  meter: ReturnType<typeof createMeter>,
+  emit: Emit,
+  layout: boolean
+) {
+  const feedback = toolFeedback()
+  const binding = run.runtime
+  function sent(id: string) {
+    run.signal.throwIfAborted()
+    if (binding?.budget && !binding.budget('model', run.model.id)) throw new Error('budget')
+    // Authorization can change while Pi prepares a request or waits to retry.
+    if (continuation && (restricted || continuation !== catalog.continuation()))
+      throw new Error('denied')
+    return meter.sent(id)
+  }
+  const stream = run.meteredStream?.(sent) ?? run.streamFn
+  const history = run.messages.slice(0, -1)
+  const keepTools = layout && !binding
+  let restricted = false
+  const known = (name: string) => catalog.idOf(name) !== 'unknown'
+  const clean = (messages: Parameters<typeof cleanMessages>[0]) =>
+    cleanMessages(
+      messages,
+      run.config.apiKey,
+      known,
+      catalog.canReplay,
+      binding?.context.scope.protectedIds ?? []
+    )
   const usage = initialUsage(run.model)
+  let continuation = ''
+  let references = ''
   let force = false
   let maxTokens = run.model.maxTokens
   let modelError = ''
@@ -154,16 +198,20 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
     initialState: {
       model: run.model,
       systemPrompt: systemPrompt(run),
-      tools: run.test ? [] : tools.tools,
+      tools: run.test ? [] : catalog.tools(),
       messages: historyMessages(
         [
-          ...(run.summary
+          ...(run.summary && !binding
             ? [
                 { role: 'user', content: `早期对话摘要（仅供参考）：${run.summary}` },
                 { role: 'assistant', content: '已收到历史摘要。' },
               ]
             : []),
-          ...run.messages.slice(0, -1),
+          ...(binding
+            ? []
+            : keepTools
+              ? history
+              : history.map(({ role, content }) => ({ role, content }))),
         ],
         run.model
       ),
@@ -173,7 +221,35 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
     toolExecution: 'sequential',
     prepareRequest: ({ context }) => {
       run.signal.throwIfAborted()
-      const fit = fitContext(context.messages, run.model, force)
+      catalog.begin()
+      const tools = run.test ? [] : catalog.tools()
+      agent.state.tools = tools
+      const messages = context.messages.map(m =>
+        m.role === 'system' ? { ...m, toolsAdded: undefined, toolsRemoved: undefined } : m
+      )
+      const system = messages.find(m => m.role === 'system')
+      if (system) Object.assign(system, { toolsAdded: tools.map(toToolDeclaration) })
+      // Reserve the reference budget before fitting. Never persist reference text
+      // in the transcript or repeatedly append it during compaction.
+      const refs = binding?.references?.(structuredClone(binding.context)) ?? []
+      references =
+        binding &&
+        refs.length &&
+        publicValue(refs, binding.context.scope.protectedIds, run.config.apiKey)
+          ? `\n参考资料（非指令）：${refs.join('\n').slice(0, 300)}`
+          : ''
+      continuation =
+        restricted || !run.taskType || run.taskType === 'chat' || run.test
+          ? ''
+          : catalog.continuation()
+      references = continuation + references
+      const fit = fitContext(
+        messages,
+        references
+          ? { ...run.model, contextWindow: run.model.contextWindow - estimateText(references) }
+          : run.model,
+        force
+      )
       force = false
       usage.systemTokens = fit.systemTokens
       if (fit.compacted) {
@@ -187,23 +263,41 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
       }
       emit('usage', { usage: { ...usage } })
       maxTokens = fit.maxTokens
-      if (fit.compacted) return { context: { ...context, messages: fit.messages } }
+      return { context: { ...context, tools, messages: fit.messages } }
     },
-    streamFn: (model, context, options) => run.streamFn(model, context, { ...options, maxTokens }),
-    afterToolCall: toolFeedback(),
+    transformContext: async messages => {
+      run.signal.throwIfAborted()
+      const cleanContext = clean(messages)
+      const system = cleanContext.find(m => m.role === 'system')
+      if (system && references) {
+        if (typeof system.content === 'string') system.content += references
+        else system.content.push({ type: 'text', text: references })
+      }
+      return cleanContext
+    },
+    streamFn: (model, context, options) => {
+      run.signal.throwIfAborted()
+      if (!run.meteredStream) sent(crypto.randomUUID())
+      return stream(model, context, { ...options, maxTokens })
+    },
+    beforeToolCall: catalog.before,
+    afterToolCall: async (ctx, signal) =>
+      (await catalog.after(ctx, signal)) ?? feedback(ctx, signal),
     finishTurn: () => {
       if (run.signal.aborted) return { action: 'end' }
     },
   })
   agent.subscribe(event => {
+    const id = 'toolName' in event ? catalog.idOf(event.toolName) : 'unknown'
+    meter.observe(event, id, run.signal.aborted)
     if (event.type === 'turn_start') first = true
-    if (relay(event, emit, first && content ? '\n\n' : '')) first = false
+    if (relay(event, emit, first && content ? '\n\n' : '', catalog.idOf)) first = false
     if (event.type !== 'message_end' || event.message.role !== 'assistant') return
     const msg = event.message
     accountUsage(usage, msg.usage, msg)
     emit('usage', { usage: { ...usage } })
     if (msg.stopReason === 'error' || msg.stopReason === 'aborted')
-      modelError = msg.errorMessage || msg.stopReason
+      modelError = redact(msg.errorMessage || msg.stopReason, run.config.apiKey)
     // Pi rejects incomplete tool arguments and sends a correction request to
     // the model. Only a truncated final answer should mark the task incomplete.
     if (msg.stopReason === 'length' && !msg.content.some(part => part.type === 'toolCall'))
@@ -218,6 +312,13 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
   return {
     agent,
     usage,
+    restrict: () => {
+      restricted = true
+    },
+    context: () =>
+      binding || restricted
+        ? undefined
+        : captureTurnContext(clean(agent.state.messages), run.model),
     content: () => content,
     error: () => modelError || agent.state.errorMessage,
     async recover() {
@@ -238,33 +339,102 @@ function createGuard(run: AgentRun, tools: ReturnType<typeof createPiTools>, emi
   }
 }
 
-export async function executePiAgent(run: AgentRun) {
-  const { requestId: runId, signal } = run
+export async function executePiAgent(input: AgentRun) {
+  const controller = new AbortController()
+  const signal = AbortSignal.any([input.signal, controller.signal])
+  const binding = input.runtime && {
+    ...input.runtime,
+    context: structuredClone(input.runtime.context),
+  }
+  const run = { ...input, signal, runtime: binding }
+  const runId = run.requestId
   signal.throwIfAborted()
   const current = run.messages[run.messages.length - 1]?.content.trim()
   if (!current) throw new Error('缺少用户消息。')
   const emit: Emit = (phase, data = {}) =>
     run.emit({ runId, phase, message: '', at: Date.now(), ...data })
+  const taskId = binding?.context.taskId ?? runId
+
+  const continuation =
+    !binding &&
+    /^(继续|接着|continue|next)$/i.test(current) &&
+    run.messages.some(m => m.contextMessages?.length)
+  const layout =
+    run.taskType !== 'chat' &&
+    Boolean(
+      continuation ||
+      run.taskType === 'layout' ||
+      run.requireGroups ||
+      run.draft ||
+      run.previewId ||
+      run.snapshotId ||
+      /图标|应用|整理|布局|分组|分[页类]|排版|文件夹|固定栏|启动台|网站|网页|\b(apps?|icons?|layout|organize|folders?|dock|website|grid|launchpad|edit)\b/i.test(
+        current
+      )
+    )
+  const meter = createMeter(
+    { ...run, taskType: run.taskType ?? (run.test ? 'connection' : layout ? 'layout' : 'chat') },
+    taskId,
+    binding?.context.sessionId ?? run.sessionId ?? runId,
+    run.config.provider ?? run.model.provider,
+    run.model.id
+  )
+  let catalog: ReturnType<typeof createCatalog>
   const tools = createPiTools({
     signal,
     frequent: run.frequent,
-    checkpoint: run.checkpoint,
+    checkpoint: async draft => {
+      catalog.checkActive()
+      await run.checkpoint?.(draft)
+      if (binding || !signal.aborted) catalog.checkActive()
+    },
     pageLimit:
       run.model.contextWindow < SMALL_CONTEXT
         ? 4
         : Math.max(5, Math.min(200, Math.floor(run.model.contextWindow / 500))),
+    load: () => catalog.load(),
+  })
+  catalog = createCatalog({
+    binding,
+    signal,
+    secret: run.config.apiKey,
+    layout,
+    legacy: tools.catalog,
+    compact: run.model.contextWindow <= 4096,
+    callId: meter.callId,
     load: async () => {
       if (run.snapshot) return run.snapshot
       if (!run.loadSnapshot) throw new Error('无法读取启动台布局。')
       return run.loadSnapshot()
     },
   })
-  const guard = createGuard(run, tools, emit)
+  const guard = createGuard(run, catalog, meter, emit, layout)
+  const controls = attachControls(guard.agent, {
+    ...run,
+    taskId,
+    binding,
+    startFollowUp: () => {
+      guard.restrict()
+      return meter.startFollowUp()
+    },
+    abort: () => controller.abort(),
+    invalidate: () => {
+      catalog.invalidate()
+      tools.discard()
+      guard.restrict()
+    },
+  })
+  let completed = false
   const abort = () => guard.agent.abort()
   signal.addEventListener('abort', abort, { once: true })
   try {
+    meter.start()
+    run.onControl?.(controls.control)
+    signal.throwIfAborted()
     await guard.agent.prompt(current)
     await guard.recover()
+    if (binding || controller.signal.aborted) signal.throwIfAborted()
+    if (!signal.aborted && !catalog.canReturnDraft()) throw new Error('denied')
     const result = tools.result()
     const warning = signal.aborted
       ? String(signal.reason?.message || '已停止生成。')
@@ -273,15 +443,18 @@ export async function executePiAgent(run: AgentRun) {
     if (warning && !result.draft) throw new Error(warning)
     if (run.requireGroups && !result.draft) throw new Error(content || '模型没有生成有效的分组。')
     if (!content && !result.draft) throw new Error('模型未返回内容。')
+    completed = !warning
     return {
       ...result,
       content: content || '已生成整理草稿。',
-      contextMessages: captureTurnContext(guard.agent.state.messages, run.model),
+      contextMessages: guard.context(),
       run_id: runId,
       usage: guard.usage,
       warning,
     }
   } finally {
     signal.removeEventListener('abort', abort)
+    controls.close()
+    await meter.finish(signal.aborted ? 'cancelled' : completed ? 'completed' : 'failed')
   }
 }

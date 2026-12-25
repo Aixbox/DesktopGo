@@ -74,7 +74,7 @@ test('Pi reads multiple pages, handles rejected tool input and returns only a va
   assert.equal(results[3].ok, true)
 })
 
-test('Pi receives icon metadata and the grid while chat retains a bounded sample and a readable layout', async () => {
+test('Pi receives icon metadata and the grid while chat retains counts without display names', async () => {
   const { run, events } = makeRun([
     call('icons_list', { cursor: 60, limit: 100 }),
     call('get_layout', { page: 3 }),
@@ -119,7 +119,6 @@ test('Pi receives icon metadata and the grid while chat retains a bounded sample
     count: 99,
     total: 159,
     nextCursor: null,
-    examples: ['i61 应用61', 'i62 应用62', 'i63 应用63'],
   })
   assert.equal(received[0].icons.length, 99)
   assert.deepEqual(received[0].icons.at(-1), {
@@ -149,7 +148,7 @@ test('Pi can propose a website without creating a real shortcut', async () => {
   assert.deepEqual(result.leftover, [])
 })
 
-test('failed organize_icons keeps its arguments and reason after later calls, retry and reload', async t => {
+test('failed organize_icons keeps only a sanitized reason after later calls, retry and reload', async t => {
   globalThis.window = { crypto: globalThis.crypto }
   t.after(() => {
     clearMocks()
@@ -189,7 +188,7 @@ test('failed organize_icons keeps its arguments and reason after later calls, re
   for (const failure of [restored.messages[0].parts[0].record, restored.messages[1].toolCalls[0]]) {
     assert.equal(failure.name, 'organize_icons')
     assert.equal(failure.state, 'error')
-    assert.deepEqual(JSON.parse(failure.argsText), invalid)
+    assert.deepEqual(JSON.parse(failure.argsText), {})
     assert.match(JSON.parse(failure.resultText).error, /Duplicate icon/)
   }
   assert.equal(restored.messages[0].parts.at(-2).record.state, 'success')

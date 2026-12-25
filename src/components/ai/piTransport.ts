@@ -2,6 +2,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StreamFn } from '@earendil-works/pi-agent-core'
 import type { Api, Model } from '@earendil-works/pi-ai'
 import type { AiConfig } from '../../lib/aiConfigStore'
+import { meteredFetch, sseUsage, type Sent } from './runtime/sseUsage'
 import {
   aiGatewayBaseUrl,
   deepSeekModel,
@@ -22,15 +23,17 @@ const CUSTOM_CHAT_COMPAT = {
   promptCacheKeyMode: 'disabled',
 } as const
 
-function nativeFetch(config: AiConfig, api: Api): typeof fetch {
+function nativeFetch(config: AiConfig, api: Api, sent?: Sent): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
     const body = await request.text()
     const requestId = crypto.randomUUID()
     request.signal.throwIfAborted()
+    const observe = sseUsage(api, sent?.(requestId))
     return new Promise<Response>((resolve, reject) => {
       const channel = new Channel<Chunk>()
       let cancelled = false
+      let sse = false
       const cancel = () => {
         if (cancelled) return
         cancelled = true
@@ -50,6 +53,7 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
       channel.onmessage = chunk => {
         if (cancelled) return
         if (chunk.kind === 'head') {
+          sse = chunk.mime.toLowerCase().includes('text/event-stream')
           const responseBody = [204, 205, 304].includes(chunk.status) ? null : bytes
           resolve(
             new Response(responseBody, {
@@ -57,8 +61,11 @@ function nativeFetch(config: AiConfig, api: Api): typeof fetch {
               headers: { ...chunk.headers, 'content-type': chunk.mime },
             })
           )
-        } else if (chunk.kind === 'data') stream.enqueue(Uint8Array.from(chunk.bytes))
-        else stream.close()
+        } else if (chunk.kind === 'data') {
+          const bytes = Uint8Array.from(chunk.bytes)
+          if (sse) observe?.(bytes)
+          stream.enqueue(bytes)
+        } else stream.close()
       }
       void invoke('pi_stream', {
         requestId,
@@ -113,36 +120,40 @@ export function piConnection(config: AiConfig, transport?: typeof fetch) {
     contextWindow: profile.contextWindow,
     maxTokens: profile.maxTokens,
   }
-  const streamFn: StreamFn = async (current, context, options) => {
-    // Pi reserves 4096 tokens unconditionally. The application already budgets a
-    // proportional margin and fits the complete request, including tool schemas.
-    // Avoid a one-token completion on a 4K local model.
-    const fitted =
-      options?.maxTokens && current.contextWindow < 32768
-        ? {
-            ...current,
-            contextWindow: 0,
-            maxTokens: Math.min(current.maxTokens, options.maxTokens),
-          }
-        : current
-    const settings = {
-      ...options,
-      maxRetries: 2,
-      maxRetryDelayMs: 30000,
-      cacheRetention: config.cacheRetention ?? 'short',
-      apiKey: 'desktopgo-local',
-      fetch: transport ?? nativeFetch({ ...config, baseUrl }, api),
-    }
-    if (api === 'anthropic-messages') {
-      const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')
+  const meteredStream =
+    (sent?: Sent): StreamFn =>
+    async (current, context, options) => {
+      // Pi reserves 4096 tokens unconditionally. The application already budgets a
+      // proportional margin and fits the complete request, including tool schemas.
+      // Avoid a one-token completion on a 4K local model.
+      const fitted =
+        options?.maxTokens && current.contextWindow < 32768
+          ? {
+              ...current,
+              contextWindow: 0,
+              maxTokens: Math.min(current.maxTokens, options.maxTokens),
+            }
+          : current
+      const settings = {
+        ...options,
+        maxRetries: 2,
+        maxRetryDelayMs: 30000,
+        cacheRetention: config.cacheRetention ?? 'short',
+        apiKey: 'desktopgo-local',
+        fetch: transport
+          ? meteredFetch(transport, api, sent)
+          : nativeFetch({ ...config, baseUrl }, api, sent),
+      }
+      if (api === 'anthropic-messages') {
+        const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')
+        return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
+      }
+      if (api === 'openai-responses') {
+        const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-responses')
+        return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
+      }
+      const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions')
       return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
     }
-    if (api === 'openai-responses') {
-      const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-responses')
-      return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
-    }
-    const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions')
-    return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
-  }
-  return { model, streamFn }
+  return { model, streamFn: meteredStream(), meteredStream }
 }

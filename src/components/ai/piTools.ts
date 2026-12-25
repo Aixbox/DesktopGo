@@ -1,5 +1,7 @@
+import { assertPublicSnapshot, publicValue, snapshotIds } from './runtime/privacy'
+import { checkAccess, legacyInfo, type PiBinding } from './runtime/catalog'
 import type { AgentTool, AgentToolParams } from '@earendil-works/pi-agent-core'
-import { arr, int, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
+import { arr, compile, int, obj, oneOf, opt, str, type Schema } from '@earendil-works/pi-schema'
 import type { AiWebsiteAddition } from '../../lib/aiOrganizeSessions'
 import { normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { PersistedLayout } from '../icon-grid/model'
@@ -184,6 +186,8 @@ function websiteAddition(
 }
 
 export interface ToolOptions {
+  /** When called directly (outside Agent), enforce the same host scope and grant. */
+  runtime?: PiBinding
   load: () => Promise<OrganizeSnapshot>
   frequent?: string[]
   checkpoint?: (draft: LayoutDraft) => Promise<void>
@@ -203,6 +207,7 @@ function createDraftState(options: ToolOptions) {
     options.signal.throwIfAborted()
     snapshot ??= await options.load()
     options.signal.throwIfAborted()
+    assertPublicSnapshot(snapshot)
     original ??= snapshot
     return snapshot
   }
@@ -234,6 +239,7 @@ function createDraftState(options: ToolOptions) {
         ? { id: state.previewId, revision: state.previewRevision ?? 0 }
         : undefined,
     }
+    options.signal.throwIfAborted()
     await options.checkpoint?.(nextDraft)
     draft = nextDraft
     if (!change.groups && !change.arrange && !change.compact) automaticFolders.clear()
@@ -328,7 +334,14 @@ function createDraftState(options: ToolOptions) {
       layoutVersion: snapshot?.version,
     }
   }
-  return { load, apply, organize, arrange, result, gridRefs }
+  function discard() {
+    draft = undefined
+    snapshot = original
+    automaticFolders.clear()
+    submitted.clear()
+    selectedStyle = undefined
+  }
+  return { load, apply, organize, arrange, result, gridRefs, discard }
 }
 
 function editingTools({ apply, load, arrange, gridRefs }: ReturnType<typeof createDraftState>) {
@@ -446,7 +459,15 @@ function editingTools({ apply, load, arrange, gridRefs }: ReturnType<typeof crea
 }
 
 export function createPiTools(options: ToolOptions) {
-  const state = createDraftState(options)
+  let recheck: (() => void) | undefined
+  const state = createDraftState({
+    ...options,
+    checkpoint: async draft => {
+      recheck?.()
+      await options.checkpoint?.(draft)
+      recheck?.()
+    },
+  })
   const { load, apply } = state
   const read = async (args: { cursor?: number; limit?: number; query?: string }) =>
     readIcons(await load(), args, options.pageLimit ?? 200)
@@ -568,14 +589,53 @@ export function createPiTools(options: ToolOptions) {
       }
     ),
   ]
+  const binding = options.runtime
+  const catalog = !binding
+    ? tools
+    : tools.map((entry): AgentTool => {
+        const info = legacyInfo(entry)
+        const schema = compile(entry.parameters as Schema)
+        return {
+          ...entry,
+          async execute(callId, args) {
+            if (recheck) throw new Error('conflict')
+            if (!schema.check(args) || !publicValue(args, binding.context.scope.protectedIds))
+              throw new Error('invalid')
+            if (binding.budget && !binding.budget('tool', info.id)) throw new Error('budget')
+            const request = {
+              signal: options.signal,
+              confirmation: null,
+              context: binding.context,
+              callId,
+            }
+            let ids: string[] = []
+            recheck = () => {
+              const checked = checkAccess(binding, request, info, ids, args)
+              if (!checked.ok) throw new Error(checked.reason)
+            }
+            try {
+              recheck()
+              ids = snapshotIds(await load())
+              recheck()
+              const result = await (entry as AgentTool).execute(callId, args, options.signal)
+              recheck()
+              if (!publicValue(result.details, binding.context.scope.protectedIds))
+                throw new Error('protected')
+              return result
+            } finally {
+              recheck = undefined
+            }
+          },
+        }
+      })
   const available =
     options.pageLimit && options.pageLimit <= 4
-      ? tools.flatMap(tool => {
+      ? catalog.flatMap(tool => {
           const description = compactToolDescriptions[tool.name]
           return description ? [{ ...tool, description }] : []
         })
-      : tools
-  return { result: state.result, tools: available }
+      : catalog
+  return { result: state.result, discard: state.discard, tools: available, catalog }
 }
 
 // Leave room for the latest tool response in a small context window.
