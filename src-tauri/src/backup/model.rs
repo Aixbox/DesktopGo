@@ -42,7 +42,6 @@ pub(crate) enum Error {
     Invalid,
     UnsafePath,
     Profile,
-    Password,
     Corrupt,
     Database,
     Missing,

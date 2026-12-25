@@ -53,64 +53,53 @@ async function harness(invoke) {
       this.open = false
     },
   }
-  state.password.current = { value: '', focus() {} }
-  state.repeat.current = { value: '' }
-  const submit = (value = 'synthetic-test', repeat = value) => {
-    const flow = render()
-    flow.password.current.value = value
-    flow.repeat.current.value = repeat
-    flow.submit()
-  }
-  return { render, submit, cleanup }
+  return { render, cleanup }
 }
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-test('invalid passwords, native save cancellation, retry and backup success', async () => {
+test('create opens the save picker directly and allows retry after cancellation', async () => {
   let attempts = 0
-  const path = String.raw`D:\我的备份\升级前.dgobak`
-  const { render, submit } = await harness(async command => {
+  const path = String.raw`D:\我的备份\升级前.zip`
+  const { render } = await harness(async (command, input) => {
     if (command === 'backup_notice') return null
     assert.equal(command, 'backup_create')
+    assert.equal(input, undefined)
     attempts++
     return attempts === 1 ? null : { path, summary: { files: 11 } }
   })
   render().open('create')
-  submit('short')
-  assert.match(render().error, /10/)
-  submit('synthetic-test', 'mismatch')
-  assert.match(render().error, /不一致/)
-  assert.equal(attempts, 0)
-  submit()
-  assert.equal(render().password.current.value, '')
+  render().open('create')
+  assert.equal(attempts, 1)
+  assert.equal(render().busy, 'create')
   await settle()
   assert.equal(render().dialog.current.open, false)
   assert.equal(render().result, null)
   render().open('create')
-  submit()
   await settle()
   assert.equal(render().result.created.path, path)
   assert.equal(render().result.created.summary.files, 11)
 })
 
-test('wrong password is actionable; preview never applies without confirmation and double clicks are ignored', async () => {
+test('ZIP validation errors allow retry; restoring requires confirmation and ignores double clicks', async () => {
   const calls = []
   let failing = true
-  const { render, submit } = await harness(async (command, input) => {
+  const { render } = await harness(async (command, input) => {
     if (command === 'backup_notice') return null
     calls.push(command)
     if (command === 'backup_preview') {
-      if (failing) throw 'password'
+      assert.equal(input, undefined)
+      if (failing) throw 'corrupt'
       return { id: 'verified', summary: { legacy: true, icons: 7 } }
     }
     assert.deepEqual(Object.keys(input), ['id'])
     assert.equal(input.id, 'verified')
   })
   render().open('preview')
-  submit()
   await settle()
-  assert.match(render().error, /密码/)
+  assert.match(render().error, /完整性/)
+  assert.equal(render().dialog.current.open, false)
   failing = false
-  submit()
+  render().open('preview')
   assert.equal(render().busy, 'preview')
   await settle()
   assert.equal(render().review.summary.icons, 7)
@@ -118,10 +107,9 @@ test('wrong password is actionable; preview never applies without confirmation a
   await settle()
   assert.deepEqual(calls, ['backup_preview', 'backup_preview', 'backup_cancel'])
   render().open('preview')
-  submit()
   await settle()
-  render().submit()
-  render().submit()
+  render().confirmRestore()
+  render().confirmRestore()
   assert.equal(render().busy, 'restore')
   await settle()
   assert.equal(calls.filter(c => c === 'backup_restore').length, 1)

@@ -83,7 +83,7 @@ fn fallback_message(notice: &Notice) -> String {
         "恢复未完成，已保留原数据。 / Restore failed. Your previous data was preserved."
     };
     format!(
-        "{status}\n恢复前的加密安全副本 / Encrypted pre-restore backup:\n{}",
+        "{status}\n恢复前的安全副本 / Pre-restore backup:\n{}",
         notice.safety
     )
 }
@@ -193,7 +193,7 @@ mod tests {
                 for success in [true, false] {
                     let notice = Notice {
                         success,
-                        safety: r"D:\测试\安全副本.dgobak".into(),
+                        safety: r"D:\测试\安全副本.zip".into(),
                         error: None,
                     };
                     let message = fallback_message(&notice);

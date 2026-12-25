@@ -5,12 +5,12 @@ mod legacy;
 mod model;
 mod references;
 mod restore;
+mod zip_reader;
 pub(crate) use restore::Notice;
 #[cfg(test)]
 mod tests;
 
 use crate::storage_profile::{self, Profile};
-use age::secrecy::SecretString;
 use model::*;
 use serde::Serialize;
 use std::{
@@ -28,7 +28,6 @@ struct Preview {
     manifest: Manifest,
     legacy: bool,
     id: Uuid,
-    pass: SecretString,
 }
 #[derive(Serialize)]
 pub(crate) struct Review {
@@ -137,27 +136,15 @@ fn flush_stores(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-fn prepare(root: &Roots, path: &Path, pass: SecretString) -> Result<(Preview, Review)> {
+fn prepare(root: &Roots, path: &Path) -> Result<(Preview, Review)> {
     safe(path)?;
     safe(&root.local)?;
-    let legacy = match path
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_lowercase()
-        .as_str()
-    {
-        "zip" => true,
-        "dgobak" => false,
-        _ => return Err(Error::Invalid),
-    };
+    if !archive::is_zip(path) {
+        return Err(Error::Invalid);
+    }
     let file = fs::File::open(path)?;
     let stage = restore::temporary(root)?;
-    let manifest = if legacy {
-        legacy::read(file, &root.profile, stage.path())?
-    } else {
-        archive::read(file, &root.profile, &pass, Some(stage.path()))?
-    };
+    let (manifest, legacy) = archive::read(file, &root.profile, Some(stage.path()))?;
     let summary = references::inspect(stage.path(), &manifest, legacy)?;
     let id = Uuid::new_v4();
     Ok((
@@ -166,7 +153,6 @@ fn prepare(root: &Roots, path: &Path, pass: SecretString) -> Result<(Preview, Re
             manifest,
             legacy,
             id,
-            pass,
         },
         Review { id, summary },
     ))
@@ -175,7 +161,7 @@ fn confirm(root: &Roots, preview: Preview) -> Result<()> {
     let safety = restore::safety_path(root, preview.id);
     safe(&safety)?;
     fs::create_dir_all(root.local.join("Backups"))?;
-    archive::create(root, &safety, &preview.pass)?;
+    archive::create(root, &safety)?;
     restore::schedule(
         root,
         preview.stage,
@@ -209,15 +195,13 @@ async fn choose(window: &WebviewWindow, save: bool) -> Result<Option<PathBuf>> {
             .dialog()
             .file()
             .set_parent(&window)
-            .add_filter("DesktopGo", &["dgobak"]);
+            .add_filter("DesktopGo ZIP", &["zip"]);
         let selected = if save {
             let time = chrono::Local::now().format("%Y%m%d-%H%M%S");
-            let name = format!("DesktopGo-{}-{time}.dgobak", window.package_info().version);
+            let name = format!("DesktopGo-{}-{time}.zip", window.package_info().version);
             dialog.set_file_name(name).blocking_save_file()
         } else {
-            dialog
-                .add_filter("DesktopGo 1.0.9", &["zip"])
-                .blocking_pick_file()
+            dialog.blocking_pick_file()
         };
         selected
             .map(|p| p.into_path().map_err(|_| Error::UnsafePath))
@@ -226,12 +210,8 @@ async fn choose(window: &WebviewWindow, save: bool) -> Result<Option<PathBuf>> {
     .await
 }
 #[tauri::command]
-pub(crate) async fn backup_create(
-    window: WebviewWindow,
-    password: String,
-) -> Result<Option<SavedBackup>> {
+pub(crate) async fn backup_create(window: WebviewWindow) -> Result<Option<SavedBackup>> {
     let guard = lock(&window)?;
-    let pass = archive::password(password)?;
     let Some(path) = choose(&window, true).await? else {
         return Ok(None);
     };
@@ -239,23 +219,19 @@ pub(crate) async fn backup_create(
     flush(window.app_handle()).await?;
     background(move || {
         let _guard = guard;
-        archive::create(&root, &path, &pass).map(Some)
+        archive::create(&root, &path).map(Some)
     })
     .await
 }
 #[tauri::command]
-pub(crate) async fn backup_preview(
-    window: WebviewWindow,
-    password: String,
-) -> Result<Option<Review>> {
+pub(crate) async fn backup_preview(window: WebviewWindow) -> Result<Option<Review>> {
     let mut guard = lock(&window)?;
-    let pass = archive::password(password)?;
     let Some(path) = choose(&window, false).await? else {
         return Ok(None);
     };
     let root = roots(window.app_handle())?;
     background(move || {
-        let (preview, review) = prepare(&root, &path, pass)?;
+        let (preview, review) = prepare(&root, &path)?;
         *guard = Some(preview);
         Ok(Some(review))
     })

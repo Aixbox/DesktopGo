@@ -9,7 +9,7 @@ use std::{
     collections::HashMap,
     fmt,
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zip::ZipArchive;
@@ -94,63 +94,9 @@ fn mapped(name: &str, dir: bool) -> Result<Option<String>> {
     Err(Error::UnsafePath)
 }
 
-// zip's index collapses duplicate names. Compare its count with the original
-// single-disk export's EOCD first, and cap central-directory allocations.
-fn open(mut file: File) -> Result<ZipArchive<File>> {
-    let end = file.seek(SeekFrom::End(-22))?;
-    let mut footer = [0; 22];
-    file.read_exact(&mut footer)?;
-    let count = u16::from_le_bytes([footer[10], footer[11]]) as usize;
-    let size = u32::from_le_bytes(footer[12..16].try_into().unwrap()) as u64;
-    let offset = u32::from_le_bytes(footer[16..20].try_into().unwrap()) as u64;
-    if footer[..8] != *b"PK\x05\x06\0\0\0\0"
-        || footer[8..10] != footer[10..12]
-        || footer[20..] != [0, 0]
-        || size > MAX_JSON
-        || size + offset != end
-    {
-        return Err(Error::Invalid);
-    }
-    let mut archive = ZipArchive::new(file.try_clone()?).map_err(|_| Error::Invalid)?;
-    if archive.len() != count
-        || archive.offset() != 0
-        || archive
-            .has_overlapping_files()
-            .map_err(|_| Error::Invalid)?
-    {
-        return Err(Error::Invalid);
-    }
-    // unix_mode/is_symlink do not expose the Windows reparse attribute.
-    // Read it from the fixed central-directory header, before extracting data.
-    for i in 0..count {
-        let pos = archive
-            .by_index_raw(i)
-            .map_err(|_| Error::Invalid)?
-            .central_header_start();
-        file.seek(SeekFrom::Start(pos.checked_add(38).ok_or(Error::Invalid)?))?;
-        let mut attrs = [0; 4];
-        file.read_exact(&mut attrs)?;
-        if u32::from_le_bytes(attrs) & 0x400 != 0 {
-            return Err(Error::UnsafePath);
-        }
-    }
-    Ok(archive)
-}
-
-fn manifest(archive: &mut ZipArchive<File>) -> Result<Manual> {
-    let f = archive
-        .by_name("manifest.json")
-        .map_err(|_| Error::Invalid)?;
-    if f.size() > MAX_JSON || !f.is_file() || f.is_symlink() {
-        return Err(Error::Invalid);
-    }
-    let mut data = Vec::new();
-    f.take(MAX_JSON + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > MAX_JSON {
-        return Err(Error::Limit);
-    }
+fn manifest(data: &[u8]) -> Result<Manual> {
     let mut m: Manual =
-        serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(&data))?;
+        serde_json::from_slice(data.strip_prefix(&[239, 187, 191]).unwrap_or(data))?;
     if m.product != "DesktopGo"
         || m.release != "1.0.9"
         || m.layout_version != 10
@@ -175,11 +121,8 @@ fn manifest(archive: &mut ZipArchive<File>) -> Result<Manual> {
 
 // A DesktopGo project archive may itself have a manifest.json. Only recognize
 // a manual export by its typed manifest plus the required business entries.
-pub(super) fn is_backup(file: File) -> bool {
-    let Ok(mut archive) = open(file) else {
-        return false;
-    };
-    let Ok(manual) = manifest(&mut archive) else {
+pub(super) fn is_backup(archive: &mut ZipArchive<File>, data: &[u8]) -> bool {
+    let Ok(manual) = manifest(data) else {
         return false;
     };
     [SETTINGS, DB, CATALOGS[0]].iter().all(|name| {
@@ -200,14 +143,7 @@ fn unpack(archive: &mut ZipArchive<File>, stage: &Path, m: &mut Manual) -> Resul
             .map_err(|_| Error::Invalid)?
             .replace('\\', "/");
         let name = raw.strip_suffix('/').unwrap_or(&raw);
-        if !seen.insert(name.to_lowercase())
-            || f.is_symlink()
-            || f.encrypted()
-            || !matches!(
-                f.unix_mode().unwrap_or(0) & 0o170000,
-                0 | 0o040000 | 0o100000
-            )
-        {
+        if !seen.insert(name.to_lowercase()) {
             return Err(Error::UnsafePath);
         }
         if name == "manifest.json" {
@@ -255,12 +191,16 @@ fn unpack(archive: &mut ZipArchive<File>, stage: &Path, m: &mut Manual) -> Resul
     Ok(files)
 }
 
-pub(super) fn read(file: File, profile: &str, stage: &Path) -> Result<Manifest> {
+pub(super) fn read(
+    mut archive: ZipArchive<File>,
+    data: &[u8],
+    profile: &str,
+    stage: &Path,
+) -> Result<Manifest> {
     if profile != RELEASE {
         return Err(Error::Profile);
     }
-    let mut archive = open(file)?;
-    let mut m = manifest(&mut archive)?;
+    let mut m = manifest(data)?;
     let files = unpack(&mut archive, stage, &mut m)?;
     let manifest = Manifest {
         format: 1,

@@ -77,7 +77,7 @@ pub(super) fn clean_abandoned(root: &Roots) {
 
 pub(super) fn safety_path(root: &Roots, id: Uuid) -> PathBuf {
     root.local.join("Backups").join(format!(
-        "DesktopGo-{}-before-restore-{id}.dgobak",
+        "DesktopGo-{}-before-restore-{id}.zip",
         root.version
     ))
 }

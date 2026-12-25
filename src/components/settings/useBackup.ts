@@ -10,9 +10,6 @@ import {
 
 export function useBackup() {
   const dialog = useRef<HTMLDialogElement>(null)
-  const password = useRef<HTMLInputElement>(null)
-  const repeat = useRef<HTMLInputElement>(null)
-  const [mode, setMode] = useState<'create' | 'preview'>('create')
   const [result, setResult] = useState<Result>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
   const [busy, setBusy] = useState<Operation | null>(null)
@@ -35,21 +32,20 @@ export function useBackup() {
     }
   }, [])
   function open(action: 'create' | 'preview') {
-    setMode(action)
-    setError('')
+    if (running.current) return
     setResult(null)
     setNotice(null)
     dialog.current?.showModal()
-    password.current?.focus()
+    void run(action)
   }
-  async function run(action: Operation, value: string) {
+  async function run(...args: Parameters<typeof runBackup>) {
     if (running.current) return
     running.current = true
     pending.current = null
-    setBusy(action)
+    setBusy(args[0])
     setError('')
     try {
-      const next = await runBackup(action, value)
+      const next = await runBackup(...args)
       if (next && 'review' in next) {
         if (!active.current) {
           await runBackup('cancel', next.review.id)
@@ -59,6 +55,7 @@ export function useBackup() {
       } else if (!next || 'created' in next) dialog.current?.close()
       setResult(next)
     } catch (reason) {
+      dialog.current?.close()
       setResult(null)
       setError(backupError(reason))
     } finally {
@@ -66,37 +63,23 @@ export function useBackup() {
       setBusy(null)
     }
   }
-  function submit() {
-    if (review) return void run('restore', review.id)
-    const value = password.current?.value ?? ''
-    if ([...value.trim()].length < 10) return setError('请使用至少 10 个字符的密码。')
-    if (mode === 'create' && value !== repeat.current?.value)
-      return setError('两次输入的密码不一致。')
-    clearFields()
-    void run(mode, value)
-  }
-  function clearFields() {
-    if (password.current) password.current.value = ''
-    if (repeat.current) repeat.current.value = ''
+  function confirmRestore() {
+    if (review) void run('restore', review.id)
   }
   function cancel() {
     if (running.current) return
-    clearFields()
     if (review) void run('cancel', review.id)
     else dialog.current?.close()
   }
   return {
     dialog,
-    password,
-    repeat,
-    mode,
     notice,
     review,
     busy,
     error,
     result,
     open,
-    submit,
+    confirmRestore,
     cancel,
   }
 }

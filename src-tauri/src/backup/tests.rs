@@ -106,15 +106,28 @@ fn create_db(path: &Path) {
         .unwrap();
     }
 }
-fn pass() -> SecretString {
-    archive::password("synthetic test only".into()).unwrap()
+
+fn check_plain_zip(f: &Fixture, path: &Path) {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    for index in 0..zip.len() {
+        assert!(!zip.by_index(index).unwrap().encrypted());
+    }
+    let mut bytes = Vec::new();
+    zip.by_name("Roaming/aiConfig.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, f.get("Roaming/aiConfig.json"));
+    assert!(zip.by_name("Imported/0/目录/空/").unwrap().is_dir());
+    assert!(zip.by_name("Roaming/dev/settings.json").is_err());
 }
 
 #[test]
-fn encrypted_roundtrip_relocates_while_retaining_layout_and_safety_copy() {
+fn zip_roundtrip_relocates_while_retaining_layout_and_safety_copy() {
     let source = Fixture::new();
     let dest = Fixture::new();
-    let file = source._dir.path().join("backup.dgobak");
+    let file = source._dir.path().join("backup.zip");
     fs::create_dir_all(source.root.roaming.join("dev")).unwrap();
     fs::write(source.root.roaming.join("dev/settings.json"), "private").unwrap();
     let db = Connection::open(source.root.profile_path(DB).unwrap()).unwrap();
@@ -129,16 +142,17 @@ fn encrypted_roundtrip_relocates_while_retaining_layout_and_safety_copy() {
         "PRAGMA journal_mode=WAL; INSERT INTO kv_store(key,value) VALUES('live','wal');",
     )
     .unwrap();
-    let saved = archive::create(&source.root, &file, &pass()).unwrap();
+    let saved = archive::create(&source.root, &file).unwrap();
     let summary = saved.summary;
     assert_eq!(
         (summary.icons, summary.imported_files, summary.history),
         (3, 3, 1)
     );
-    assert!(!String::from_utf8_lossy(&fs::read(&file).unwrap()).contains("fake-only"));
+    check_plain_zip(&source, &file);
     dest.put(SETTINGS, r#"{"changed":true}"#);
     fs::write(dest.root.imports.join("快捷.lnk"), b"keep").unwrap();
-    let (preview, review) = prepare(&dest.root, &file, pass()).unwrap();
+    let (preview, review) = prepare(&dest.root, &file).unwrap();
+    assert!(!review.summary.legacy);
     assert_eq!(review.summary.external, 1);
     let id = preview.id;
     confirm(&dest.root, preview).unwrap();
@@ -148,7 +162,10 @@ fn encrypted_roundtrip_relocates_while_retaining_layout_and_safety_copy() {
     assert_eq!(dest.value(SETTINGS)["launchpadBackgroundImage"], "fixture");
     check_icons(&source, &dest);
     check_database(&dest.root);
-    let (saved, _) = prepare(&dest.root, &restore::safety_path(&dest.root, id), pass()).unwrap();
+    let safety = restore::safety_path(&dest.root, id);
+    assert_eq!(safety.extension().unwrap(), "zip");
+    check_plain_zip(&dest, &safety);
+    let (saved, _) = prepare(&dest.root, &safety).unwrap();
     assert_eq!(
         json::<Value>(&saved.stage.path().join(SETTINGS)).unwrap()["changed"],
         true
@@ -253,15 +270,12 @@ fn manual_release_is_checked_and_relocated_without_following_shortcuts() {
     let f = Fixture::new();
     let target = Fixture::new();
     let path = manual(&f, true);
-    assert!(matches!(
-        prepare(&target.root, &path, pass()),
-        Err(Error::Corrupt)
-    ));
+    assert!(matches!(prepare(&target.root, &path), Err(Error::Corrupt)));
     let path = manual(&f, false);
     let mut dev = target.root.clone();
     dev.profile.push_str(".dev");
-    assert!(matches!(prepare(&dev, &path, pass()), Err(Error::Profile)));
-    let (preview, review) = prepare(&target.root, &path, pass()).unwrap();
+    assert!(matches!(prepare(&dev, &path), Err(Error::Profile)));
+    let (preview, review) = prepare(&target.root, &path).unwrap();
     assert!(review.summary.legacy);
     assert_eq!(review.summary.imported_files, 2);
     fs::remove_file(path).unwrap();
@@ -325,24 +339,59 @@ fn unsafe_duplicate_missing_and_oversized_entries_fail_before_install() {
 }
 
 #[test]
-fn wrong_password_truncation_cancel_and_staging_changes_never_replace_data() {
+fn zip64_import_checks_the_file_hashes_even_when_the_zip_crc_is_valid() {
+    use zip::write::SimpleFileOptions;
     let f = Fixture::new();
-    let path = f._dir.path().join("file.dgobak");
-    archive::create(&f.root, &path, &pass()).unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let manifest = inventory::capture(&f.root, stage.path()).unwrap();
+    let path = f._dir.path().join("large.ZIP");
+    let pack = || {
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        // Exercise the same footer as a >4 GiB archive with a small fixture.
+        zip.set_zip64_comment(Some(""));
+        let options = SimpleFileOptions::default().large_file(true);
+        zip.start_file("manifest.json", options).unwrap();
+        serde_json::to_writer(&mut zip, &manifest).unwrap();
+        for item in &manifest.files {
+            if item.sha256.is_some() {
+                zip.start_file(&item.path, options).unwrap();
+                zip.write_all(&fs::read(stage.path().join(&item.path)).unwrap())
+                    .unwrap();
+            } else {
+                zip.add_directory(item.path.as_str(), SimpleFileOptions::default())
+                    .unwrap();
+            }
+        }
+        zip.finish().unwrap();
+    };
+    pack();
+    let (_, review) = prepare(&f.root, &path).unwrap();
+    assert!(!review.summary.legacy);
+    let mut other = f.root.clone();
+    other.profile.push_str(".dev");
+    assert!(matches!(prepare(&other, &path), Err(Error::Profile)));
+
+    fs::write(
+        stage.path().join("Local/background-original.png"),
+        b"changed",
+    )
+    .unwrap();
+    pack();
+    assert!(matches!(prepare(&f.root, &path), Err(Error::Corrupt)));
+    assert_eq!(f.get("Local/background-original.png"), b"picture");
+}
+
+#[test]
+fn truncation_cancel_and_staging_changes_never_replace_data() {
+    let f = Fixture::new();
+    let path = f._dir.path().join("file.zip");
+    archive::create(&f.root, &path).unwrap();
     f.put(SETTINGS, "{\"after\":true}");
-    assert!(matches!(
-        prepare(
-            &f.root,
-            &path,
-            archive::password("totally wrong".into()).unwrap()
-        ),
-        Err(Error::Password)
-    ));
-    let (preview, _) = prepare(&f.root, &path, pass()).unwrap();
+    let (preview, _) = prepare(&f.root, &path).unwrap();
     let staged = preview.stage.path().to_owned();
     drop(preview);
     assert!(!staged.exists());
-    let (preview, _) = prepare(&f.root, &path, pass()).unwrap();
+    let (preview, _) = prepare(&f.root, &path).unwrap();
     fs::write(preview.stage.path().join(SETTINGS), "{}").unwrap();
     assert!(
         restore::schedule(&f.root, preview.stage, preview.manifest, false, preview.id).is_err()
@@ -350,10 +399,10 @@ fn wrong_password_truncation_cancel_and_staging_changes_never_replace_data() {
     let mut bytes = fs::read(&path).unwrap();
     bytes.pop();
     fs::write(&path, &bytes).unwrap();
-    assert!(prepare(&f.root, &path, pass()).is_err());
+    assert!(prepare(&f.root, &path).is_err());
     assert_eq!(f.value(SETTINGS)["after"], true);
     f.put(SETTINGS, "{bad");
-    assert!(archive::create(&f.root, &path, &pass()).is_err());
+    assert!(archive::create(&f.root, &path).is_err());
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
@@ -439,9 +488,9 @@ fn backup_filter_preserves_personal_archives_and_directories_and_reports_save_pa
     let f = Fixture::new();
     let imports = &f.root.imports;
     let dir = imports.join("DesktopGo 作品.zip");
-    fs::create_dir_all(dir.join("旧版.dgobak/空白")).unwrap();
-    fs::write(dir.join("旧版.dgobak/笔记.txt"), "personal").unwrap();
-    fs::write(dir.join("课程.dgobak"), b"not a backup").unwrap();
+    fs::create_dir_all(dir.join("旧版.zip/空白")).unwrap();
+    fs::write(dir.join("旧版.zip/笔记.txt"), "personal").unwrap();
+    fs::write(dir.join("课程.zip"), b"not a backup").unwrap();
     let personal = imports.join("DesktopGo 项目.ZIP");
     let mut zip = zip::ZipWriter::new(fs::File::create(&personal).unwrap());
     zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
@@ -449,35 +498,35 @@ fn backup_filter_preserves_personal_archives_and_directories_and_reports_save_pa
     zip.write_all(br#"{"product":"DesktopGo","release":"1.0.9"}"#)
         .unwrap();
     zip.finish().unwrap();
-    let output = f._dir.path().join("完整备份.dgobak");
-    let saved = archive::create(&f.root, &output, &pass()).unwrap();
+    let output = f._dir.path().join("完整备份.zip");
+    let saved = archive::create(&f.root, &output).unwrap();
     let response = serde_json::to_value(&saved).unwrap();
     assert_eq!(response["path"], json!(output));
-    assert!(!response.to_string().contains("synthetic test only"));
+    assert!(!response.to_string().contains("fake-only"));
     assert_eq!(response["summary"]["importedFiles"], 6);
-    let (preview, _) = prepare(&f.root, &output, pass()).unwrap();
+    let (preview, _) = prepare(&f.root, &output).unwrap();
     let stage = preview.stage.path().join("Imported/0");
     assert_eq!(
         fs::read(stage.join("DesktopGo 项目.ZIP")).unwrap(),
         fs::read(personal).unwrap()
     );
     let restored = stage.join("DesktopGo 作品.zip");
-    assert!(restored.join("旧版.dgobak/空白").is_dir());
+    assert!(restored.join("旧版.zip/空白").is_dir());
     assert_eq!(
-        fs::read(restored.join("旧版.dgobak/笔记.txt")).unwrap(),
+        fs::read(restored.join("旧版.zip/笔记.txt")).unwrap(),
         b"personal"
     );
     assert_eq!(
-        fs::read(restored.join("课程.dgobak")).unwrap(),
+        fs::read(restored.join("课程.zip")).unwrap(),
         b"not a backup"
     );
     drop(preview);
-    fs::copy(&output, imports.join("既有.dgobak")).unwrap();
+    fs::copy(&output, imports.join("既有.zip")).unwrap();
     fs::copy(manual(&f, false), imports.join("历史数据.zip")).unwrap();
     let second = tempfile::tempdir().unwrap();
     inventory::capture(&f.root, second.path()).unwrap();
     let collected = second.path().join("Imported/0");
-    assert!(!collected.join("既有.dgobak").exists());
+    assert!(!collected.join("既有.zip").exists());
     assert!(!collected.join("历史数据.zip").exists());
     assert!(collected.join("DesktopGo 项目.ZIP").is_file());
 }
@@ -485,9 +534,9 @@ fn backup_filter_preserves_personal_archives_and_directories_and_reports_save_pa
 #[test]
 fn a_managed_backup_or_output_inside_imports_cannot_report_full_success() {
     let f = Fixture::new();
-    let inside = f.root.imports.join("out.dgobak");
+    let inside = f.root.imports.join("out.zip");
     assert!(matches!(
-        archive::create(&f.root, &inside, &pass()),
+        archive::create(&f.root, &inside),
         Err(Error::UnsafePath)
     ));
     assert!(!inside.exists());
@@ -496,10 +545,10 @@ fn a_managed_backup_or_output_inside_imports_cannot_report_full_success() {
     let mut snapshot = f.value(CATALOGS[0]);
     snapshot["icons"][1]["drag_out_source"] = json!(backup);
     f.put(CATALOGS[0], snapshot.to_string());
-    let path = f._dir.path().join("old.dgobak");
+    let path = f._dir.path().join("old.zip");
     fs::write(&path, b"keep existing").unwrap();
     assert!(matches!(
-        archive::create(&f.root, &path, &pass()),
+        archive::create(&f.root, &path),
         Err(Error::ManagedBackup)
     ));
     assert_eq!(fs::read(path).unwrap(), b"keep existing");

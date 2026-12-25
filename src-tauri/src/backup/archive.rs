@@ -1,129 +1,123 @@
-//! v1 is a standard passphrase-encrypted age stream. Its plaintext is a bounded
-//! JSON manifest (u64 LE length), followed by exact file bytes in manifest order.
-//! Reading to EOF authenticates the final chunk, including for an empty last file.
-use super::{inventory, model::*, references};
-use age::{scrypt, secrecy::SecretString, Decryptor, Encryptor};
+//! A standard ZIP with manifest.json and one entry per inventoried file or directory.
+use super::{inventory, legacy, model::*, references, zip_reader};
 use std::{
     fs::{self, File},
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufWriter, Read, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
-pub(super) fn password(value: String) -> Result<SecretString> {
-    if value.trim().chars().count() < 10 || value.len() > 1024 {
-        return Err(Error::Password);
-    }
-    Ok(value.into())
+pub(super) fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
 }
-fn write(output: &File, stage: &Path, manifest: &Manifest, pass: &SecretString) -> Result<()> {
+
+fn write(output: &File, stage: &Path, manifest: &Manifest) -> Result<()> {
     let data = serde_json::to_vec(manifest)?;
     if data.len() as u64 > MAX_JSON {
         return Err(Error::Limit);
     }
-    let mut recipient = scrypt::Recipient::new(pass.clone());
-    recipient.set_work_factor(17);
-    let encrypt = Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
-        .map_err(|_| Error::Io)?;
-    let mut out = encrypt.wrap_output(BufWriter::new(output))?;
-    out.write_all(&(data.len() as u64).to_le_bytes())?;
-    out.write_all(&data)?;
+    let mut zip = ZipWriter::new(BufWriter::new(output));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    zip.start_file(zip_reader::MANIFEST, options)
+        .map_err(io::Error::from)?;
+    zip.write_all(&data)?;
     for item in &manifest.files {
         if let Some(hash) = &item.sha256 {
+            // Allow for deflate overhead near the 32-bit ZIP size limit.
+            zip.start_file(&item.path, options.large_file(item.size >= 4_000_000_000))
+                .map_err(io::Error::from)?;
             let file = File::open(stage.join(&item.path))?;
-            if &stream(file, &mut out, item.size)? != hash {
+            if &stream(file, &mut zip, item.size)? != hash {
                 return Err(Error::Changed);
             }
+        } else {
+            zip.add_directory(item.path.as_str(), options)
+                .map_err(io::Error::from)?;
         }
     }
-    out.finish()?.flush()?;
+    zip.finish().map_err(io::Error::from)?.flush()?;
     output.sync_all()?;
     Ok(())
 }
 
-fn encrypted_stream(mut file: File) -> Result<Decryptor<impl Read>> {
-    // Bound age's header parser to our single scrypt stanza before key derivation.
-    let mut prefix = [0; 512];
-    file.read_exact(&mut prefix)?;
-    if !prefix.starts_with(b"age-encryption.org/v1\n-> scrypt ")
-        || !prefix.windows(5).any(|s| s == b"\n--- ")
-    {
-        return Err(Error::Invalid);
-    }
-    let input = BufReader::new(io::Cursor::new(prefix).chain(file));
-    Decryptor::new_buffered(input).map_err(|_| Error::Invalid)
-}
-
-// A regular file with a backup-looking name is still user data. Inspect only
-// supported formats and never ask for, or attempt to guess, another password.
+// Name alone isn't enough: ordinary user ZIPs in Imported Files must be backed up.
 pub(super) fn existing_backup(path: &Path) -> Result<bool> {
-    match path.extension().and_then(|s| s.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("dgobak") => {
-            Ok(encrypted_stream(File::open(path)?).is_ok_and(|stream| stream.is_scrypt()))
-        }
-        Some(ext) if ext.eq_ignore_ascii_case("zip") => {
-            Ok(super::legacy::is_backup(File::open(path)?))
-        }
-        _ => Ok(false),
+    if !is_zip(path) {
+        return Ok(false);
     }
+    let Ok((mut zip, data)) = zip_reader::open(File::open(path)?) else {
+        return Ok(false);
+    };
+    if let Ok(m) = serde_json::from_slice::<Manifest>(&data) {
+        return Ok(m.check(&m.profile).is_ok()
+            && zip.len() == m.files.len() + 1
+            && zip.index_for_name(DB).is_some()
+            && zip.index_for_name(SETTINGS).is_some());
+    }
+    Ok(legacy::is_backup(&mut zip, &data))
 }
 
-fn decrypt(file: File, pass: &SecretString) -> Result<impl Read> {
-    let decryptor = encrypted_stream(file)?;
-    let mut identity = scrypt::Identity::new(pass.clone());
-    identity.set_max_work_factor(17);
-    decryptor
-        .decrypt([&identity as &dyn age::Identity].into_iter())
-        .map_err(|_| Error::Password)
+// Only manifest paths are used for extraction, never arbitrary archive paths.
+// With no staging directory this checks a just-written ZIP before publishing it.
+fn verify(zip: &mut ZipArchive<File>, m: &Manifest, stage: Option<&Path>) -> Result<()> {
+    if zip.len() != m.files.len() + 1 {
+        return Err(Error::Corrupt);
+    }
+    for item in &m.files {
+        let name = if item.sha256.is_none() {
+            format!("{}/", item.path)
+        } else {
+            item.path.clone()
+        };
+        let mut entry = zip.by_name(&name).map_err(|_| Error::Missing)?;
+        if entry.name_raw() != name.as_bytes()
+            || entry.size() != item.size
+            || entry.is_dir() != item.sha256.is_none()
+        {
+            return Err(Error::Corrupt);
+        }
+        let dest = stage.map(|root| root.join(&item.path));
+        if let Some(path) = &dest {
+            safe(path)?;
+            if entry.is_dir() {
+                fs::create_dir_all(path)?;
+            } else {
+                fs::create_dir_all(path.parent().ok_or(Error::UnsafePath)?)?;
+            }
+        }
+        if let Some(expected) = &item.sha256 {
+            let hash = match dest {
+                Some(path) => stream(&mut entry, File::create_new(path)?, item.size)?,
+                None => stream(&mut entry, io::sink(), item.size)?,
+            };
+            if &hash != expected {
+                return Err(Error::Corrupt);
+            }
+        }
+        if entry.read(&mut [0]).map_err(|_| Error::Corrupt)? != 0 {
+            return Err(Error::Corrupt);
+        }
+    }
+    Ok(())
 }
 
-pub(super) fn read(
-    file: File,
-    profile: &str,
-    pass: &SecretString,
-    stage: Option<&Path>,
-) -> Result<Manifest> {
-    let mut input = decrypt(file, pass)?;
-    let mut len = [0; 8];
-    input.read_exact(&mut len)?;
-    let len = u64::from_le_bytes(len);
-    if len > MAX_JSON {
-        return Err(Error::Limit);
-    }
-    let mut data = vec![0; len as usize];
-    input.read_exact(&mut data)?;
-    let manifest: Manifest = serde_json::from_slice(&data)?;
+pub(super) fn read(file: File, profile: &str, stage: Option<&Path>) -> Result<(Manifest, bool)> {
+    let (mut zip, data) = zip_reader::open(file)?;
+    let Ok(manifest) = serde_json::from_slice::<Manifest>(&data) else {
+        let stage = stage.ok_or(Error::Invalid)?;
+        return legacy::read(zip, &data, profile, stage).map(|m| (m, true));
+    };
     let total = manifest.check(profile)?;
     if let Some(root) = stage {
         space(root, total)?;
     }
-    for item in &manifest.files {
-        let path = stage.map(|root| root.join(&item.path));
-        if let Some(path) = &path {
-            safe(path)?;
-            if item.sha256.is_none() {
-                fs::create_dir_all(path)?;
-                continue;
-            }
-            fs::create_dir_all(path.parent().ok_or(Error::UnsafePath)?)?;
-        }
-        if let Some(hash) = &item.sha256 {
-            let actual = match path {
-                Some(dest) => stream(&mut input, File::create_new(dest)?, item.size)?,
-                None => stream(&mut input, io::sink(), item.size)?,
-            };
-            if &actual != hash {
-                return Err(Error::Corrupt);
-            }
-        }
-    }
-    if input.read(&mut [0])? != 0 {
-        return Err(Error::Corrupt);
-    }
-    Ok(manifest)
+    verify(&mut zip, &manifest, stage)?;
+    Ok((manifest, false))
 }
 
-pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result<SavedBackup> {
+pub(super) fn create(root: &Roots, output: &Path) -> Result<SavedBackup> {
     use crate::imported_files::relative_to;
     safe(output)?;
     let parent = output.parent().ok_or(Error::UnsafePath)?;
@@ -132,7 +126,7 @@ pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result
         .and_then(|s| s.to_str())
         .ok_or(Error::UnsafePath)?;
     component(name)?;
-    if !name.to_lowercase().ends_with(".dgobak")
+    if !is_zip(output)
         || [&root.roaming, &root.imports, &root.local]
             .iter()
             .any(|dir| relative_to(output, dir).is_some())
@@ -164,8 +158,8 @@ pub(super) fn create(root: &Roots, output: &Path, pass: &SecretString) -> Result
     let summary = references::inspect(stage.path(), &manifest, false)?;
     space(parent, summary.bytes)?;
     let tmp = NamedTempFile::new_in(parent)?;
-    write(tmp.as_file(), stage.path(), &manifest, pass)?;
-    read(File::open(tmp.path())?, &root.profile, pass, None)?;
+    write(tmp.as_file(), stage.path(), &manifest)?;
+    read(File::open(tmp.path())?, &root.profile, None)?;
     tmp.persist(output).map_err(|_| Error::Io)?;
     Ok(SavedBackup {
         path: crate::imported_files::display_path(output),

@@ -31,7 +31,6 @@ const errors = {
   invalid: '备份格式无效或版本不受支持。',
   unsafePath: '路径不安全、重复或包含链接。请使用本机普通目录。',
   profile: '备份与当前发行渠道不匹配。1.0.9 ZIP 仅可在正式版恢复。',
-  password: '密码不正确，或加密文件已损坏。',
   corrupt: '文件完整性检查失败，请使用其他备份。',
   database: '数据库或布局检查失败，请检查数据后重试。',
   missing: '缺少必要的配置、图标或导入文件，请检查原始数据。',
@@ -50,15 +49,17 @@ export function backupError(reason: unknown) {
 }
 export const backupNotice = () => invoke<Notice | null>('backup_notice')
 
-export async function runBackup(action: Operation, value: string): Promise<Result> {
+export async function runBackup(
+  ...[action, id]: ['create' | 'preview'] | ['restore' | 'cancel', string]
+): Promise<Result> {
   if (action === 'restore' || action === 'cancel') {
-    await invoke(`backup_${action}`, { id: value })
+    await invoke(`backup_${action}`, { id })
     return action === 'restore' ? { restarting: true } : null
   }
   if (action === 'create') {
-    const created = await invoke<SavedBackup | null>('backup_create', { password: value })
+    const created = await invoke<SavedBackup | null>('backup_create')
     return created ? { created } : null
   }
-  const review = await invoke<Review | null>('backup_preview', { password: value })
+  const review = await invoke<Review | null>('backup_preview')
   return review ? { review } : null
 }

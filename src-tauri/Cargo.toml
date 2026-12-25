@@ -26,7 +26,6 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-age = "0.11"
 chrono = "0.4"
 fs2 = "0.4"
 semver = "1"
@@ -100,10 +99,3 @@ windows = { version = "0.61", features = [
     "Win32_Foundation",
 ] }
 winreg = "0.52"
-
-# Exercise the release-strength password work factor in round-trip tests.
-[profile.test.package.scrypt]
-opt-level = 3
-
-[profile.test.package.salsa20]
-opt-level = 3

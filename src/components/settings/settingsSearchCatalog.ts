@@ -497,7 +497,7 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
         id: 'backup-create',
         label: '创建完整备份',
         englishLabel: 'Create full backup',
-        keywords: ['升级前', '导出', '数据备份', '加密', '用户数据', 'export', 'backup', 'dgobak'],
+        keywords: ['升级前', '导出', '数据备份', '压缩包', '用户数据', 'export', 'backup', 'zip'],
       },
       {
         id: 'backup-restore',
