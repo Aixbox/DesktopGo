@@ -53,7 +53,7 @@ function inverse(before: unknown, after: unknown, live: unknown, field = ''): un
   ensure(before.length === after.length && live.length === after.length, 'conflict')
   return live.map((value, i) => inverse(before[i], after[i], value))
 }
-function content(layout: PersistedLayout) {
+export function content(layout: PersistedLayout) {
   const { checksum, revision, placements, coordinates, ...rest } = layout
   return { ...rest, slots: rest.slots ?? [] }
 }

@@ -22,6 +22,7 @@ import {
   type JournalStorage,
 } from './journal'
 import { equal } from './layout'
+import { reconcileInterrupted } from './recovery'
 import { prepare, type LayoutPipeline, type Revision } from './planning'
 
 export type { PlanHost, ActionExecutor, ActionEffect } from './execution'
@@ -87,6 +88,9 @@ export function createPlanCoordinator(
         equal(old.plan.diffs, row.plan.diffs) &&
         equal(old.plan.context, row.plan.context) &&
         equal(old.plan.selectedDiffIds, row.plan.selectedDiffIds) &&
+        equal(old.settingsVersion, row.settingsVersion) &&
+        equal(old.atomicGroups, row.atomicGroups) &&
+        equal(old.separateConfirmations, row.separateConfirmations) &&
         equal(old.preview?.draft, row.preview?.draft) &&
         equal(old.preview?.measurement, row.preview?.measurement) &&
         equal(old.preview?.original, row.preview?.original)
@@ -123,6 +127,7 @@ export function createPlanCoordinator(
     return transaction<ChangePlan>(storage, async (journal, save) => {
       const row = findRecord(journal, input.ref)
       const { plan } = row
+      ensure(direction === 'submit' || direction === 'undo')
       const undo = direction === 'undo'
       ensure(
         plan.context.callerId === trusted.context.callerId &&
@@ -147,16 +152,30 @@ export function createPlanCoordinator(
       }
       row.approved = [
         ...(row.approved ?? []),
-        { at: Date.now(), ids: [...plan.selectedDiffIds], direction },
+        { at: Date.now(), ids: [...plan.selectedDiffIds], direction, callId: trusted.callId },
       ]
       plan.state = 'applying'
-      if (!undo) plan.outcomes = plan.diffs.map(d => ({ diffId: d.id, state: 'skipped' }))
+      // An interrupted fence is not evidence that any selected item was skipped.
+      plan.outcomes = plan.diffs.map(d =>
+        plan.selectedDiffIds.includes(d.id)
+          ? { diffId: d.id, state: 'manual', reason: 'partial' }
+          : { diffId: d.id, state: 'skipped' }
+      )
       await save() // durable fence before any business write; never retry on timeout
       let failure
       if (!undo) {
         try {
+          const remaining = new Set(plan.selectedDiffIds)
           for (const group of batches(row)) {
-            await applyBatch(host, row, group, checks)
+            for (const d of group) remaining.delete(d.id)
+            try {
+              await applyBatch(host, row, group, checks)
+            } catch (e) {
+              plan.outcomes = plan.outcomes.map(o =>
+                remaining.has(o.diffId) ? { diffId: o.diffId, state: 'skipped' } : o
+              )
+              throw e
+            }
             await save()
           }
           plan.state = 'applied'
@@ -181,7 +200,11 @@ export function createPlanCoordinator(
       try {
         await save()
       } catch {
-        return { ok: false, reason: 'partial', partial: plan }
+        return {
+          ok: false,
+          reason: 'partial',
+          partial: { ...plan, state: 'applying', undoRef: null },
+        }
       }
       return failure ? { ok: false, reason: failure, partial: plan } : success(plan)
     })
@@ -222,6 +245,8 @@ export function createPlanCoordinator(
     submit,
     undo,
     history,
+    reconcile: (ref: PlanRef, request: ExecutionRequest) =>
+      reconcileInterrupted(host, storage, ref, request, limit),
     clear,
   }
 }

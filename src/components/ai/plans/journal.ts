@@ -15,8 +15,11 @@ export interface PlanRecord {
   /** Preserve drag history while a layout dependency is unchecked. Never executable. */
   suspended?: LayoutDraft
   layoutIds: string[]
+  settingsVersion?: { baseline: string; revision: number }
+  atomicGroups?: readonly (readonly string[])[]
+  separateConfirmations?: readonly string[]
   updatedAt: number
-  approved?: { at: number; ids: string[]; direction: 'submit' | 'undo' }[]
+  approved?: { at: number; ids: string[]; direction: 'submit' | 'undo'; callId?: string }[]
   receipts: { ids: string[]; ref?: string; layout?: PersistedLayout }[]
 }
 export interface Journal {
@@ -78,9 +81,11 @@ export async function guarded<T>(run: () => Promise<Result<T>>): Promise<Result<
 
 // One writer across webviews. Native SQLite CAS is also required: locks alone don't
 // protect against a second WebView profile or a delayed IPC from a closed window.
+let activeTransactions = 0
 export async function transaction<T>(
   storage: JournalStorage,
-  run: (journal: Journal, save: () => Promise<void>) => Promise<Result<T>>
+  run: (journal: Journal, save: () => Promise<void>) => Promise<Result<T>>,
+  onlyIfIdle = false
 ) {
   return guarded<T>(async () => {
     const work = async () => {
@@ -104,7 +109,17 @@ export async function transaction<T>(
       }
       return run(journal, save)
     }
-    return globalThis.navigator?.locks ? navigator.locks.request(journalName, work) : work()
+    if (onlyIfIdle) ensure(activeTransactions === 0, 'conflict')
+    activeTransactions++
+    try {
+      if (!globalThis.navigator?.locks) return await work()
+      return await navigator.locks.request(journalName, { ifAvailable: onlyIfIdle }, lock => {
+        ensure(lock, 'conflict')
+        return work()
+      })
+    } finally {
+      activeTransactions--
+    }
   })
 }
 

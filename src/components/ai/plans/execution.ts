@@ -19,6 +19,7 @@ import { operation, targets, type ActionDiff } from './planning'
 
 export interface ActionEffect extends ItemOutcome {
   compensationRef?: string
+  actual?: SettingEffect['actual']
 }
 export interface ActionExecutor {
   /** Recheck object version atomically; return only after reading the effective state. */
@@ -34,7 +35,7 @@ export interface PlanHost {
   resolve(
     row: PlanRecord,
     diff: PlanDiff,
-    direction: Direction,
+    direction: Direction | 'inspect',
     request: ExecutionRequest
   ): Promise<
     Result<{
@@ -45,8 +46,14 @@ export interface PlanHost {
   >
   settings?: SettingsExecutor
   actions?: ActionExecutor
-  /** Query an ambiguous write without retrying it. */
-  inspect?(diff: PlanDiff, request: ExecutionRequest): Promise<ActionEffect>
+  /** Only a trusted host can prove the prior writer and any native calls have
+   * stopped. Absence, an expired timer, or a new UI instance is not proof. */
+  interrupted?(
+    attempt: Readonly<{ planId: string; revision: number; direction: Direction; callId?: string }>
+  ): Promise<boolean>
+  /** Read the actual effect, never retry. For recovery correlate the original
+   * attempt in row.approved, not just the ID of this inspection request. */
+  inspect?(diff: PlanDiff, request: ExecutionRequest, row?: PlanRecord): Promise<ActionEffect>
 }
 export function batches(row: PlanRecord) {
   const { plan, layoutIds } = row
@@ -58,9 +65,25 @@ export function batches(row: PlanRecord) {
   const groups: PlanDiff[][] = []
   const layout = selected.filter(d => layoutIds.includes(d.id))
   const settings = selected.filter(d => d.kind === 'setting')
+  const grouped = new Map<string, readonly string[]>()
+  for (const group of row.atomicGroups ?? []) {
+    const selectedIds = settings.filter(d => group.includes(d.id))
+    ensure(selectedIds.length === 0 || selectedIds.length === group.length, 'conflict')
+    for (const id of group) {
+      ensure(!grouped.has(id), 'conflict')
+      grouped.set(id, group)
+    }
+  }
   for (const d of settings) {
+    const linked = grouped.get(d.id)
+    if (linked) {
+      const batch = settings.filter(diff => linked.includes(diff.id))
+      if (batch[0] === d) groups.push(batch)
+      continue
+    }
     const batch = groups[groups.length - 1]
-    if (batch && d.risk === 'L2' && batch[0].risk === 'L2') batch.push(d)
+    if (batch && !grouped.has(batch[0].id) && d.risk === 'L2' && batch[0].risk === 'L2')
+      batch.push(d)
     else groups.push([d])
   }
   for (const d of selected) {
@@ -81,7 +104,7 @@ export async function authorize(
   host: PlanHost,
   row: PlanRecord,
   request: ExecutionRequest,
-  direction: Direction,
+  direction: Direction | 'inspect',
   approvals: readonly ConfirmationScope[]
 ) {
   const { plan, preview } = row
@@ -119,9 +142,11 @@ export async function authorize(
     )
     if (resolved.crossMode)
       ensure(context.scope.operations.includes('layout.crossMode'), 'protected')
-    if (d.kind === 'setting') ensure(host.settings, 'unavailable')
-    else if (!row.layoutIds.includes(d.id)) ensure(host.actions, 'unavailable')
-    else ensure(preview && c.recoverable, 'invalid')
+    if (direction !== 'inspect') {
+      if (d.kind === 'setting') ensure(host.settings, 'unavailable')
+      else if (!row.layoutIds.includes(d.id)) ensure(host.actions, 'unavailable')
+      else ensure(preview && c.recoverable, 'invalid')
+    }
     const expected = plan.confirmations.find(a => a.diffIds[0] === d.id)
     const confirmation = approvals.find(a => equal(a, expected)) ?? null
     const check: AuthorizationCheck = {
@@ -142,12 +167,13 @@ export async function authorize(
     const automatic =
       direction === 'submit' &&
       context.source !== 'cli' &&
+      !row.separateConfirmations?.includes(d.id) &&
       context.mode === 'auto' &&
       c.risk === 'L2' &&
       c.automatic &&
       c.recoverable &&
       grant.automaticOperations?.includes(c.id)
-    ensure(confirmation || automatic, 'confirmation-required')
+    ensure(direction === 'inspect' || confirmation || automatic, 'confirmation-required')
     checks.set(d.id, check)
   }
   ensure(!request.signal.aborted, 'cancelled')
@@ -155,7 +181,7 @@ export async function authorize(
   for (const check of checks.values()) if (check.confirmation) unwrap(host.authority.consume(check))
   return checks
 }
-function current(host: PlanHost, check: AuthorizationCheck) {
+export function current(host: PlanHost, check: AuthorizationCheck) {
   const { capability, context, targetIds } = check
   unwrap(checkScope(context.scope, capability.id, targetIds))
   const grant = unwrap(host.authority.current(check))

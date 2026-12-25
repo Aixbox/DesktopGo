@@ -39,6 +39,10 @@ export interface LayoutPipeline {
 export interface Revision {
   /** Upsert by diff ID. Do not regenerate unaffected resources. */
   changes?: readonly PlanDiff[]
+  /** W04 snapshot identity is independent of the plan's edit counter. */
+  settingsVersion?: Pick<SettingsDraft, 'baseline' | 'revision'>
+  atomicGroups?: readonly (readonly string[])[]
+  separateConfirmations?: readonly string[]
   remove?: readonly string[]
   deselect?: readonly string[]
   select?: readonly string[]
@@ -112,6 +116,23 @@ export async function prepare(
         previous.context.source === context.source,
       'denied'
     )
+  const version = patch.settingsVersion ??
+    (old?.settingsVersion &&
+    (old.settingsVersion.baseline === context.baseline ||
+      previous?.diffs.some(d => d.kind === 'setting'))
+      ? old.settingsVersion
+      : undefined) ?? {
+      baseline: context.baseline,
+      revision: old?.preview?.settings.revision ?? 1,
+    }
+  ensure(
+    version.baseline === context.baseline &&
+      Number.isSafeInteger(version.revision) &&
+      version.revision > 0,
+    'conflict'
+  )
+  // Never copy a full SettingsDraft into the snapshot identity.
+  const settingsVersion = { baseline: version.baseline, revision: version.revision }
   const entries = new Map(previous?.diffs.map(d => [d.id, d]))
   const selected = new Set(previous?.selectedDiffIds)
   const layoutIds = new Set(patch.layoutIds ?? old?.layoutIds)
@@ -122,6 +143,19 @@ export async function prepare(
     changed.add(diff.id)
     if (!entries.has(diff.id)) selected.add(diff.id)
     entries.set(diff.id, diff)
+  }
+  if (old?.settingsVersion && !equal(settingsVersion, old.settingsVersion)) {
+    // Rebasing needs freshly resolved saved/effective values for every retained setting.
+    for (const d of entries.values())
+      if (d.kind === 'setting')
+        ensure(changed.has(d.id) || patch.remove?.includes(d.id), 'conflict')
+  }
+  for (const group of old?.atomicGroups ?? []) {
+    if (group.some(id => changed.has(id)))
+      ensure(
+        group.every(id => changed.has(id)),
+        'conflict'
+      )
   }
   for (const id of patch.select ?? []) {
     ensure(entries.has(id))
@@ -145,6 +179,29 @@ export async function prepare(
     }
     if (d.dependsOn.some(id => !selected.has(id))) selected.delete(d.id)
   }
+  // Reject rather than silently changing the user's selection. Dropping a group
+  // definition cannot disarm a previously recorded constraint.
+  const atomicGroups = [...(old?.atomicGroups ?? [])].filter(g => !g.every(id => removed.has(id)))
+  for (const group of patch.atomicGroups ?? []) {
+    if (!atomicGroups.some(g => equal([...g].sort(), [...group].sort()))) atomicGroups.push(group)
+  }
+  const grouped = new Set<string>()
+  for (const group of atomicGroups) {
+    ensure(group.length > 1)
+    for (const id of group) {
+      ensure(
+        !grouped.has(id) &&
+          entries.get(id)?.kind === 'setting' &&
+          selected.has(id) === selected.has(group[0]),
+        'conflict'
+      )
+      grouped.add(id)
+    }
+  }
+  const separateConfirmations = [
+    ...new Set([...(old?.separateConfirmations ?? []), ...(patch.separateConfirmations ?? [])]),
+  ].filter(id => !removed.has(id))
+  for (const id of separateConfirmations) ensure(entries.get(id)?.kind === 'setting')
   for (const id of layoutIds) ensure(entries.get(id)?.kind === 'action')
   const settings = [...entries.values()].filter(
     (d): d is SettingDiff => selected.has(d.id) && d.kind === 'setting'
@@ -161,7 +218,7 @@ export async function prepare(
     const draft: SettingsDraft = {
       version: 1,
       baseline: context.baseline,
-      revision: ref.revision,
+      revision: settingsVersion.revision,
       target: Object.fromEntries(settings.map(d => [d.key, d.target])),
       diffs: settings,
     }
@@ -233,6 +290,9 @@ export async function prepare(
   const suspended = !preview && layoutIds.size ? (old?.preview ?? old?.suspended) : undefined
   return {
     plan,
+    settingsVersion,
+    atomicGroups,
+    separateConfirmations,
     preview,
     suspended,
     layoutIds: [...layoutIds],
