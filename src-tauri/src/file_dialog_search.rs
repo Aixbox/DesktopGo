@@ -129,6 +129,11 @@ fn wake_watcher() {
     }
 }
 
+pub(crate) fn enabled() -> Option<bool> {
+    WATCHER.get()?;
+    Some(STATE.lock().ok()?.enabled)
+}
+
 pub(crate) fn set_enabled(enabled: bool) {
     if let Ok(mut state) = STATE.lock() {
         state.set_enabled(enabled);

@@ -30,6 +30,14 @@ pub(crate) fn set_file_dialog_search_enabled(enabled: bool) -> Result<bool, Stri
 }
 
 #[tauri::command]
+pub(crate) fn get_file_dialog_search_enabled() -> Option<bool> {
+    #[cfg(windows)]
+    return crate::file_dialog_search::enabled();
+    #[cfg(not(windows))]
+    None
+}
+
+#[tauri::command]
 pub(crate) fn is_file_dialog_search_supported() -> bool {
     cfg!(windows)
 }

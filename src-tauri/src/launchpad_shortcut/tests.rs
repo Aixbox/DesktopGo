@@ -3,6 +3,91 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use Target::{Launchpad, Search};
 
+fn fixture_pair() -> (Backend, Bindings) {
+    let backend = Backend::default();
+    backend.save(Search, Some("Alt+Space")).unwrap();
+    let bindings = backend.start("DesktopGo");
+    (backend, bindings)
+}
+
+#[test]
+fn pair_read_and_conflict_are_passive_then_exchange_both_callbacks() {
+    let (backend, mut bindings) = fixture_pair();
+    backend.attempts.borrow_mut().clear();
+    let before = pair::read(&bindings, &backend).unwrap();
+    let mut next = before.clone();
+    next[1] = before[0].clone();
+    assert!(pair::replace(&mut bindings, &backend, before.clone(), next).is_err());
+    assert!(backend.attempts.borrow().is_empty());
+    let mut after = before.clone();
+    after.swap(0, 1);
+    pair::replace(&mut bindings, &backend, before.clone(), after.clone()).unwrap();
+    assert_eq!(
+        backend.fire("Alt+Space", ShortcutState::Released),
+        [Launchpad]
+    );
+    assert_eq!(
+        backend.fire("Ctrl+Space", ShortcutState::Released),
+        [Search]
+    );
+    assert!(pair::replace(&mut bindings, &backend, before.clone(), after.clone()).is_err());
+    pair::replace(&mut bindings, &backend, after, before.clone()).unwrap();
+    assert_eq!(pair::read(&bindings, &backend).unwrap(), before);
+}
+
+#[test]
+fn pair_single_occupied_edit_never_releases_the_working_binding() {
+    let (backend, mut bindings) = fixture_pair();
+    let before = pair::read(&bindings, &backend).unwrap();
+    let mut next = before.clone();
+    next[0].saved = "Shift+Space".into();
+    next[0].active = Some(next[0].saved.clone());
+    backend.attempts.borrow_mut().clear();
+    backend.occupied.borrow_mut().insert("shift+Space".into());
+    assert!(pair::replace(&mut bindings, &backend, before.clone(), next).is_err());
+    assert_eq!(&*backend.attempts.borrow(), &["shift+Space"]);
+    assert_eq!(pair::read(&bindings, &backend).unwrap(), before);
+    assert_eq!(
+        backend.fire("Ctrl+Space", ShortcutState::Released),
+        [Launchpad]
+    );
+}
+
+#[test]
+fn pair_recovers_distinct_preferences_and_bindings_after_save_or_registration_failure() {
+    let (backend, mut bindings) = fixture_pair();
+    backend.save(Search, Some("Shift+Space")).unwrap();
+    let before = pair::read(&bindings, &backend).unwrap();
+    let mut next = before.clone();
+    next.swap(0, 1);
+    backend.fail_save.set(true);
+    assert_eq!(
+        pair::replace(&mut bindings, &backend, before.clone(), next.clone()).unwrap_err(),
+        "failed"
+    );
+    assert_eq!(pair::read(&bindings, &backend).unwrap(), before);
+    backend.fail_save.set(false);
+    next[1].active = Some("shift+Space".into());
+    next[0].saved = "alt+Space".into();
+    backend.occupied.borrow_mut().insert("shift+Space".into());
+    assert_eq!(
+        pair::replace(&mut bindings, &backend, before.clone(), next.clone()).unwrap_err(),
+        "failed"
+    );
+    assert_eq!(pair::read(&bindings, &backend).unwrap(), before);
+    backend
+        .occupied
+        .borrow_mut()
+        .insert(before[0].active.clone().unwrap());
+    assert_eq!(
+        pair::replace(&mut bindings, &backend, before, next).unwrap_err(),
+        "partial"
+    );
+    assert_eq!(bindings.launchpad.active, None);
+    assert_eq!(backend.fire("Alt+Space", ShortcutState::Released), [Search]);
+    assert_eq!(backend.saved(Search).as_deref(), Some("Shift+Space"));
+}
+
 #[cfg(windows)]
 #[test]
 fn double_ctrl_is_a_search_gesture_and_preserves_the_launchpad_binding() {

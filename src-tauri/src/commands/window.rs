@@ -305,6 +305,34 @@ pub fn close_settings_window(
 }
 
 #[tauri::command]
+pub fn get_window_persistent_enabled(state: tauri::State<'_, MainWindowState>) -> bool {
+    crate::window_style::main_window_persistent_enabled(state.inner())
+}
+
+// Only report a mode when the real client size unambiguously matches it.
+#[tauri::command]
+pub fn get_live_window_mode(app: tauri::AppHandle) -> Option<&'static str> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Some("closed");
+    };
+    let size = window.inner_size().ok()?;
+    let scale = window.scale_factor().ok()?;
+    let bounds = resolve_window_work_area_bounds(&window)?;
+    let mut matched =
+        (size.width == bounds.width && size.height == bounds.height).then_some("fullscreen");
+    for (mode, width, height) in [("medium", 1280., 720.), ("large", 1600., 900.)] {
+        let (w, h) = crate::window_style::window_size_with_shadow(width, height);
+        if tauri::LogicalSize::new(w, h).to_physical::<u32>(scale) == size {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(mode);
+        }
+    }
+    matched
+}
+
+#[tauri::command]
 pub fn sync_window_persistent_state(
     app_handle: tauri::AppHandle,
     main_window_state: tauri::State<'_, MainWindowState>,
