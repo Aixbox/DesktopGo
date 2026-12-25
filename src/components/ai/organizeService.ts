@@ -1,4 +1,5 @@
 import { applyAiGroupsToLayout, buildAiIconInputs, type AiGroup } from '../../lib/aiOrganize'
+import { cliPlan } from './plans/cli'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import type { DesktopIcon, LaunchpadGridViewMode } from '../../types'
 import {
@@ -34,6 +35,8 @@ export interface LayoutRequest {
     | 'validate'
     | 'apply'
     | 'restore'
+    | 'result'
+    | 'revoke'
     | 'snapshot'
     | 'showPreview'
     | 'previewStatus'
@@ -328,6 +331,7 @@ async function commitVisiblePreview(state: State, id: string) {
 
 export async function organize({ action, input }: LayoutRequest, environment: Environment) {
   if (!input || typeof input !== 'object') throw new Error('Expected a JSON object')
+  if (action === 'result' || action === 'revoke') return cliPlan(action, input.planId ?? '')
   const state = await readState(environment)
   const { snapshot, layout } = state
   if (action === 'list') return listIcons(snapshot, input.cursor, input.limit)

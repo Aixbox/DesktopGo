@@ -107,6 +107,15 @@ export function useLayoutRequests(
           return reply(null, 'flush')
         }
       }
+      // A pending local approval blocks layout operations, not its own revocation.
+      if (request.action === 'result' || request.action === 'revoke') {
+        try {
+          const { cliPlan } = await import('../ai/plans/cli')
+          return reply(await cliPlan(request.action, request.input.planId ?? ''))
+        } catch (error) {
+          return reply(null, error instanceof Error ? error.message : 'unavailable')
+        }
+      }
       if (request.action === 'previewStatus')
         return reply({
           id: current.current?.id ?? null,

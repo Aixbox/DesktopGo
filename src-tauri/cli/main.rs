@@ -9,18 +9,33 @@ const HELP: &str = r#"DesktopGo CLI - JSON output, requires DesktopGo running
   desktopgo-cli layout preview --file -
   desktopgo-cli layout apply --plan-id ID
   desktopgo-cli layout restore --plan-id ID
+  desktopgo-cli layout result --plan-id ID
+  desktopgo-cli capabilities list [--cursor N] [--limit 1..200]
+  desktopgo-cli access revoke --plan-id ID  (cancel a pending preview)
 
 Read icons list, then preview a UTF-8 JSON file or stdin (-):
 {"version":"from icons list","groups":[{"folder_name":"Tools","icon_keys":["id1","id2"],"folder_size":"2x1"}]}
-Use the planId returned by preview for apply and restore. Plans expire after 15 minutes.
-Only apply changes approved by the user. Unlisted icons are preserved."#;
+Use the planId returned by preview for apply and restore. Pending previews expire after 15 minutes.
+Only apply changes approved by the user. Unlisted icons are preserved.
+The versioned capability protocol is API version 1. Apply and restore each require local confirmation."#;
 
 const MAX_REQUEST: u64 = 1024 * 1024;
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, byte)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
 
 fn request(args: &[String], command: &str) -> Result<String, String> {
     let parts: Vec<_> = args.iter().map(String::as_str).collect();
     match parts.as_slice() {
-        ["icons", "list", options @ ..] => {
+        [kind @ ("icons" | "capabilities"), "list", options @ ..] => {
             let mut cursor = 0u32;
             let mut limit = 100u32;
             for pair in options.chunks(2) {
@@ -33,9 +48,17 @@ fn request(args: &[String], command: &str) -> Result<String, String> {
             if !(1..=200).contains(&limit) {
                 return Err("Limit must be 1..200".into());
             }
-            Ok(format!("list\n{{\"cursor\":{cursor},\"limit\":{limit}}}"))
+            let action = if *kind == "icons" {
+                "list"
+            } else {
+                "capabilities"
+            };
+            Ok(format!(
+                "{action}\n{{\"cursor\":{cursor},\"limit\":{limit}}}"
+            ))
         }
         ["layout", "get"] => Ok("get\n{}".into()),
+
         ["layout", action @ ("validate" | "preview"), "--file", path] => {
             let reader: Box<dyn Read> = if *path == "-" {
                 Box::new(io::stdin())
@@ -52,15 +75,44 @@ fn request(args: &[String], command: &str) -> Result<String, String> {
             }
             Ok(format!("{action}\n{}", json.trim_start_matches('\u{feff}')))
         }
-        ["layout", action @ ("apply" | "restore"), "--plan-id", id]
-            if id.len() == 36
-                && id
-                    .bytes()
-                    .all(|byte| byte == b'-' || byte.is_ascii_hexdigit()) =>
+        ["layout", action @ ("apply" | "restore" | "result"), "--plan-id", id]
+        | ["access", action @ "revoke", "--plan-id", id]
+            if valid_id(id) =>
         {
             Ok(format!("{action}\n{{\"planId\":\"{id}\"}}"))
         }
         _ => Err(format!("Invalid command. Run {command} --help")),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_wire_commands() {
+    let encode = |args: &str| {
+        let args = args
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        request(&args, "desktopgo-cli")
+    };
+    assert_eq!(
+        encode("capabilities list --limit 10 --cursor 2").unwrap(),
+        "capabilities\n{\"cursor\":2,\"limit\":10}"
+    );
+    assert!(encode("capabilities list --limit 0").is_err());
+    assert!(encode("access revoke").is_err());
+    assert!(encode("layout apply --plan-id ------------------------------------").is_err());
+    let id = "10000000-0000-4000-8000-000000000001";
+    for (noun, action) in [
+        ("layout", "result"),
+        ("layout", "restore"),
+        ("layout", "apply"),
+        ("access", "revoke"),
+    ] {
+        assert_eq!(
+            encode(&format!("{noun} {action} --plan-id {id}")).unwrap(),
+            format!("{action}\n{{\"planId\":\"{id}\"}}")
+        );
     }
 }
 

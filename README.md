@@ -112,6 +112,7 @@ DesktopGo 是一个使用 Tauri 2 + React 19 + Rust 构建的 Windows 桌面启�
 
 ```powershell
 desktopgo-cli --help
+desktopgo-cli capabilities list --cursor 0 --limit 100
 desktopgo-cli icons list --cursor 0 --limit 100
 desktopgo-cli layout get
 ```
@@ -129,13 +130,16 @@ desktopgo-cli layout get
 desktopgo-cli layout validate --file plan.json
 $preview = desktopgo-cli layout preview --file plan.json | ConvertFrom-Json
 $preview.groups | Format-List
-# 用户确认后再执行
+# unchanged 为 true 时没有 planId，无需继续。申请应用后，在 DesktopGo 本地核对并确认。
 desktopgo-cli layout apply --plan-id $preview.planId
+desktopgo-cli layout result --plan-id $preview.planId
 # 如需撤销，使用同一个 planId
 desktopgo-cli layout restore --plan-id $preview.planId
 ```
 
-`--file -` 从标准输入读取 JSON。成功时结果写入标准输出，失败时错误写入标准错误并返回非零退出码。预览不会写入布局。应用时会将所选图标从原位置移入新文件夹并重新排布。方案仅保存在当前启动台会话中，有效期 15 分钟。切换视图、修改图标或布局后，过期的操作会被拒绝，请重新读取并预览。
+`--file -` 从标准输入读取 JSON。成功时结果写入标准输出，失败时错误写入标准错误并返回非零退出码。预览不会写入布局。应用时会将所选图标从原位置移入新文件夹并重新排布。待应用方案有效期 15 分钟。切换视图、修改图标或布局后，过期的操作会被拒绝，请重新读取并预览。
+
+成功响应包含 `apiVersion: 1`。能力列表按页返回操作、风险和预览/恢复支持。`layout result` 可查询 CLI 方案的状态、审批时间和方向，不返回布局或授权凭证。应用和恢复分别要求本机确认，外部调用方不能自行批准。要取消尚未应用的方案，运行 `desktopgo-cli access revoke --plan-id $preview.planId`；即使确认框已打开，撤回成功后再点击允许也不会写入布局。已应用的方案请用 `layout restore`。
 
 ### 🔎 全局搜索
 

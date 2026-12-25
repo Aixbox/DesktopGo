@@ -1,3 +1,4 @@
+mod catalog;
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]

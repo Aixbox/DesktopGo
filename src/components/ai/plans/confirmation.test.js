@@ -143,6 +143,25 @@ async function setup(t) {
   }
 }
 
+test('CLI revocation invalidates an open approval and never exposes a layout in results', async t => {
+  const { run, show, apply, planId } = await setup(t)
+  const before = await readLayoutStrict('paged')
+  const prompt = await show(apply)
+  const pending = await run('result', { planId })
+  assert.equal(pending.state, 'preview')
+  assert.equal(pending.recoverable, false)
+  assert.deepEqual(pending.approvals, [])
+  assert.ok(pending.expiresAt > Date.now())
+  assert.doesNotMatch(JSON.stringify(pending), /Editors|draft|context|callId/)
+  assert.equal((await run('revoke', { planId })).revoked, true)
+  prompt.resolve(true)
+  await assert.rejects(prompt.result)
+  assert.equal((await run('result', { planId })).state, 'cancelled')
+  await assert.rejects(apply())
+  await assert.rejects(run('result', { planId: crypto.randomUUID() }), /missing/)
+  assert.deepEqual(await readLayoutStrict('paged'), before)
+})
+
 test('Tauri confirm capability only grants confirmation to trusted windows', () => {
   const config = JSON.parse(
     readFileSync(
@@ -156,7 +175,7 @@ test('Tauri confirm capability only grants confirmation to trusted windows', () 
 })
 
 test('async CLI approval: pending has no journal lock; false, rejected and truthy non-booleans cannot approve; concurrent yes commits once', async t => {
-  const { show, apply, undo, calls, run, version, groups, prompts } = await setup(t)
+  const { show, apply, undo, calls, run, version, groups, prompts, planId } = await setup(t)
   const before = await readLayoutStrict('paged')
   for (const answer of [false, 'yes', 1, null, new Error('no permission')]) {
     const prompt = await show(apply)
@@ -176,6 +195,11 @@ test('async CLI approval: pending has no journal lock; false, rejected and truth
   const after = await readLayoutStrict('paged')
   assert.equal(after.revision, before.revision + 1)
   const count = calls.length
+  const applied = await run('result', { planId })
+  assert.equal(applied.state, 'applied')
+  assert.equal(applied.recoverable, true)
+  assert.equal(applied.approvals[0].direction, 'submit')
+  await assert.rejects(run('revoke', { planId }), /conflict/)
   second.resolve(true)
   await assert.rejects(second.result, /变更/)
   const shown = prompts.length
@@ -190,6 +214,10 @@ test('async CLI approval: pending has no journal lock; false, rejected and truth
   const accepted = await show(undo)
   accepted.resolve(true)
   await accepted.result
+  const restored = await run('result', { planId })
+  assert.equal(restored.state, 'undone')
+  assert.equal(restored.recoverable, false)
+  assert.equal(restored.approvals.at(-1).direction, 'undo')
   assert.deepEqual((await readLayoutStrict('paged')).slots, before.slots)
   await assert.rejects(undo(), /expired/)
 })
