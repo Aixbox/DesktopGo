@@ -35,12 +35,22 @@ export function matchesOriginalSetting(d: SettingDiff, result: ActionEffect) {
 }
 export interface ActionExecutor {
   /** Recheck object version atomically; return only after reading the effective state. */
-  apply(diff: ActionDiff, request: ExecutionRequest): Promise<Result<ActionEffect>>
-  compensate(ref: string, request: ExecutionRequest): Promise<Result<ActionEffect>>
+  apply(
+    diff: ActionDiff,
+    request: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
+  ): Promise<Result<ActionEffect>>
+  compensate(
+    ref: string,
+    request: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
+  ): Promise<Result<ActionEffect>>
 }
 export type Direction = 'submit' | 'undo'
 export interface PlanHost {
   authority: Authority
+  /** Trusted final gate, not part of a serialized request, including rollback. */
+  beforeWrite?: () => Promise<void>
   /** Trusted catalog/business resolver: check args, objects, effective baseline and
    * permissions again, including all affected IDs. Reject unknown capabilities.
    * For undo compare touched fields with their post-commit values, not the old baseline. */
@@ -248,18 +258,33 @@ export async function applyBatch(
   }
   let results: ActionEffect[] = []
   let failure: Refusal | undefined
+  // The gate belongs to the trusted host. If it rejects before dispatch there
+  // is no ambiguous native result to inspect. Compensation failures below
+  // still require a manual check of the original applied effect.
+  const gate = host.beforeWrite
+  let refused: Refusal | undefined
+  const beforeWrite = gate
+    ? async () => {
+        try {
+          await gate()
+        } catch (e) {
+          refused = e instanceof PlanError ? e.reason : 'denied'
+          throw e
+        }
+      }
+    : undefined
   try {
     if (first.kind === 'setting') {
       const result = await host.settings!.apply(group as SettingDiff[], request)
       results = result.ok ? result.value : (result.partial ?? [])
       if (!result.ok) failure = result.reason
     } else if (row.layoutIds.includes(first.id)) {
-      const layout = await commitLayout(row.preview!)
+      const layout = await commitLayout(row.preview!, beforeWrite)
       row.receipts.push({ ids: group.map(d => d.id), layout })
       for (const d of group) status(row, d, 'applied')
       return
     } else {
-      const result = await host.actions!.apply(first, request)
+      const result = await host.actions!.apply(first, request, beforeWrite)
       if (result.ok) results = [result.value]
       else {
         failure = result.reason
@@ -272,6 +297,10 @@ export async function applyBatch(
       for (const d of group) status(row, d, 'failed', 'failed')
       throw e
     }
+  }
+  if (refused) {
+    for (const d of group) status(row, d, 'failed', refused)
+    throw new PlanError(refused)
   }
   if (failure && host.inspect) {
     for (const d of group) {
@@ -317,10 +346,13 @@ export async function restore(
         ensure(!request.signal.aborted, 'cancelled')
         for (const d of diffs) current(host, checks.get(d.id)!)
       }
-      if (receipt.layout) await undoLayout(row.preview!, receipt.layout)
+      if (receipt.layout) await undoLayout(row.preview!, receipt.layout, host.beforeWrite)
       else {
-        const executor = first.kind === 'setting' ? host.settings! : host.actions!
-        const result = unwrap<ActionEffect>(await executor.compensate(receipt.ref!, request))
+        const result = unwrap<ActionEffect>(
+          first.kind === 'setting'
+            ? await host.settings!.compensate(receipt.ref!, request)
+            : await host.actions!.compensate(receipt.ref!, request, host.beforeWrite)
+        )
         ensure(result.state === 'restored' && result.diffId === first.id, 'partial')
         if (first.kind === 'setting') ensure(matchesOriginalSetting(first, result), 'partial')
       }

@@ -1,88 +1,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useI18n } from '../../lib/i18n'
 import { hiddenIcons } from '../../lib/hiddenIcons'
-import { peekSetting } from '../../lib/settingsStore'
 import {
   VisibilityChooser,
   HiddenEntryAppearanceButton,
 } from '../ai/resources/categories/CategoryControls'
-import { createCategoryService } from '../ai/resources/categories/service'
-import { readPreferencePolicy } from '../ai/preferences'
-import { createPlanCoordinator } from '../ai/plans'
-import { ensure, unwrap } from '../ai/plans/journal'
-import { approve, scopeAuthority } from '../ai/conversation/approval'
-import { callerId } from '../ai/conversation/scope'
 import { statusZh, textFor } from '../ai/conversation/messages'
-import { visibleVersion } from '../ai/conversation/resourceScope'
 import type { Picker } from '../ai/conversation/visibilityEntry'
-import type { ChangePlan, OperationContext } from '../ai/contracts'
+import type { ChangePlan } from '../ai/contracts'
 import { Button } from '../ui/button'
+import { createPrivateTask } from './personalVisibilityTask'
 
-// Use a separate local task and journal namespace. No chat history, model or
-// cross-window result ever receives the verified ID, display name or PIN.
-function createPrivateTask(picker: Picker) {
-  const abort = new AbortController()
-  let context: OperationContext | undefined
-  const current = () =>
-    !abort.signal.aborted && !picker.signal.aborted && hiddenIcons.snapshot().access
-      ? context
-      : undefined
-  const authority = scopeAuthority(current, Date.now() + 600000)
-  const service = createCategoryService(authority)
-  const plans = createPlanCoordinator({ authority, ...service })
-  async function draft(id: string, hide: boolean) {
-    ensure(hide ? picker.ids.includes(id) : !picker.ids.length, 'denied')
-    ensure((await visibleVersion()) === picker.version, 'conflict')
-    const policy = await readPreferencePolicy(),
-      layoutMode = await peekSetting('launchpadGridViewMode')
-    ensure(layoutMode, 'missing')
-    context = {
-      taskId: picker.id,
-      callerId,
-      sessionId: `private:${picker.id}`,
-      source: 'settings',
-      mode: 'collaborate',
-      layoutMode,
-      locked: true,
-      containerId: null,
-      baseline: `${policy.revision}:${picker.version}`,
-      authorizationVersion: 1,
-      selectedIds: [],
-      scope: { operations: ['resources.visibility.edit'], allowedIds: [id], protectedIds: [] },
-    }
-    ensure(current(), 'denied')
-    const diff = unwrap(await service.visibility(id, hide, context))
-    ensure(current(), 'denied')
-    const plan = unwrap(await plans.create(context, { changes: [diff] }))
-    ensure(plan, 'conflict')
-    return plan
-  }
-  async function confirm(plan: ChangePlan) {
-    const direction = plan.state === 'applied' ? 'undo' : 'submit'
-    const result = await approve({
-      plan,
-      direction,
-      separate: plan.confirmations,
-      current,
-      resources: service,
-      signal: abort.signal,
-      verify: async () =>
-        !!current() && (direction === 'undo' || (await visibleVersion()) === picker.version),
-      port: {
-        async read() {
-          throw Error('denied')
-        },
-        async write() {
-          throw Error('denied')
-        },
-      },
-    })
-    const latest = unwrap(await plans.get(plan))
-    if (!result.ok && latest.state === 'preview') throw Error(result.reason)
-    return latest
-  }
-  return { draft, confirm, dispose: () => abort.abort() }
-}
 export function PersonalVisibility({ picker, close }: { picker: Picker; close: () => void }) {
   const { language } = useI18n(),
     en = language === 'en',
@@ -116,7 +44,7 @@ export function PersonalVisibility({ picker, close }: { picker: Picker; close: (
         allowedIds={hide ? picker.ids : 'verified-hidden'}
         hide={hide}
         onSelect={(id, action, name) => {
-          if (!review) run(name, () => task.current!.draft(id, action))
+          if (!review) run(name, () => task.current!.draft(id, action, name))
         }}
       />
       {access && review && state && (

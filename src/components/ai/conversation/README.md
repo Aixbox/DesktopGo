@@ -1,5 +1,7 @@
 # 助手对话宿主
 
+**长期保护接线（B2/C1）**：`preferences/layoutImpacts.changedLayoutImpacts` 只接受可信布局对，返回实际被更改的对象与主题（含固定栏、热区、文件夹成员和组件）；场景仍使用校验方案类型和目标集的 `scenarios/layoutImpacts.layoutImpacts`。`conversation/impacts` 提供 `layoutIndex`、`settingImpact`、`planImpacts`，取代原通用 `impact(id)`。新能力需登记真实主题，不能由模型传入主题，未分类操作拒绝。`approval.approve` 为本次 W02 核销注入 `PlanHost.beforeWrite`；布局队列已在基线读取后复核，设置端保留受控端口检查。独立动作执行器的 `apply/compensate` 必须转发第三个本机回调，在异步审批、锁等待、对象重读之后、首次写入前 `await beforeWrite?.()`；守卫不可放入工具参数、日志或 IPC。操作已执行后才出错不能当作写前拒绝。策略变更必须新建基线，补偿受阻需人工检查。回归见 `protectionFlow.js`。
+
 `AiOrganizePanel` 使用 `useConversation` 接收 W09/W10 入口，并把 `runner` 注入 `useAiOrganizeExecution`。保留旧消息与手动方案，只有显式编辑旧卡才请求 W01 全布局旧工具；有不允许全量读取的保护项时拒绝。普通聊天不取布局；新请求在入队时捕获选区，面板是唯一队列消费者。切换范围销毁当前授权，运行中更正用 `PiControl.steer`。澄清只回答问题。`/usage` 保留本地会话详情，按钮使用当前会话跳转 W09。
 
 `createWorkspace` 绑定当前上下文、W03/W04 目录和 W02 不可变修订。按任务在选择器明确“整个侧栏布局”才可读取侧栏目标布局并组合模式、外观和分组；仅当前组和多选不会获得整个布局的授权。布局按 W10 实测重算；手动回传由 W02 `edit` 处理并刷新卡片。W10 的 apply 事件仅开启复核。本人确认后，`approve` 为本次方向、版本和差异临时组装 W02/W05 执行器，逐项消费，L3 独立勾选，不提供 L4 自动执行。未能核实中断的 `applying` 只提示人工核对，不重试。

@@ -284,7 +284,8 @@ export function createCategoryService(authority: Authority, ports: Ports = deskt
   async function change(
     id: string,
     request: ExecutionRequest,
-    diff?: ActionDiff
+    diff?: ActionDiff,
+    beforeWrite?: () => Promise<void>
   ): Promise<Result<ActionEffect>> {
     const undo = !diff
     let started = false
@@ -302,6 +303,7 @@ export function createCategoryService(authority: Authority, ports: Ports = deskt
         if (!permitted(r, request)) return refuse('denied')
         const check = await validate(r, undo)
         if (!check.ok) return refuse(check.reason)
+        if (beforeWrite) await beforeWrite()
         if (!permitted(r, request)) return refuse('denied')
         const { body } = r
         if (body.kind === 'rules' && typeof check.value !== 'string') {
@@ -345,8 +347,8 @@ export function createCategoryService(authority: Authority, ports: Ports = deskt
     }
   }
   const actions: ActionExecutor = {
-    apply: (diff, req) => change(diff.id, req, diff),
-    compensate: (id, req) => change(id, req),
+    apply: (diff, req, guard) => change(diff.id, req, diff, guard),
+    compensate: (id, req, guard) => change(id, req, undefined, guard),
   }
   const inspect: NonNullable<PlanHost['inspect']> = async (diff, request, row) => {
     const r = get(diff.id, request.context)

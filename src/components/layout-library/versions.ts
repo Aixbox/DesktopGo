@@ -33,7 +33,8 @@ export async function saveNamed(
   scope: LayoutLibraryScope,
   name: string,
   source?: LayoutVersionMeta,
-  expectedPayload?: string
+  expectedPayload?: string,
+  beforeWrite?: () => Promise<void>
 ) {
   const payload = source
     ? (await readVersion(scope, source)).detail.payload
@@ -46,6 +47,7 @@ export async function saveNamed(
   )
   const parsed = parsePersistedLayoutStrict(payload, scope)
   assertCurrent(scope === 'scroll' || !parsed.scrollGroups?.length)
+  if (beforeWrite) await beforeWrite()
   try {
     return await saveLayoutVersion({
       scope,

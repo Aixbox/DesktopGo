@@ -23,7 +23,9 @@ import {
   type SnapshotReader,
 } from '../resources/library/model'
 import { publicValue } from '../runtime/privacy'
-import { impact, isLayout, type Choice, type Selection, type Inventory } from './scope'
+import { changedLayoutImpacts } from '../preferences/layoutImpacts'
+import { protectedTopic } from './impacts'
+import { isLayout, type Choice, type Selection, type Inventory } from './scope'
 
 export function versionPipeline(
   read: SnapshotReader,
@@ -36,14 +38,9 @@ export function versionPipeline(
     ...pipeline,
     async build(input: Parameters<typeof pipeline.build>[0]) {
       const result = await pipeline.build(input)
-      const before = result.original?.dockKeys ?? [],
-        after = result.draft.dockKeys
-      if (!equal(before, after))
-        ensure(
-          allowDock &&
-            !policy.entries.some(r => !r.paused && r.choice === 'protect' && r.topic === 'dock'),
-          'protected'
-        )
+      for (const { topics } of changedLayoutImpacts(result))
+        for (const topic of topics)
+          ensure((topic !== 'dock' || allowDock) && !protectedTopic(policy, topic), 'protected')
       return result
     },
   }
@@ -118,12 +115,22 @@ export async function prepareResources(
         ),
         operations: [...new Set([...scope.operations, ...ops])],
       },
-      [...scope.allowedIds, ...ids].map(id => impact(id))
+      [...scope.allowedIds, ...ids].map(id => ({
+        id,
+        topics: [
+          choice.kind === 'versions'
+            ? 'layout'
+            : id === 'resources.categories' && !choice.selectedIds.includes(id)
+              ? 'categories'
+              : 'icons',
+        ],
+      }))
     )
   }
   if (choice.kind === 'resources') {
     const version = await visibleVersion()
     if (choice.source === 'library') ensure(choice.libraryVersion === version, 'conflict')
+    const categories = selection.categories && !protectedTopic(policy, 'categories')
     const entries = entryKinds.filter(k =>
       choice.source === 'library'
         ? !['websiteAdd', 'import'].includes(k)
@@ -133,14 +140,14 @@ export async function prepareResources(
       [
         ...(choice.source === 'chat' ? [libraryTarget] : []),
         'resources.visibility.picker',
-        ...(selection.categories ? ['resources.categories'] : []),
+        ...(categories ? ['resources.categories'] : []),
       ],
       [
         'resources.icons.audit',
         'resources.visibility.request',
         'layout.crossMode',
         ...entries.flatMap(k => [entryInfo(k).id, entryInfo(k, true).id]),
-        ...(selection.categories
+        ...(categories
           ? ['resources.categories.query', 'resources.categories.plan', 'resources.categories.edit']
           : []),
       ]

@@ -1,9 +1,27 @@
 import { checkScope, type OperationContext } from '../contracts/index'
 import { reviewable } from '../web/verification'
 import { identify } from '../web/evidence'
-import type { Candidate } from '../web/index'
+import type { Category, Candidate } from '../web/index'
 import type { Inventory } from './scope'
 
+export function classificationCommand(
+  paged: boolean,
+  { category, itemIds }: { category: Category; itemIds: string[] }
+) {
+  return paged
+    ? { id: 'folder.create', args: { name: category.name, itemIds } }
+    : {
+        id: 'group.plan',
+        args: {
+          source: 'list',
+          groups: [
+            category.destinationId
+              ? { targetId: category.destinationId, itemIds }
+              : { name: category.name, itemIds },
+          ],
+        },
+      }
+}
 export function webCandidates(inventory: Inventory, context: OperationContext) {
   const items: Candidate[] = inventory.icons.flatMap(i => {
     if (

@@ -19,7 +19,9 @@ import { checkPreferenceWrite } from '../preferences/index'
 import { describeSetting } from '../settings/index'
 import { widgetSchemas } from '../resources/widgets/index'
 import type { ResourcePorts } from './resources'
-import { callerId, impact } from './scope'
+import { callerId } from './scope'
+import { planImpacts } from './impacts'
+import { ensure, unwrap, type PlanRecord } from '../plans/journal'
 
 export const selected = (plan: ChangePlan) =>
   plan.diffs.filter(d => plan.selectedDiffIds.includes(d.id))
@@ -80,7 +82,8 @@ export async function approve(input: {
       (!input.resources || plan.diffs.length !== 1 || context.mode !== 'collaborate'))
   )
     return refuse('confirmation-required')
-  const authority = scopeAuthority(current, Date.now() + 60000)
+  const expiresAt = Date.now() + 60000
+  const authority = scopeAuthority(current, expiresAt)
   const consumed = new Set<string>()
   authority.consume = check => {
     const args = check.args as { direction: string; diff: PlanDiff }
@@ -99,16 +102,23 @@ export async function approve(input: {
   }
   const bridge = createPlanEffectAuthority(authority)
   let effects: ReturnType<typeof createSettingsEffects> | undefined
-  const policy = () =>
-    checkPolicy(
-      Number(context.baseline.split(':')[0]),
-      selected(plan).flatMap(d => targets(d).map(id => impact(id, d.kind === 'setting')))
-    )
+  let record: PlanRecord | undefined
+  async function policy() {
+    ensure(record, 'missing')
+    return checkPolicy(Number(context.baseline.split(':')[0]), await planImpacts(plan, record))
+  }
+  async function beforeWrite() {
+    // Resource confirmations can stay open across several awaits (picker, Web Lock or dialog).
+    // Recheck the caller's private catalog/visibility binding after those waits too.
+    if (input.resources) ensure(await verify(), 'conflict')
+    unwrap(await policy())
+    ensure(!signal.aborted && Date.now() < expiresAt && equal(current(), context), 'denied')
+  }
   const guardedPort: EffectsPort = {
     read: port.read,
     available: port.available,
     async write(changes, guard, restoring) {
-      if (!(await policy()).ok) throw new Error('protected')
+      await beforeWrite()
       guard()
       await port.write(changes, guard, restoring)
     },
@@ -116,6 +126,7 @@ export async function approve(input: {
   let verified = false
   const host: PlanHost = {
     authority: bridge.authority,
+    beforeWrite,
     actions: input.resources?.actions,
     inspect: input.resources?.inspect,
     async resolve(row, d, action, request) {
@@ -125,6 +136,7 @@ export async function approve(input: {
         row.settingsVersion?.baseline !== context.baseline
       )
         return refuse('conflict')
+      record = row
       if (!verified) {
         if (!(await verify())) return refuse('conflict')
         verified = true

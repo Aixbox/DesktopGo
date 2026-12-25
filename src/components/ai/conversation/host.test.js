@@ -39,6 +39,8 @@ import { F1 } from '../contracts/tests/fixtures.ts'
 import * as wallpaperHost from '../effects/wallpaperHost.ts'
 import * as themePolicy from '../../../lib/themePolicy.ts'
 import * as resourceScope from './resourceScope.ts'
+import * as impacts from './impacts.ts'
+import { protectionFlow } from './protectionFlow.js'
 import * as resources from './resources.ts'
 import * as webCandidates from './webCandidates.ts'
 import * as reopen from './reopen.ts'
@@ -169,6 +171,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
   })
   mockIPC((cmd, a) => {
     ipc.push(cmd)
+    fixture.observe?.(cmd, a)
     switch (cmd) {
       case 'plugin:store|load':
         return 1
@@ -188,6 +191,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
         return
       case 'ai_memory':
         assert.equal(a.action, 'policy')
+        if (fixture.policy) return structuredClone(fixture.policy)
         return { revision: 3, entries: [] }
       case 'get_builtin_icon_categories':
         return {
@@ -284,6 +288,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
       '@tauri-apps/api/event': { emitTo: async () => {} },
       '../effects/wallpaperHost': wallpaperHost,
       './resourceScope': resourceScope,
+      './impacts': impacts,
       './resources': resources,
       './webCandidates': webCandidates,
       './reopen': reopen,
@@ -409,6 +414,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
   }
 }
 resourceFlow(setup)
+protectionFlow(setup)
 test('P0-03: create, edit and reorder an empty group, then explicitly authorize its stable ID for whole-folder movement', async t => {
   const f = await setup(t)
   f.chat.choose({ kind: 'all', layoutMode: 'scroll' })

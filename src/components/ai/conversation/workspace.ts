@@ -57,6 +57,7 @@ export type WorkspaceOptions = {
   measure: LayoutPipeline['measure']
   storage?: JournalStorage
   current: () => boolean
+  freshPolicy?: () => Promise<boolean>
   change: (plan: ChangePlan | null) => void
   ask: (question: Clarification, signal: AbortSignal) => Promise<Answer>
 }
@@ -352,6 +353,7 @@ export function createWorkspace(options: WorkspaceOptions) {
   const registry: CapabilityRegistry = {
     ...host.registry,
     async execute(call, request) {
+      if (options.freshPolicy && !(await options.freshPolicy())) return refuse('conflict')
       if (
         call.id === 'group.move' &&
         options.destinationId &&
@@ -367,6 +369,7 @@ export function createWorkspace(options: WorkspaceOptions) {
       )
         return refuse('conflict')
       const result = await host.registry.execute(call, request)
+      if (options.freshPolicy && !(await options.freshPolicy())) return refuse('conflict')
       if (result.ok && call.id === 'group.move' && options.destinationId) {
         // W03 must authorize children locally. Only report the selected unit and
         // destination to Pi, never leak membership through its structured diff.

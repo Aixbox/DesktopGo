@@ -27,12 +27,13 @@ import { createPlanCoordinator } from '../plans'
 import { ensure, unwrap, desktopJournal, findRecord, PlanError } from '../plans/journal'
 import { equal } from '../plans/layout'
 import { readPreferencePolicy } from '../preferences'
+import { checkOriginal, rememberGuard, protectedTopic } from './impacts'
 import { connectLaunchpadPreview } from '../preview/client'
 import { matches } from '../preview/protocol'
 import type { PiControl, PiBinding } from '../piRuntime'
 import { gridKeys, type SettingsSnapshot } from '../settings'
 import { createWebHost, createWebSettings, type WebTask, type Category } from '../web'
-import { webCandidates } from './webCandidates'
+import { classificationCommand, webCandidates } from './webCandidates'
 import { previousChoice } from './reopen'
 import { prepareResources, taskInventory, versionPipeline } from './resourceScope'
 import {
@@ -118,6 +119,7 @@ export function createConversation() {
   let state: State = { selection: empty, history: [], busy: false },
     session = '',
     epoch = 0
+  let originalGeneration: number | undefined
   let resources: ResourceBinding | undefined
   const listeners = new Set<() => void>()
   function update(patch: Partial<State>) {
@@ -431,6 +433,8 @@ export function createConversation() {
     const signal = grant.signal
     const expiresAt = Date.now() + 30 * 60 * 1000
     const valid = () => live() && !signal.aborted && !state.pending && Date.now() < expiresAt
+    const freshPolicy = async () =>
+      plain || (valid() && equal(policy, await readPreferencePolicy()) && valid())
     const setup = await prepareResources(selection, context, inventory, policy, valid)
     ensure(valid(), 'cancelled')
     if (projection)
@@ -461,12 +465,19 @@ export function createConversation() {
     desktop = host
     signal.addEventListener('abort', host.dispose, { once: true })
     if (selection.original && keys.includes('launchpadBackgroundImage')) {
+      ensure(originalGeneration !== selection.generation, 'expired')
+      originalGeneration = selection.generation
+      await checkOriginal(policy.revision, valid)
       ensure(await host.requestOriginal(), 'unavailable')
+      await checkOriginal(policy.revision, valid)
     }
     const snapshot = await host.observe(keys)
     if (projection)
       ensure(snapshot.effective?.showHiddenIconsEntry === projection.hidden, 'conflict')
-    const local = isLayout(choice) ? await readClassification(inventory, context) : undefined
+    const local =
+      isLayout(choice) && !protectedTopic(policy, 'categories')
+        ? await readClassification(inventory, context)
+        : undefined
     ensure(valid(), 'cancelled')
     const measure: import('../plans').LayoutPipeline['measure'] = async (draft, ref) => {
       ensure(valid(), 'cancelled')
@@ -477,6 +488,7 @@ export function createConversation() {
       pipeline: setup?.read
         ? versionPipeline(setup.read, measure, !!selection.replaceDock, policy)
         : undefined,
+      freshPolicy,
       classification: local?.classification,
       destinationId: selection.destinationId,
       context,
@@ -511,7 +523,7 @@ export function createConversation() {
     verify = async () =>
       valid() &&
       (plain ||
-        ((await readPreferencePolicy()).revision === policy.revision &&
+        ((await freshPolicy()) &&
           equal(snapshot, await host.observe(keys)) &&
           (!resources ||
             ((await peekSetting('launchpadGridViewMode')) === mode &&
@@ -524,7 +536,7 @@ export function createConversation() {
             (equal(inventory.layout, await readLayoutStrict(inventory.mode)) &&
               projection !== undefined &&
               (await requestInventory(projection)).identity === inventory.identity &&
-              (await loadCategorySnapshot()).revision === local?.revision))))
+              (!local || (await loadCategorySnapshot()).revision === local.revision)))))
     for (const { module } of modules)
       disposers.push(
         module.register(ws.registry, structuredClone(context), signal, extra => {
@@ -887,7 +899,11 @@ export function createConversation() {
     async remember(name: string, category: Category) {
       const panel = state.web
       ensure(panel?.task.live() && panel, 'cancelled')
-      unwrap(await webSettings.remember(name, category.name, panel.task.user))
+      await client?.clear()
+      update({ shown: false })
+      const guard = () => rememberGuard(panel, name, category, verify)
+      await guard()
+      unwrap(await webSettings.remember(name, category.name, panel.task.user, guard))
     },
     adopt(choices: readonly import('../contracts').ClassificationDecision[]) {
       const panel = state.web
@@ -925,21 +941,7 @@ export function createConversation() {
       )
       await client?.clear()
       ensure(await verify(), 'conflict')
-      const { category, itemIds } = row
-      const command =
-        workspace.group()?.preview.mode === 'paged'
-          ? { id: 'folder.create', args: { name: category.name, itemIds } }
-          : {
-              id: 'group.plan',
-              args: {
-                source: 'list',
-                groups: [
-                  category.destinationId
-                    ? { targetId: category.destinationId, itemIds }
-                    : { name: category.name, itemIds },
-                ],
-              },
-            }
+      const command = classificationCommand(workspace.group()?.preview.mode === 'paged', row)
       unwrap(
         await workspace.registry.execute(
           { ...command, version: 1 },

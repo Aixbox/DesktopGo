@@ -78,17 +78,21 @@ export async function loadAiIconCategoryState() {
  * W06 already owns its Web Lock; native CAS closes the read/write gap without re-entering it. */
 export async function saveAiIconCategoryState(
   state: AiIconCategoryState,
-  expectedRevision: number
+  expectedRevision: number,
+  beforeWrite?: () => Promise<void>
 ): Promise<void> {
   if (!Number.isSafeInteger(expectedRevision)) throw new Error('conflict')
   const snapshot = await loadCategorySnapshot()
   if (snapshot.revision !== expectedRevision) throw new Error('conflict')
-  await saveCategorySnapshot({
-    revision: expectedRevision,
-    labels: snapshot.labels,
-    entries: state.entries,
-    deletedBuiltinNames: state.deletedBuiltinNames,
-  })
+  await saveCategorySnapshot(
+    {
+      revision: expectedRevision,
+      labels: snapshot.labels,
+      entries: state.entries,
+      deletedBuiltinNames: state.deletedBuiltinNames,
+    },
+    beforeWrite
+  )
 }
 
 /** One optimistic editor per read. A failed write fences all already queued replacements
@@ -107,7 +111,10 @@ export function createCategoryEditor(initialRevision: number) {
 }
 
 /** Native SQLite CAS also covers windows outside the Web Locks namespace. */
-export async function saveCategorySnapshot(state: CategorySnapshot): Promise<void> {
+export async function saveCategorySnapshot(
+  state: CategorySnapshot,
+  beforeWrite?: () => Promise<void>
+): Promise<void> {
   const deduped = new Map<string, AiIconCategoryEntry>()
   for (const entry of state.entries) {
     const name = entry.name.trim()
@@ -116,6 +123,7 @@ export async function saveCategorySnapshot(state: CategorySnapshot): Promise<voi
     deduped.set(name.toLowerCase(), { name, category })
   }
 
+  if (beforeWrite) await beforeWrite()
   await invoke('set_layout_payload', {
     key: AI_ICON_CATEGORIES_KEY,
     expectedRevision: state.revision,

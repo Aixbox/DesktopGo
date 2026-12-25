@@ -3,7 +3,9 @@ import { createPiHost } from '../runtime/catalog'
 import { snapshotIds } from '../runtime/privacy'
 import { readPreferencePolicy, protectScope } from '../preferences/index'
 import { scopeAuthority } from './approval'
-import { impact, callerId } from './scope'
+import { layoutIndex } from './impacts'
+import { pinnedIds } from './inventory'
+import { callerId } from './scope'
 import type { OperationContext } from '../contracts'
 import { ensure } from '../plans/journal'
 
@@ -14,7 +16,8 @@ export async function legacyEdit(input: PiRun, live: () => boolean) {
   const { layout, version } = input.draft,
     scope = layout.scrollGroups ? 'scroll' : 'paged'
   const ids = snapshotIds({ icons: [], scope, layout, version, dock: layout.dockKeys })
-  const policy = await readPreferencePolicy()
+  const policy = await readPreferencePolicy(),
+    index = layoutIndex(layout)
   const context: OperationContext = {
     source: 'chat',
     callerId,
@@ -31,7 +34,7 @@ export async function legacyEdit(input: PiRun, live: () => boolean) {
       policy,
       {
         allowedIds: ids,
-        protectedIds: layout.dockKeys.filter((id): id is string => !!id),
+        protectedIds: pinnedIds(layout),
         operations: [
           'icons_list',
           'search_icons',
@@ -45,7 +48,10 @@ export async function legacyEdit(input: PiRun, live: () => boolean) {
           'rename_folder',
         ],
       },
-      ids.map(id => impact(id))
+      ids.map(id => ({
+        id,
+        topics: [...(index.get(id.replace(/^(desktop|customapp):/, '')) ?? [])],
+      }))
     ),
   }
   ensure(!context.scope.protectedIds.length && live(), 'protected')

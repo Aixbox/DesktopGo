@@ -8,6 +8,7 @@ import {
   type SettingKey,
 } from '../contracts/index'
 import { descriptions, publicLabel, reserveLayoutIds } from '../groups/index'
+import { layoutIndex, settingImpact, protectedTopic } from './impacts'
 import { protectScope, type PreferenceImpact, type PreferencePolicy } from '../preferences/index'
 import type { LaunchpadEntry } from '../preview/entry'
 import { describeSetting, settingKeys } from '../settings/index'
@@ -46,20 +47,6 @@ export const isLayout = (
 ): choice is LaunchpadEntry | { kind: 'all'; layoutMode: LaunchpadGridViewMode } =>
   'layoutMode' in choice && choice.kind !== 'versions' && choice.kind !== 'resources'
 export const callerId = 'desktopgo.assistant.v1'
-export function impact(id: string, setting = false): PreferenceImpact {
-  if (!setting) return { id, topics: ['layout', 'grouping', 'icons', 'folders', 'sidebar'] }
-  const category = describeSetting(id as SettingKey).category
-  return {
-    id,
-    topics: [
-      'settings',
-      ...(['theme', 'wallpaper'].includes(category) ? ['theme' as const] : []),
-      ...(/dock/i.test(id) ? ['dock' as const] : []),
-      ...(/icon/i.test(id) ? ['icons' as const] : []),
-      ...(/grid/i.test(id) ? ['layout' as const, 'sidebar' as const] : []),
-    ],
-  }
-}
 export function settingsFor(choice: Choice): SettingKey[] {
   if (choice.kind === 'item') return settingKeys.filter(k => k === choice.key)
   if (choice.kind === 'category')
@@ -215,7 +202,7 @@ export function resolveScope(
       allowed.add(reserved.reservedFolderId)
       if (!operations.includes('folder.create')) operations.push('folder.create')
     }
-    if (selection.web) operations.push('web.lookup')
+    if (selection.web && !protectedTopic(policy, 'categories')) operations.push('web.lookup')
   }
   if (choice.kind === 'resources' || choice.kind === 'versions') {
     ensure(choice.layoutMode === sourceMode, 'conflict')
@@ -227,15 +214,24 @@ export function resolveScope(
       )
   }
   const allowedIds = [...allowed].filter(id => !protectedIds.has(id))
+  const byId = layoutIndex(layout)
   const scope = protectScope(
     policy,
     { allowedIds, protectedIds: [...protectedIds], operations },
-    allowedIds.map(id =>
-      impact(
-        id,
-        settings.some(k => k === id)
-      )
-    )
+    allowedIds.map((id): PreferenceImpact => {
+      const key = settings.find(k => k === id)
+      if (key) return ids.has(id) || byId.has(id) ? { id, topics: [] } : settingImpact(key)
+      if (choice.kind === 'resources') return { id, topics: ['icons'] }
+      if (choice.kind === 'versions') return { id, topics: ['layout'] }
+      if (reserved.reservedWidgetIds.includes(id)) return { id, topics: ['layout', 'widgets'] }
+      if (reserved.reservedFolderId === id) return { id, topics: ['layout', 'folders', 'grouping'] }
+      if (reserved.reservedGroupIds.includes(id))
+        return { id, topics: ['layout', 'sidebar', 'grouping'] }
+      const topics =
+        byId.get(id) ?? new Set<import('../preferences/index').PreferenceTopic>(['layout'])
+      if (ids.has(id)) topics.add('icons')
+      return { id, topics: [...topics] }
+    })
   )
   const context: OperationContext = {
     source: 'source' in choice ? choice.source : 'chat',

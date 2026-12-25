@@ -659,13 +659,15 @@ const writePersistedLayoutSnapshot = (
   layout: PersistedLayout,
   scope: LaunchpadLayoutScope,
   recordSnapshot: boolean,
-  expectedRevision?: number
+  expectedRevision?: number,
+  beforeWrite?: () => Promise<void>
 ): Promise<void> =>
   enqueueLayoutWrite(getLayoutKey(scope), async () => {
     if (expectedRevision !== undefined) {
       const current = await readLayoutStrict(scope)
       if ((current?.revision ?? 0) !== expectedRevision) throw new Error('布局已更改，请重新预览。')
     }
+    if (beforeWrite) await beforeWrite()
     await commitLayoutSnapshot(layout, scope, recordSnapshot, expectedRevision)
   })
 
@@ -782,10 +784,17 @@ export const writePersistedLayout = async (
   layout: PersistedLayout | null,
   scope: LaunchpadLayoutScope = 'paged',
   expectedRevision?: number,
-  recordSnapshot = !layout
+  recordSnapshot = !layout,
+  beforeWrite?: () => Promise<void>
 ) => {
   const restored = layout ?? { items: [], slots: [], dockKeys: [] }
-  return writePersistedLayoutSnapshot(restored, scope, recordSnapshot, expectedRevision)
+  return writePersistedLayoutSnapshot(
+    restored,
+    scope,
+    recordSnapshot,
+    expectedRevision,
+    beforeWrite
+  )
 }
 
 export function resetLayoutsIfCurrent(baseline: readonly ResetBaseline[]) {

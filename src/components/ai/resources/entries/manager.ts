@@ -243,7 +243,11 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       )
     )
   }
-  async function apply(d: ActionDiff, req: ExecutionRequest): Promise<Result<ActionEffect>> {
+  async function apply(
+    d: ActionDiff,
+    req: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
+  ): Promise<Result<ActionEffect>> {
     const p = pending.get(d.id)
     if (!p || p.expires <= now()) return refuse('expired')
     if (active.has(d.id) || p.owner !== owner(req.context) || !same(p.diff, d))
@@ -273,7 +277,8 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
         return refuse('cancelled')
       if (versionOf(await service.read(target), target) !== p.version || pending.get(d.id) !== p)
         return refuse('conflict')
-      if (p.expires <= now()) return refuse('expired')
+      if (beforeWrite) await beforeWrite()
+      if (p.expires <= now() || pending.get(d.id) !== p) return refuse('expired')
       if (!authorized(req, d, false)) return refuse('denied')
       pending.delete(d.id)
       started = true
@@ -333,7 +338,11 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       if (started) host.changed(committed && (p.kind === 'import' || p.kind === 'websiteAdd'))
     }
   }
-  async function compensate(ref: string, req: ExecutionRequest): Promise<Result<ActionEffect>> {
+  async function compensate(
+    ref: string,
+    req: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
+  ): Promise<Result<ActionEffect>> {
     const r = await service.receipt(ref)
     if (!r || ref !== keyFor(r.diff) || active.has(r.diff.id)) return refuse('missing')
     const d = r.diff
@@ -399,6 +408,8 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       )
         return refuse('cancelled')
       const draft = r.restore ? await service.draft(icon) : null
+      if (versionOf(await service.read(r.id), r.id) !== r.version) return refuse('conflict')
+      if (beforeWrite) await beforeWrite()
       if (!authorized(req, d, !rollback)) return refuse('denied')
       started = true
       if (draft) {

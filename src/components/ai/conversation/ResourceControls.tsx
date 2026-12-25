@@ -107,17 +107,25 @@ export function ResourceControls({
                   items={panel.items}
                   run={panel.run}
                 />
-                {selection.categories && (
-                  <CategoryDraftForm
-                    language={language}
-                    selectedIds={ids}
-                    onDraft={args => submit('resources.categories.plan', args)}
-                  />
-                )}
+                {selection.categories &&
+                  panel.context.scope.operations.includes('resources.categories.plan') && (
+                    <CategoryDraftForm
+                      language={language}
+                      selectedIds={ids}
+                      onDraft={args => submit('resources.categories.plan', args)}
+                    />
+                  )}
                 <button
                   type="button"
                   onClick={() =>
-                    void c.safely(() => openPersonalPicker(ids, panel.version, panel.signal))
+                    void c.safely(() =>
+                      openPersonalPicker(
+                        ids,
+                        panel.version,
+                        panel.signal,
+                        Number(panel.context.baseline.split(':')[0])
+                      )
+                    )
                   }
                 >
                   {t(ids.length ? '本人验证并隐藏' : '本人验证并恢复隐藏项')}
