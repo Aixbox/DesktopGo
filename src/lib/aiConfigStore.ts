@@ -212,21 +212,91 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
   return config
 }
 
+// UI drafts use object spread. An enumerable symbol survives those edits but is
+// absent from JSON, normalized values and IPC. No secrets in the marker itself.
+const origin = Symbol('aiConfigOrigin')
+const originals = new WeakMap<object, string>()
+type Draft = AiConfig & { [origin]?: object }
+function draft(config: AiConfig, readable = true): Draft {
+  const marker = {}
+  if (readable) originals.set(marker, JSON.stringify(config))
+  return { ...config, [origin]: marker }
+}
+
+async function readStrict(): Promise<AiConfig> {
+  const raw = await store.get<unknown>(KEY)
+  if (raw !== undefined && (!raw || typeof raw !== 'object' || Array.isArray(raw)))
+    throw new Error('Invalid AI configuration')
+  return normalizeAiConfig(raw)
+}
+
 export async function loadAiConfig(): Promise<AiConfig> {
   try {
-    const raw = await store.get<unknown>(KEY)
-    return normalizeAiConfig(raw)
+    return draft(await readStrict())
   } catch {
-    return { ...DEFAULT_AI_CONFIG }
+    // Keep the existing read-only fallback, but never persist a draft based on it.
+    return draft(DEFAULT_AI_CONFIG, false)
   }
 }
 
+export interface AiConfigWriter {
+  load(): Promise<AiConfig>
+  save(config: AiConfig): Promise<void>
+}
+let queue = Promise.resolve()
+/** Trusted store users only. Do not call saveAiConfig inside this callback. */
+export function withAiConfigWrite<T>(work: (writer: AiConfigWriter) => Promise<T>): Promise<T> {
+  const run = async () => {
+    let open = true
+    try {
+      return await work({
+        load: readStrict,
+        async save(config) {
+          if (!open) throw new Error('Expired AI configuration write')
+          await store.set(KEY, normalizeAiConfig(config))
+          await store.save()
+        },
+      })
+    } finally {
+      open = false
+    }
+  }
+  if (globalThis.navigator?.locks) return navigator.locks.request('desktopgo-ai-config', run)
+  // A per-realm queue is safe only in a headless, single-realm host.
+  if (typeof document !== 'undefined')
+    return Promise.reject(new Error('AI configuration lock unavailable'))
+  const pending = queue.then(run)
+  queue = pending.then(
+    () => {},
+    () => {}
+  )
+  return pending
+}
+
 export async function saveAiConfig(config: unknown): Promise<AiConfig> {
+  const marker = (config as Draft | null)?.[origin]
   const normalized = normalizeAiConfig(config)
   normalized.modelOptions = getAiModelOptions(normalized)
-  await store.set(KEY, normalized)
-  await store.save()
-  return normalized
+  return withAiConfigWrite(async writer => {
+    const current = await writer.load()
+    // Unversioned input remains valid for initial setup, not blind replacement.
+    const expected = marker ? originals.get(marker) : JSON.stringify(normalizeAiConfig(undefined))
+    if (JSON.stringify(current) !== expected) throw new Error('AI configuration changed; reload')
+    try {
+      await writer.save(normalized)
+      const actual = await writer.load()
+      if (JSON.stringify(actual) !== JSON.stringify(normalized))
+        throw new Error('AI configuration changed')
+      return draft(actual)
+    } catch (error) {
+      if (JSON.stringify(await writer.load()) === JSON.stringify(normalized)) {
+        await writer.save(current)
+        if (JSON.stringify(await writer.load()) !== expected)
+          throw new Error('Check AI configuration')
+      }
+      throw error
+    }
+  })
 }
 
 export function getAiModelOptions(config: AiConfig): string[] {
@@ -266,7 +336,7 @@ export function mergeAiModels(config: AiConfig, fetched: Array<string | Discover
 }
 
 export function watchAiConfig(update: (config: AiConfig) => void) {
-  return store.onKeyChange(KEY, value => update(normalizeAiConfig(value)))
+  return store.onKeyChange(KEY, value => update(draft(normalizeAiConfig(value))))
 }
 
 /**

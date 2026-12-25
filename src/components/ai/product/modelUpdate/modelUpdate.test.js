@@ -54,6 +54,7 @@ function fixture() {
       state.installs++
     },
     load: async () => structuredClone(state.config),
+    write: async work => work(ports),
     save: async c => {
       state.saves++
       state.config = structuredClone(c)

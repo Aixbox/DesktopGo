@@ -4,7 +4,8 @@ import {
   getAiModelOptions,
   isAiConfigReady,
   loadAiConfig,
-  saveAiConfig,
+  withAiConfigWrite,
+  type AiConfigWriter,
   withAiReasoning,
   type AiConfig,
 } from '../../../../lib/aiConfigStore'
@@ -33,7 +34,7 @@ const desktop = {
   check: checkForAppUpdate,
   install: installAppUpdate,
   load: loadAiConfig,
-  save: saveAiConfig,
+  write: withAiConfigWrite,
 }
 export type ModelUpdatePorts = typeof desktop
 const app = 'desktopgo.update'
@@ -299,8 +300,9 @@ export function registerModelUpdateCapabilities(
         snapshots.delete(args.snapshot)
         const guard = () =>
           row.expires <= authority.now() ? refuse('expired') : live(request, cap, args)
+        if (row.kind === 'switch')
+          return ports.write(writer => switchModel(writer, row.fingerprint, args.target, guard))
         return exclusive<unknown>(async () => {
-          if (row.kind === 'switch') return switchModel(ports, row.fingerprint, args.target, guard)
           // The updater has one shared pending slot. Refresh and match the exact approved release.
           const allowed = guard()
           if (!allowed.ok) return allowed
@@ -397,7 +399,7 @@ export function registerModelUpdateCapabilities(
 }
 
 async function switchModel(
-  ports: ModelUpdatePorts,
+  ports: AiConfigWriter,
   baseline: number[],
   target: string,
   guard: () => Result<null>
@@ -406,8 +408,8 @@ async function switchModel(
   if (!same(await fingerprint(before), baseline)) return refuse('conflict')
   const current = await ports.load()
   if (!same(current, before)) return refuse('conflict')
-  const options = getAiModelOptions(current)
-  const next = withAiReasoning({ ...current, model: target, modelOptions: options })
+  if (!getAiModelOptions(current).includes(target)) return refuse('conflict')
+  const next = withAiReasoning({ ...current, model: target })
   const allowed = guard()
   if (!allowed.ok) return allowed
   let saved = false
@@ -427,7 +429,7 @@ async function switchModel(
     if (same(actual, before)) return { ok: false, reason: 'failed', partial: { state: 'skipped' } }
     if (!same(actual, next)) return manual // Never overwrite a concurrent edit.
     if (saved) return success({ state: 'applied', current: profile(actual, actual.model) })
-    const rollback = { ...before, modelOptions: options }
+    const rollback = before
     if (!same(await ports.load(), next)) return manual
     await ports.save(rollback)
     if (same(await ports.load(), rollback))
