@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
 import { setLayoutHistoryPaused } from '../layout-library/layoutLibrary.ts'
-import { readLayoutStrict, writePersistedLayout } from '../icon-grid/services/layoutStore.ts'
+import {
+  LAYOUT_KEY,
+  SCROLL_LAYOUT_KEY,
+  readLayoutStrict,
+  writePersistedLayout,
+} from '../icon-grid/services/layoutStore.ts'
 import { organize } from './organizeService.ts'
 import { normalizeAddition } from './aiWebsiteIconService.ts'
 
@@ -119,6 +124,7 @@ async function fixture(t, options = {}) {
     0,
     false
   )
+  if (!options.newScroll && !options.missingScroll) db.set(SCROLL_LAYOUT_KEY, db.get(LAYOUT_KEY))
   const { version } = await run('list')
   const show = websites => run('showPreview', { version, groups: [], websites })
   const commit = () => run('commit', { version, previewId: 'p' })
@@ -207,6 +213,7 @@ test('known website reused without creation and never included in rollback', asy
     {
       aiManaged: true,
       expectedVersion: token(101),
+      rollbackLayouts: commands('delete_icons')[0].rollbackLayouts,
       preserveSourceFiles: true,
       targets: [{ id: 'new-1' }],
     },
@@ -221,7 +228,15 @@ test('failed layout commit rolls back only verified receipts in reverse order an
     commands('delete_icons').map(c => c.targets[0].id),
     ['new-2', 'new-1']
   )
-  assert.ok(commands('delete_icons').every(c => c.preserveSourceFiles && c.aiManaged))
+  assert.ok(
+    commands('delete_icons').every(
+      c =>
+        c.preserveSourceFiles &&
+        c.aiManaged &&
+        c.rollbackLayouts.length === 2 &&
+        c.rollbackLayouts.every(s => /^[a-f0-9]{64}$/.test(s))
+    )
+  )
   assert.equal(commands('get_icons').filter(c => c.managedVersions.purpose === 'version').length, 2)
   assert.equal(records.size, 0)
 })
@@ -279,6 +294,7 @@ for (const [name, options] of Object.entries({
     assert.deepEqual(commands('delete_icons'), [])
   })
 for (const [name, options] of Object.entries({
+  'missing sidebar evidence': { missingScroll: true },
   'ambiguous create': { ambiguous: true },
   'wrong receipt owner': { wrongId: 'initial' },
   'entry edited before rollback': {
@@ -292,6 +308,7 @@ for (const [name, options] of Object.entries({
     },
   },
   'other official mode references icon': {
+    newScroll: true,
     created: async id =>
       writePersistedLayout(
         {
