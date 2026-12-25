@@ -189,9 +189,13 @@ export function createWebSettings(
       }
       invalidate(name)
       notify()
-      await store.save({ entries, deletedBuiltinNames })
+      await store.save({ entries, deletedBuiltinNames }, user.revision)
       const value = await store.load()
-      if (JSON.stringify(value) !== JSON.stringify({ entries, deletedBuiltinNames }))
+      if (
+        (user.revision !== undefined && value.revision !== user.revision + 1) ||
+        JSON.stringify(value.entries) !== JSON.stringify(entries) ||
+        JSON.stringify(value.deletedBuiltinNames) !== JSON.stringify(deletedBuiltinNames)
+      )
         return { ok: false, reason: 'conflict' }
       return { ok: true, value }
     }
@@ -199,8 +203,11 @@ export function createWebSettings(
       return await (globalThis.navigator?.locks
         ? navigator.locks.request('desktopgo.web.categories', edit)
         : edit())
-    } catch {
-      return { ok: false, reason: 'failed' }
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error && error.message === 'conflict' ? 'conflict' : 'failed',
+      }
     }
   }
   async function testConnection(

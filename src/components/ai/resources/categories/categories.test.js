@@ -109,7 +109,7 @@ test('RES-03: lost CAS reply matched once, failure before write leaves user laye
   assert.deepEqual(f.state, before)
 })
 
-test('RES-03: actual category adapter uses only category KV, preserves legacy W06 shape and SQLite CAS', async () => {
+test('RES-03: actual category adapter uses only category KV, carries a W06 revision and preserves SQLite CAS', async () => {
   globalThis.window = {}
   let raw = JSON.stringify({ entries: [] })
   const keys = new Set()
@@ -125,10 +125,11 @@ test('RES-03: actual category adapter uses only category KV, preserves legacy W0
     await saveCategorySnapshot({ ...old, labels: ['new'] })
     await assert.rejects(saveCategorySnapshot(old), /conflict/)
     const state = { entries: [{ name: 'Test', category: 'new' }], deletedBuiltinNames: [] }
-    await saveAiIconCategoryState(state)
-    assert.deepEqual(await loadAiIconCategoryState(), state)
+    await saveAiIconCategoryState(state, 1)
+    assert.deepEqual(await loadAiIconCategoryState(), { ...state, revision: 2 })
     assert.deepEqual((await loadCategorySnapshot()).labels, ['new'])
     await saveCategorySnapshot(await loadCategorySnapshot())
+    await assert.rejects(saveAiIconCategoryState(state, 2), /conflict/)
     await assert.rejects(saveAiIconCategoryState(state), /conflict/)
     assert.equal(keys.size, 1)
   } finally {

@@ -10,6 +10,8 @@ const AI_ICON_CATEGORIES_KEY = 'desktopgo.ai.icon-categories.v1'
 
 /** 用户层的完整状态：自定义/覆盖条目 + 被删除的内置条目名（墓碑）。 */
 export interface AiIconCategoryState {
+  /** Present on persisted reads, including structured clones passed through W06. */
+  revision?: number
   entries: AiIconCategoryEntry[]
   deletedBuiltinNames: string[]
 }
@@ -67,36 +69,41 @@ export async function loadCategorySnapshot(): Promise<CategorySnapshot> {
   return { entries, deletedBuiltinNames, labels, revision, lastChange: parsed.lastChange }
 }
 
-// The legacy settings editor passes replacement arrays, not the original object. Keep its
-// last observed base in this WebView; another window's CAS must force a refresh.
-let observedRevision: number | undefined
-
-/** Preserve W06's public snapshot equality and the existing settings UI data shape. */
-export async function loadAiIconCategoryState(): Promise<AiIconCategoryState> {
+export async function loadAiIconCategoryState() {
   const { entries, deletedBuiltinNames, revision } = await loadCategorySnapshot()
-  observedRevision = revision
-  return { entries, deletedBuiltinNames }
+  return { entries, deletedBuiltinNames, revision }
 }
 
-/**
- * 保存用户层。同名（忽略大小写）条目去重保留最后一条、与后端合并语义一致；
- * 空条目不入库（仅留在本地编辑中）。墓碑按内置表原名记录。
- */
-export async function saveAiIconCategoryState(state: AiIconCategoryState): Promise<void> {
-  const save = async () => {
-    const snapshot = await loadCategorySnapshot()
-    if (observedRevision !== undefined && observedRevision !== snapshot.revision)
-      throw new Error('conflict')
-    await saveCategorySnapshot({
-      ...snapshot,
-      entries: state.entries,
-      deletedBuiltinNames: state.deletedBuiltinNames,
-      lastChange: undefined,
+/** Bind replacement arrays to the caller's own read, never to another read in this WebView.
+ * W06 already owns its Web Lock; native CAS closes the read/write gap without re-entering it. */
+export async function saveAiIconCategoryState(
+  state: AiIconCategoryState,
+  expectedRevision: number
+): Promise<void> {
+  if (!Number.isSafeInteger(expectedRevision)) throw new Error('conflict')
+  const snapshot = await loadCategorySnapshot()
+  if (snapshot.revision !== expectedRevision) throw new Error('conflict')
+  await saveCategorySnapshot({
+    revision: expectedRevision,
+    labels: snapshot.labels,
+    entries: state.entries,
+    deletedBuiltinNames: state.deletedBuiltinNames,
+  })
+}
+
+/** One optimistic editor per read. A failed write fences all already queued replacements
+ * until the editor is reloaded; never rebase a stale full array onto a newer revision. */
+export function createCategoryEditor(initialRevision: number) {
+  let revision = initialRevision
+  let pending = Promise.resolve()
+  return (next: AiIconCategoryState) => {
+    const copy = structuredClone(next)
+    pending = pending.then(async () => {
+      await saveAiIconCategoryState(copy, revision)
+      revision++
     })
-    observedRevision = snapshot.revision + 1
+    return pending
   }
-  if (globalThis.navigator?.locks) return navigator.locks.request('desktopgo.category.legacy', save)
-  return save()
 }
 
 /** Native SQLite CAS also covers windows outside the Web Locks namespace. */
@@ -119,6 +126,9 @@ export async function saveCategorySnapshot(state: CategorySnapshot): Promise<voi
       entries: [...deduped.values()],
       deletedBuiltinNames: state.deletedBuiltinNames,
     }),
+  }).catch(error => {
+    if (error === '布局已更改，请重新预览。' || error === 'conflict') throw new Error('conflict')
+    throw error
   })
 }
 
