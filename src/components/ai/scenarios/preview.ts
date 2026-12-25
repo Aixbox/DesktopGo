@@ -3,17 +3,19 @@ import {
   checkScope,
   success,
   type ChangePlan,
+  type LayoutDraft,
   type OperationContext,
   type PlanDiff,
 } from '../contracts/index'
 import { initializeGroupLayout } from '../groups/baseline'
 import type { ActionDiff, LayoutPipeline, PlanCoordinator } from '../plans/index'
 import { ensure, guarded, unwrap } from '../plans/journal'
-import { content, equal } from '../plans/layout'
+import { equal } from '../plans/layout'
 import { protectScope, type PreferenceImpact, type PreferenceTopic } from '../preferences/index'
 import { keys, parseDiff, pick, preferenceDiff } from '../product/search/options'
 import { layoutTargets } from '../resources/library/model'
 import { planSettings, type SettingChange } from '../settings/plan'
+import { layoutImpacts, normalizedWidget } from './layoutImpacts'
 import {
   appearanceKeys,
   readScenarios,
@@ -50,7 +52,10 @@ export interface ScenarioPreview {
   notices: Notice[]
   blocked: boolean
 }
-export function scenarioImpacts(d: PlanDiff): PreferenceImpact[] {
+export function scenarioImpacts(
+  d: PlanDiff,
+  layout?: Pick<LayoutDraft, 'mode' | 'original' | 'draft'>
+): PreferenceImpact[] {
   if (d.kind === 'setting') {
     const topics: PreferenceTopic[] = ['settings']
     if (appearanceKeys.some(k => k === d.key)) topics.push('theme')
@@ -60,14 +65,17 @@ export function scenarioImpacts(d: PlanDiff): PreferenceImpact[] {
       topics.push('layout')
     return [{ id: d.key, topics }]
   }
+  if (d.capabilityId === 'scene.layout') {
+    ensure(layout, 'missing')
+    return layoutImpacts(d, layout)
+  }
+  ensure(d.capabilityId === 'search.save' || d.capabilityId === 'scene.rules', 'invalid')
   return d.targetIds.map(id => ({
     id,
     topics:
       d.capabilityId === 'search.save'
         ? ['search']
-        : d.capabilityId === 'scene.rules'
-          ? [id.slice('scene.rule.'.length) as PreferenceTopic]
-          : ['layout', 'icons', 'grouping', 'sidebar', 'folders', 'dock', 'widgets'],
+        : [id.slice('scene.rule.'.length) as PreferenceTopic],
   }))
 }
 const ruleIds = (rules: Rules) => Object.keys(rules).map(t => `scene.rule.${t}`)
@@ -137,7 +145,13 @@ export function scenarioPipeline(
         layoutTargets(target).every(id => action.targetIds.includes(id)),
         'protected'
       )
-      const identical = current && equal(content(current), content(target))
+      ensure(action.id.split(':')[1] === String(snapshot.policy.revision), 'conflict')
+      const impacts = scenarioImpacts(action, { mode, original: current, draft: target })
+      const checked = protectScope(snapshot.policy, context.scope, impacts)
+      ensure(
+        impacts.every(i => !checked.protectedIds.includes(i.id)),
+        'protected'
+      )
       const after = JSON.stringify({
         ...compareLayouts(current, target),
         mode,
@@ -151,7 +165,7 @@ export function scenarioPipeline(
         mode,
         original: current,
         draft: target,
-        actions: identical ? [] : [{ ...action, after }],
+        actions: impacts.length ? [{ ...action, after }] : [],
       }
     },
   }
@@ -248,13 +262,12 @@ export function previewScenario(
       for (const key of missing) notices.push({ code: 'missing', key })
       for (const key of retained) notices.push({ code: 'retained', key })
       for (const key of iconIds(current)) if (!catalog.includes(key)) block('unavailable', key)
-      const widgets = (s: typeof current) => s?.items.filter(i => i.type === 'widget') ?? []
-      for (const w of [...widgets(current), ...widgets(scene.layout)]) {
-        if (
-          !widgets(scene.layout).some(i => equal(i, w)) ||
-          !widgets(current).some(i => equal(i, w))
-        )
-          block('widget', w.id)
+      const widgets = (s: typeof current) =>
+        new Map(s?.items.filter(i => i.type === 'widget').map(i => [i.id, normalizedWidget(i)]))
+      const liveWidgets = widgets(current),
+        savedWidgets = widgets(scene.layout)
+      for (const id of new Set([...liveWidgets.keys(), ...savedWidgets.keys()])) {
+        if (!equal(liveWidgets.get(id), savedWidgets.get(id))) block('widget', id)
       }
       if (mode !== context.layoutMode) {
         notices.push({ code: 'crossMode', key: mode })
@@ -269,7 +282,7 @@ export function previewScenario(
           ...catalog,
         ]),
       ]
-      const layoutId = `scene.layout:${crypto.randomUUID()}`
+      const layoutId = `scene.layout:${policy.revision}:${crypto.randomUUID()}`
       layoutIds.push(layoutId)
       changes.push({
         kind: 'action',
@@ -293,19 +306,24 @@ export function previewScenario(
     ]
     unwrap(checkScope(context.scope, 'scene.preview', targets))
     ensure(current(targets), 'denied')
-    const impacts = changes.flatMap(scenarioImpacts)
+    // W02 builds the measured layout only after W04 has computed the selected settings.
+    // Its pipeline checks the actual pair before any preview enters the journal.
+    const impacts = changes.flatMap(d => (layoutIds.includes(d.id) ? [] : scenarioImpacts(d)))
     const scope = protectScope(policy, context.scope, impacts)
     for (const { id: key } of impacts) if (scope.protectedIds.includes(key)) block('protected', key)
     if (blocked) return success({ plan: null, notices, blocked })
-    const plan = unwrap(
-      await plans.create(context, {
-        changes,
-        layoutIds,
-        settingsVersion: { baseline: settings.baseline, revision: settings.revision },
-        atomicGroups: planned?.atomicGroups,
-        separateConfirmations: planned?.separateConfirmations,
-      })
-    )
+    const prepared = await plans.create(context, {
+      changes,
+      layoutIds,
+      settingsVersion: { baseline: settings.baseline, revision: settings.revision },
+      atomicGroups: planned?.atomicGroups,
+      separateConfirmations: planned?.separateConfirmations,
+    })
+    if (!prepared.ok && prepared.reason === 'protected' && layoutIds.length) {
+      block('protected', `library:${mode}`)
+      return success({ plan: null, notices, blocked })
+    }
+    const plan = unwrap(prepared)
     if (!current(targets)) {
       if (plan) await plans.cancel(plan)
       ensure(false, 'conflict')

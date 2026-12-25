@@ -26,7 +26,7 @@ import {
   type PlanRecord,
 } from '../plans/index'
 import { desktopJournal, ensure, findRecord, guarded, unwrap } from '../plans/journal'
-import { equal } from '../plans/layout'
+import { checkUndoLayout, equal } from '../plans/layout'
 import {
   checkPreferenceWrite,
   type PreferencePolicy,
@@ -221,9 +221,24 @@ export function createScenarioService(host: ScenarioHost) {
       const { plan } = row
       const selected = plan.diffs.filter(d => plan.selectedDiffIds.includes(d.id))
       ensure(plan.revision === 1 && selected.length === plan.diffs.length, 'conflict')
-      const policy = await host.policy()
-      const impacts = selected.flatMap(scenarioImpacts)
-      const guard = () => checkPreferenceWrite(policy.revision, impacts, () => host.policy())
+      const policyRevision = (await host.policy()).revision
+      const layout = selected.find(d => d.kind === 'action' && d.capabilityId === sceneLayout.id)
+      const impacts = selected.flatMap(d => {
+        const affected = scenarioImpacts(d, row.preview)
+        // A layout that adapted to a no-op must already have been dropped by the pipeline.
+        ensure(affected.length, 'conflict')
+        return affected
+      })
+      if (layout && direction === 'undo' && plan.state === 'applied') {
+        // Compare the three-way inverse against live data, not an old whole-layout backup.
+        const receipt = row.receipts.find(r => r.ids.includes(layout.id))?.layout
+        ensure(receipt && row.preview, 'missing')
+        const { live, restored } = await checkUndoLayout(row.preview, receipt)
+        impacts.push(
+          ...scenarioImpacts(layout, { mode: row.preview.mode, original: restored, draft: live })
+        )
+      }
+      const guard = () => checkPreferenceWrite(policyRevision, impacts, () => host.policy())
       const bridge = createPlanEffectAuthority(host.authority)
       const effects = createSettingsEffects(
         host.effects,
@@ -234,7 +249,11 @@ export function createScenarioService(host: ScenarioHost) {
       const resolve: PlanHost['resolve'] = (live, d, op, r) =>
         guarded(async () => {
           ensure(
-            op === direction && equal(live.plan, plan) && host.current(r.context, direction, live),
+            op === direction &&
+              equal(live.plan, plan) &&
+              equal(live.preview, row.preview) &&
+              equal(live.receipts, row.receipts) &&
+              host.current(r.context, direction, live),
             'conflict'
           )
           unwrap(await guard())
@@ -256,6 +275,8 @@ export function createScenarioService(host: ScenarioHost) {
             return host.search.resolve(live, d, op, r)
           }
           if (d.capabilityId === sceneLayout.id) {
+            if (direction === 'submit')
+              ensure(d.id.split(':')[1] === String(policyRevision), 'conflict')
             const layout = live.preview
             ensure(layout && live.layoutIds.includes(d.id) && layout.mode === d.before, 'conflict')
             ensure(
@@ -297,6 +318,21 @@ export function createScenarioService(host: ScenarioHost) {
           return host.search.actions.compensate(receipt, r)
         },
       }
+      // W02 owns layout writes (including inverse writes). Recheck after authority.consume
+      // at its durable execution fence and each checkpoint preceding the final layout batch.
+      const checkedStorage: JournalStorage = {
+        read: () => storage.read(),
+        async write(next, expected) {
+          const pending = findRecord(next, ref)
+          if (
+            layout &&
+            pending.plan.state === 'applying' &&
+            (direction === 'undo' || !pending.receipts.some(r => r.layout))
+          )
+            unwrap(await guard())
+          return storage.write(next, expected)
+        },
+      }
       const plans = createPlanCoordinator(
         {
           authority: bridge.authority,
@@ -313,7 +349,7 @@ export function createScenarioService(host: ScenarioHost) {
             },
           },
         },
-        { storage }
+        { storage: checkedStorage }
       )
       return plans.confirm(ref, request, scopes, direction)
     })

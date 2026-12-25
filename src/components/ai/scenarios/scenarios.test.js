@@ -23,6 +23,7 @@ const {
   createScenarioService,
   registerScenarioCapabilities,
   scenarioPreference,
+  scenarioImpacts,
   scenarioCoverage,
   compareScenarios,
   scenarioMessages,
@@ -102,7 +103,10 @@ function fixture(t) {
   const authority = {
     now: () => 1,
     current: () => success({ callerId: 'user', version: 1, expiresAt: 10, scope: context.scope }),
-    consume: check => (fail.deny || !check.confirmation ? refuse('denied') : success(null)),
+    consume: check => {
+      fail.afterApproval?.()
+      return fail.deny || !check.confirmation ? refuse('denied') : success(null)
+    },
   }
   const registry = createCapabilityRegistry(authority)
   const search = { ...DEFAULT_SEARCH_SETTINGS, matchCase: true }
@@ -362,10 +366,166 @@ test('PRO-01 changing a selected search field elsewhere prevents every write; ca
   )
   assert.deepEqual(h.writes, [])
 })
+const onlyLayout = { layout: true, settings: [], search: [], rules: {} }
+function protect(h, ...topics) {
+  h.policy.revision++
+  h.policy.entries = topics.map(topic => ({
+    topic,
+    origin: 'user',
+    choice: 'protect',
+    paused: false,
+  }))
+}
+for (const topic of ['dock', 'widgets', 'folders', 'sidebar', 'grouping'])
+  test(`PRO-01 pure paged swap does not affect protected ${topic} during preview, commit or restart undo`, async t => {
+    const h = fixture(t),
+      scene = await h.add(onlyLayout)
+    protect(h, topic)
+    const { plan, blocked } = await h.preview(scene)
+    assert.equal(blocked, false)
+    assert.deepEqual(
+      plan.diffs.map(d => d.capabilityId),
+      ['scene.layout']
+    )
+    assert.ok((await h.service.confirm(plan, h.request, plan.confirmations)).ok)
+    assert.equal((await readLayoutStrict('paged')).slots[0], 'b')
+    assert.ok(
+      (await h.open().confirm(plan, { ...h.request, callId: 'undo' }, plan.confirmations, 'undo'))
+        .ok
+    )
+    assert.equal((await readLayoutStrict('paged')).slots[0], 'a')
+  })
+test('PRO-01 unchanged measured layout does not block independent theme switch under layout protection', async t => {
+  const h = fixture(t)
+  h.snapshot.library.current = layout()
+  const scene = await h.add({ ...onlyLayout, settings: ['themeMode'] })
+  protect(h, 'layout', 'icons', 'dock', 'sidebar', 'folders', 'widgets')
+  const { plan, blocked } = await h.preview(scene)
+  assert.equal(blocked, false)
+  assert.deepEqual(
+    plan.diffs.map(d => d.key),
+    ['themeMode']
+  )
+  const original = h.db.get(LAYOUT_KEY)
+  assert.ok((await h.service.confirm(plan, h.request, plan.confirmations)).ok)
+  assert.equal(h.saved.themeMode, 'dark')
+  assert.equal(h.db.get(LAYOUT_KEY), original)
+})
+const withDock = () => ({ ...layout(), dockKeys: ['a'], slots: ['b', null, null, null] })
+const withFolder = children => ({
+  ...layout(),
+  items: [{ type: 'folder', id: 'f', name: 'F', children, size: '1x1' }],
+  slots: ['folder:f', null, null, null],
+})
+const withWidget = slots => ({
+  ...layout(),
+  items: [
+    ...layout().items,
+    { type: 'widget', id: 'w', provider: 'clock', label: 'Clock', spanX: 1, spanY: 1 },
+  ],
+  slots,
+})
+const withGroup = itemIds => ({
+  ...layout(),
+  scrollGroups: [{ id: 'g', name: 'Work', icon: 'grid', itemIds }],
+})
+for (const [topic, original, target] of [
+  ['dock', layout(), withDock()],
+  ['folders', withFolder(['a', 'b']), withFolder(['b', 'a'])],
+  ['widgets', withWidget(['a', 'b', 'widget:w', null]), withWidget(['widget:w', 'b', 'a', null])],
+  ['sidebar', withGroup(['a', 'b']), withGroup(['b', 'a'])],
+  ['grouping', withGroup(['a', 'b']), withGroup(['b', 'a'])],
+  ['icons', layout(), layout(['b', 'a'])],
+])
+  test(`PRO-01 actual ${topic} effect is protected before preview, after preview and during undo`, async t => {
+    const h = fixture(t),
+      mode = original.scrollGroups ? 'scroll' : 'paged',
+      key = mode === 'scroll' ? SCROLL_LAYOUT_KEY : LAYOUT_KEY
+    h.context.layoutMode = h.saved.launchpadGridViewMode = h.snapshot.library.mode = mode
+    h.context.scope.allowedIds.push('library:scroll', 'folder:f', 'widget:w', 'g')
+    h.snapshot.library.current = target
+    const scene = await h.add(onlyLayout)
+    h.db.set(key, JSON.stringify(original))
+    h.snapshot.library.current = await readLayoutStrict(mode)
+    protect(h, topic)
+    const result = await h.preview(scene)
+    assert.ok(
+      result.blocked && result.notices.some(n => n.code === 'protected'),
+      JSON.stringify(result)
+    )
+    assert.equal(result.plan, null)
+    protect(h)
+    const { plan } = await h.preview(scene)
+    assert.ok(plan)
+    protect(h, topic)
+    assert.equal((await h.service.confirm(plan, h.request, plan.confirmations)).reason, 'protected')
+    assert.equal(h.db.get(key), JSON.stringify(original))
+    protect(h)
+    const fresh = (await h.preview(scene)).plan
+    assert.ok((await h.service.confirm(fresh, h.request, fresh.confirmations)).ok)
+    const changed = h.db.get(key)
+    protect(h, topic)
+    const undo = await h
+      .open()
+      .confirm(fresh, { ...h.request, callId: 'undo' }, fresh.confirmations, 'undo')
+    assert.equal(undo.reason, 'protected')
+    assert.equal(h.db.get(key), changed)
+  })
+test('PRO-01 protection added during approval prevents the first layout write', async t => {
+  const h = fixture(t),
+    scene = await h.add(onlyLayout),
+    { plan } = await h.preview(scene)
+  const before = h.db.get(LAYOUT_KEY)
+  h.fail.afterApproval = () => protect(h, 'icons')
+  const result = await h.service.confirm(plan, h.request, plan.confirmations)
+  assert.equal(result.ok, false)
+  assert.equal(h.db.get(LAYOUT_KEY), before)
+  assert.deepEqual(h.writes, [])
+})
+test('PRO-01 measured impact rejects unknown objects, incomplete scope and missing pair; summaries cannot assert a safe layout', () => {
+  const d = {
+    kind: 'action',
+    capabilityId: 'scene.layout',
+    targetIds: ['library:paged', 'a', 'b'],
+    before: 'paged',
+    after: '{}',
+  }
+  assert.throws(() => scenarioImpacts(d), /missing/)
+  const pair = { mode: 'paged', original: layout(), draft: withDock() }
+  assert.throws(() => scenarioImpacts({ ...d, capabilityId: 'unknown' }, pair), /invalid/)
+  assert.throws(() => scenarioImpacts({ ...d, targetIds: ['library:paged'] }, pair), /protected/)
+  assert.throws(
+    () => scenarioImpacts(d, { ...pair, draft: { ...layout(), dockKeys: ['unknown'] } }),
+    /invalid/
+  )
+  const impact = scenarioImpacts(d, pair).find(i => i.id === 'a')
+  assert.deepEqual(new Set(impact.topics), new Set(['layout', 'dock', 'icons']))
+})
+test('PRO-01 preference revision changed without a new lock still requires replanning', async t => {
+  const h = fixture(t),
+    scene = await h.add(onlyLayout),
+    { plan } = await h.preview(scene)
+  h.policy.revision++
+  assert.equal((await h.service.confirm(plan, h.request, plan.confirmations)).reason, 'conflict')
+  assert.equal((await readLayoutStrict('paged')).slots[0], 'a')
+})
+test('PRO-01 protected widget stays in its cell during a permitted swap of neighboring icons', async t => {
+  const h = fixture(t)
+  h.context.scope.allowedIds.push('widget:w')
+  h.snapshot.library.current = withWidget(['b', 'a', 'widget:w', null])
+  h.db.set(LAYOUT_KEY, JSON.stringify(withWidget(['a', 'b', 'widget:w', null])))
+  const scene = await h.add(onlyLayout)
+  protect(h, 'widgets')
+  const { plan, blocked } = await h.preview(scene)
+  assert.equal(blocked, false)
+  assert.ok((await h.service.confirm(plan, h.request, plan.confirmations)).ok)
+  assert.deepEqual((await readLayoutStrict('paged')).slots, ['b', 'a', 'widget:w', null])
+})
 for (const restore of [false, true])
   test(`PRO-01 late layout failure compensates settings, search and rules; manual=${restore}`, async t => {
-    const h = fixture(t),
-      scene = await h.add({ ...h.selection, layout: true }),
+    const h = fixture(t)
+    protect(h, 'dock', 'widgets', 'folders', 'sidebar')
+    const scene = await h.add({ ...h.selection, layout: true }),
       { plan } = await h.preview(scene)
     h.fail.layout = true
     h.fail.restore = restore
