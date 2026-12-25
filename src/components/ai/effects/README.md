@@ -24,7 +24,7 @@ const previewOptions = { image: host.image } // W10 本机合成，不能作为�
 
 - 导入 `effects/main.ts` 的 `extendMainConsumers`、`effects/wallpaperHost.ts` 的 `createDesktopSettingsHost`。`scopeId` 必须包含调用者、任务和资源授权代；`current()` 同步重新查授权，`authorized: []` 仍支持打包壁纸和清除。预览和提交用同一解析器；原图仅压缩后进入临时绑定，旧图保留在该作用域用于回滚而不是重新选择。只在本机比较已安装图像及来源的摘要，不转发摘要、原图、路径或来源标题。变更授权代或重启后不再持有旧私有图片时要求本人处理，不能猜测恢复。
 - 主窗口已挂接真实入口渲染值、启动时焦点策略和取色策略。`main.ts` 校验正式 DOM、当前语言及已安装的外观，预览不覆盖正式记录。抽屉/隐藏入口只是开关，不读取隐藏内容；设置子组件只收到键名失效通知，等编辑结束后按本地已批准值刷新，不反向保存。语言复用 i18n 事件。`get_drag_out_hide_policy()` 只解析下次拖出的实际策略，不开始拖动。自动取色依赖当前策略和可用本机提取色，不会后台抓图。
-- `labels.ts` 的 `consumerTiming` 供 W08/B2 展示条件。缺实际消费者时标为不可用，禁止先写后查；无背景时模糊和遮罩、无主题色时选中前景不可直接核实。`iconManagerViewMode` 等待图标管理面板提供已提交视图值及不覆盖编辑的刷新；`windowStyle` 目前只有默认值。图标七项及 `themeMode` 委托 W08 的 `base`。保留以下底层端口供其他可信页面复用。
+- `labels.ts` 的 `consumerTiming` 供 W08/B2 展示条件。缺实际消费者时标为不可用，禁止先写后查；无背景时模糊和遮罩、无主题色时选中前景不可直接核实。`iconManagerViewMode` 由图标库的 `useIconViewMode` 和 `desktopEffectsPort` 自动接入，使用独立的 `desktopgo.settings.icon-manager-view.v1` 通道，仅返回实例标识和已提交的列表/网格状态，不由主窗口应答；编辑中、关闭或重挂载后不可用，请展示 `consumerTiming.iconManagerViewMode` 引导重新打开面板并创建新快照。外观面板订阅 `themeMode`，等本地编辑结束后调用已有 `applyTheme`，不回写。`windowStyle` 目前只有默认值。图标七项及 `themeMode` 委托 W08 的 `base`。保留以下底层端口供其他可信页面复用。
 
 - W04：`desktopEffectsPort(consumers)` 复用 Tauri 命令和设置存储。`observeSettings(port, allowedKeys, version)` 只读，无迁移。只传授权字段；`version` 是设置版本，不是方案编辑次数。文件行为 L4 与内部引导不进执行器，交给本人在原界面处理。壁纸另传同一作用域的 `bindings.snapshot().wallpapers`、原始本地图片和版本，不把原图写入方案或工具结果。
 - W11：`consumers.effective(key)` 读挂载中的消费端（不是再读配置），无法确定返回空；`refresh(keys)` 等待启动台、设置页等消费端完成同步。明确需要重启的消费端提供 `restartRequired`，禁止自动重启。系统服务由适配器直接回读。主窗口不存在时窗口大小标记待下次打开，测量不确定时不能冒充已生效。

@@ -15,6 +15,7 @@ import {
   resetLaunchpadLayout,
 } from '@/components/icon-grid/services/layoutStore'
 import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
+import { useIconViewMode } from '../ai/effects/useIconViewMode'
 import { AddIconDialog } from '@/components/icons/AddIconDialog'
 import { InvalidIconScanDialog } from '@/components/settings/InvalidIconScanDialog'
 import { QuickImportDialog } from '@/components/quick-import/QuickImportDialog'
@@ -118,6 +119,18 @@ function IconManagerList({
   const [layoutResetting, setLayoutResetting] = useState(false)
   const [allIcons, setAllIcons] = useState<IconManagerItem[]>([])
   const [viewMode, setViewMode] = useState<IconManagerViewMode>('list')
+  const handleViewModeChange = useIconViewMode(
+    viewMode,
+    setViewMode,
+    !!pendingMutation ||
+      addIconDialogOpen ||
+      !!editing ||
+      quickImportOpen ||
+      mutating ||
+      listLoading ||
+      !!listError ||
+      layoutResetting
+  )
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
   const requestVersion = useRef(0)
@@ -152,9 +165,6 @@ function IconManagerList({
   useVisibilityRefresh(refreshIconManagerList, true)
 
   useEffect(() => {
-    void getSetting('iconManagerViewMode')
-      .then(setViewMode)
-      .catch(e => console.error('Failed to load icon manager view mode:', e))
     void getSetting('deleteNewFileSource')
       .then(setDeleteNewFileSource)
       .catch(e => console.error('Failed to load delete new file source setting:', e))
@@ -298,14 +308,6 @@ function IconManagerList({
       }
       return Array.from(currentSet)
     })
-  }
-
-  const handleViewModeChange = (nextMode: IconManagerViewMode) => {
-    if (nextMode === viewMode) return
-    setViewMode(nextMode)
-    void setSetting('iconManagerViewMode', nextMode).catch(e =>
-      console.error('Failed to save icon manager view mode:', e)
-    )
   }
 
   const handleIconCreated = async () => {

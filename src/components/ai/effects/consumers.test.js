@@ -15,7 +15,9 @@ import { extendMainConsumers } from './main'
 import { mountPolicies, publishEntries } from './policies'
 import { createSettingsEffects, wallpaper } from './index'
 import { planSettings, settingDefaults, publicValue } from '../settings/index'
-import { notifySettings, subscribeAppearance, subscribeSettings } from './sync'
+import { editing, notifySettings, subscribeAppearance, subscribeSettings } from './sync'
+import * as iconView from './iconView'
+import { peekSetting } from '../../../lib/settingsStore'
 
 const original = { source: 'commons:File:private title.jpg', image: 'data:image/webp;base64,QUJD' }
 const choice = { source: 'custom', image: 'data:image/webp;base64,REVG', accentColor: '#abcdef' }
@@ -76,6 +78,7 @@ function setup(t) {
         if (flags.fail === args.key) throw Error('failed')
         writes.push(args.key)
         saved[args.key] = args.value
+        flags.afterWrite?.(args.key)
         if (flags.revokeOn === args.key) grant.authorized = []
         if (['autoExtractThemeColor', 'launchpadOpenFocusTarget'].includes(args.key))
           owner.accept(args.key, args.value)
@@ -319,6 +322,130 @@ test('unknown and in-progress consumers fail before persistence; DOM mismatch is
   h.flags.drag = null
   assert.deepEqual((await h.host.observe(['hideOnIconDragOut'])).unavailable, ['hideOnIconDragOut'])
   assert.deepEqual(h.writes, [])
+})
+
+// Drive the actual hook with asynchronous React-like layout commits. The channel
+// must observe a rendered value, not the state setter or the preference cache.
+async function mountManager(t) {
+  let selected = 'list',
+    blocked = false,
+    disposed = false,
+    cleanup,
+    pending
+  const live = { current: undefined }
+  const commits = [selected]
+  function setMode(next) {
+    clearTimeout(pending)
+    pending = setTimeout(() => {
+      if (disposed) return
+      selected = next
+      render()
+      commits.push(selected)
+    }, 35)
+  }
+  const react = {
+    useRef(initial) {
+      live.current ??= initial
+      return live
+    },
+    useLayoutEffect(effect, deps) {
+      if (deps[0] !== setMode) effect()
+      else cleanup ??= effect()
+    },
+  }
+  const { useIconViewMode } = renderModule('./effects/useIconViewMode.ts', {
+    react,
+    '../../../lib/settingsStore': { peekSetting, setSetting: () => assert.fail('reverse save') },
+    './iconView': iconView,
+    './sync': { editing },
+  })
+  function render() {
+    return useIconViewMode(selected, setMode, blocked)
+  }
+  function close() {
+    disposed = true
+    clearTimeout(pending)
+    cleanup()
+  }
+  t.after(close)
+  render()
+  await wait(85)
+  return {
+    commits,
+    close,
+    block(value) {
+      blocked = value
+      render()
+    },
+  }
+}
+
+test('Icon Manager observes and acknowledges only committed list/grid changes, including undo, without a main responder or a write loop', async t => {
+  const h = setup(t),
+    key = 'iconManagerViewMode'
+  h.flags.preview = true
+  const panel = await mountManager(t)
+  const traffic = []
+  const spy = new BroadcastChannel('desktopgo.settings.icon-manager-view.v1')
+  spy.onmessage = ({ data }) => traffic.push(data)
+  t.after(() => spy.close())
+  h.saved[key] = 'grid'
+  const stale = await h.host.observe([key])
+  assert.equal(stale.saved[key], 'grid')
+  assert.equal(stale.effective[key], 'list')
+  h.saved[key] = 'list'
+  const snapshot = await h.host.observe([key])
+  const session = h.bind(planSettings(snapshot, [set(key, 'grid')]).value.draft)
+  assert.deepEqual(h.writes, [])
+  const applied = await session.apply()
+  assert.equal(applied.ok, true, JSON.stringify(applied))
+  assert.deepEqual(panel.commits, ['list', 'grid'])
+  await session.undo(applied)
+  await wait(100)
+  assert.deepEqual(panel.commits, ['list', 'grid', 'list'])
+  assert.deepEqual(h.writes, [key, key])
+  assert.equal(traffic.filter(m => m.op === 'refresh').length, 2)
+  assert.ok(
+    traffic.every(m =>
+      Object.keys(m).every(k => ['request', 'response', 'mode', 'instance', 'op'].includes(k))
+    )
+  )
+  assert.equal(h.calls.includes('plugin:event|emit'), false)
+})
+
+test('Icon Manager requires a mounted non-editing panel and invalidates an approval on remount', async t => {
+  const h = setup(t),
+    key = 'iconManagerViewMode'
+  const missing = await h.host.observe([key])
+  assert.deepEqual(missing.unavailable, [key])
+  assert.equal(planSettings(missing, [set(key, 'grid')]).reason, 'unavailable')
+  const panel = await mountManager(t)
+  const snapshot = await h.host.observe([key])
+  const session = h.bind(planSettings(snapshot, [set(key, 'grid')]).value.draft)
+  panel.block(true)
+  assert.equal((await session.apply()).reason, 'unavailable')
+  panel.block(false)
+  document.activeElement = { matches: () => true }
+  assert.equal((await session.check()).reason, 'unavailable')
+  delete document.activeElement
+  panel.close()
+  await mountManager(t)
+  assert.equal((await session.apply()).reason, 'unavailable')
+  assert.deepEqual(h.writes, [])
+})
+
+test('a panel starting an edit during IPC rejects refresh and restores only the just-written preference', async t => {
+  const h = setup(t),
+    key = 'iconManagerViewMode'
+  const panel = await mountManager(t)
+  const snapshot = await h.host.observe([key])
+  h.flags.afterWrite = () => panel.block(true)
+  const session = h.bind(planSettings(snapshot, [set(key, 'grid')]).value.draft)
+  const result = await session.apply()
+  assert.equal(result.ok, false)
+  assert.equal(h.saved[key], 'list')
+  assert.deepEqual(panel.commits, ['list'])
+  assert.deepEqual(h.writes, [key, key])
 })
 
 test('committed theme invalidation updates both selection and document; busy editors defer and undo reads the latest value', async t => {

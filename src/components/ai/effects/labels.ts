@@ -11,8 +11,8 @@ export const consumerTiming = {
     en: 'Used on the next icon drag out. No drag is started.',
   },
   iconManagerViewMode: {
-    zh: '图标管理面板打开时读取；当前无法核实视图，请在面板中更改。',
-    en: 'Read when Icon Manager opens. Change the view there; its state cannot be verified here.',
+    zh: '请打开设置中的图标库，完成当前编辑并保持面板打开，再检查列表或网格视图。',
+    en: 'Open the icon library in Settings, finish any edits and keep the panel open to verify the list or grid view.',
   },
   autoExtractThemeColor: {
     zh: '更换壁纸时使用；没有可提取的颜色时保留当前主题色。',
