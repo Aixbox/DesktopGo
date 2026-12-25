@@ -16,6 +16,7 @@ interface ControlOptions extends Observers {
   signal: AbortSignal
   taskId: string
   queuedIds?: readonly string[]
+  startFollowUp: () => string
   invalidate: () => void
   abort: () => void
 }
@@ -99,7 +100,9 @@ export function attachControls(agent: Agent, options: ControlOptions) {
     for (const [id, message] of queue)
       if (event.message === message) {
         queue.delete(id)
-        notify(id, 'started')
+        if (signal.aborted || closed) break
+        const usageTaskId = options.startFollowUp()
+        options.onEvent?.({ kind: 'queue', taskId, id, state: 'started', usageTaskId })
         break
       }
   })

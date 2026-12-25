@@ -759,10 +759,16 @@ test('ordinary chat works without touching a launchpad or fetching preferences',
   assert.equal(piControl('offline'), undefined)
   assert.deepEqual(
     usage.map(e => e.kind),
-    ['model', 'task']
+    ['task', 'model', 'model', 'task']
   )
-  assert.equal(usage[0].requestId, actual)
-  assert.equal(usage[0].reported.inputTokens, 110)
+  assert.deepEqual(
+    usage.map(e => e.status),
+    ['running', 'running', 'completed', 'completed']
+  )
+  assert.equal(usage[1].requestId, actual)
+  assert.equal(usage[2].requestId, actual)
+  assert.equal(usage[2].reported.inputTokens, 110)
+  assert.deepEqual(usage[2].missing, ['cacheWriteTokens'])
   assert.deepEqual(
     events.map(e => e.phase),
     ['model', 'completed']

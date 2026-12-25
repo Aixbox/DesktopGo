@@ -7,6 +7,7 @@ import {
 import { toToolDeclaration, type Api, type Model } from '@earendil-works/pi-ai'
 import { createCatalog, type PiBinding } from './runtime/catalog'
 import { createMeter, type Observers } from './runtime/events'
+import type { Sent } from './runtime/sseUsage'
 import { attachControls, type PiControl } from './runtime/controls'
 import { cleanMessages, publicValue, redact, safeError } from './runtime/privacy'
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
@@ -49,7 +50,7 @@ export interface PiRun extends Observers {
 interface AgentRun extends PiRun {
   model: Model<Api>
   streamFn: StreamFn
-  meteredStream?: (sent: (id: string) => void) => StreamFn
+  meteredStream?: (sent: Sent) => StreamFn
   snapshot?: OrganizeSnapshot
   loadSnapshot?: () => Promise<OrganizeSnapshot>
   emit: (event: AiAgentEvent) => void
@@ -167,7 +168,7 @@ function createGuard(
   function sent(id: string) {
     run.signal.throwIfAborted()
     if (binding?.budget && !binding.budget('model', run.model.id)) throw new Error('budget')
-    meter.sent(id)
+    return meter.sent(id)
   }
   const stream = run.meteredStream?.(sent) ?? run.streamFn
   const history = run.messages.slice(0, -1)
@@ -401,6 +402,7 @@ export async function executePiAgent(input: AgentRun) {
     ...run,
     taskId,
     binding,
+    startFollowUp: meter.startFollowUp,
     abort: () => controller.abort(),
     invalidate: () => {
       catalog.invalidate()
@@ -412,6 +414,7 @@ export async function executePiAgent(input: AgentRun) {
   const abort = () => guard.agent.abort()
   signal.addEventListener('abort', abort, { once: true })
   try {
+    meter.start()
     run.onControl?.(controls.control)
     signal.throwIfAborted()
     await guard.agent.prompt(current)

@@ -14,6 +14,7 @@ import { createPiHost } from '../piRuntime.ts'
 import { piConnection } from '../piTransport.ts'
 import { createPiTools } from '../piTools.ts'
 import { createMeter } from './events.ts'
+import { sseUsage } from './sseUsage.ts'
 
 const tool = (name, args = {}) => answer([fauxToolCall(name, args)], { stopReason: 'toolUse' })
 const search = query => tool('discover_tools', { query })
@@ -115,7 +116,7 @@ test('compact and full Pi load only discovered, authorized preview tools by alia
     assert.match(JSON.stringify(s.sent.at(-1)), /web.lookup/)
     assert.equal(s.fixture.state.writes, 0)
     assert.doesNotMatch(JSON.stringify(s.sent), /layout.move/)
-    assert.equal(s.usage.filter(e => e.kind === 'model').length, 5)
+    assert.equal(s.usage.filter(e => e.kind === 'model' && e.status === 'completed').length, 5)
   }
 })
 
@@ -255,6 +256,21 @@ test('steer invalidates previous draft, follow-up IDs dedupe and queue cancellat
   assert.doesNotMatch(JSON.stringify(s.sent[2]), /检查设置|skipme/)
   assert.match(JSON.stringify(s.sent[3]), /检查设置/)
   assert.equal(control.followUp('late', 'no'), false)
+  const next = s.events.find(e => e.state === 'started').usageTaskId
+  assert.ok(next && next !== 't1')
+  assert.deepEqual(
+    s.usage.filter(e => e.kind === 'task').map(e => [e.taskId, e.status]),
+    [
+      ['t1', 'running'],
+      ['t1', 'completed'],
+      [next, 'running'],
+      [next, 'completed'],
+    ]
+  )
+  assert.deepEqual(
+    s.usage.filter(e => e.kind === 'model' && e.status === 'running').map(e => e.taskId),
+    ['t1', 't1', 't1', next]
+  )
 })
 
 test('revoke while executing aborts business signal, drops late response, cancels follow-up', async () => {
@@ -279,26 +295,34 @@ test('revoke while executing aborts business signal, drops late response, cancel
 test('F4: streamed assistant usage is emitted once per request, input includes caches once', async () => {
   const s = setup([search(''), answer('ok')])
   const reports = [
-    { input: 200, cacheRead: 300, cacheWrite: 100, output: 120, totalTokens: 720 },
-    { input: 400, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 480 },
+    {
+      input_tokens: 200,
+      cache_read_input_tokens: 300,
+      cache_creation_input_tokens: 100,
+      output_tokens: 120,
+    },
+    {
+      input_tokens: 400,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      output_tokens: 80,
+    },
   ]
-  // The faux provider always overwrites usage with its own estimate.
-  const stream = s.run.streamFn
-  s.run.streamFn = async (...args) => {
-    const response = await stream(...args)
-    const usage = reports.shift()
-    const result = response.result.bind(response)
-    response.result = async () => ({ ...(await result()), usage })
-    return response
-  }
+  s.run.meteredStream =
+    sent =>
+    (...args) => {
+      const capture = sseUsage('anthropic-messages', sent(crypto.randomUUID()))
+      capture(new TextEncoder().encode(`data: ${JSON.stringify({ usage: reports.shift() })}\n\n`))
+      return s.run.streamFn(...args)
+    }
   await executePiAgent(s.run)
-  const models = s.usage.filter(e => e.kind === 'model')
+  const models = s.usage.filter(e => e.kind === 'model' && e.status === 'completed')
   assert.deepEqual(
     models.map(e => e.reported),
     F4.events.filter(e => e.kind === 'model').map(e => e.reported)
   )
   assert.equal(new Set(models.map(e => e.requestId)).size, F4.expected.requests)
-  assert.equal(s.usage.filter(e => e.kind === 'task').length, 1)
+  assert.equal(s.usage.filter(e => e.kind === 'task' && e.status === 'completed').length, 1)
   assert.equal(s.usage.find(e => e.kind === 'tool').requestId, models[0].requestId)
 })
 
@@ -335,8 +359,13 @@ test('no model event before dispatch, repeated finalization does not create usag
   await assert.rejects(executePiAgent(s.run), /budget/)
   assert.deepEqual(
     s.usage.map(e => e.kind),
-    ['task']
+    ['task', 'task']
   )
+  assert.deepEqual(
+    s.usage.map(e => e.status),
+    ['running', 'failed']
+  )
+  s.usage.length = 0
   const meter = createMeter(s.run, 'task', 'session', 'demo', 'demo')
   const event = { type: 'message_end', message: answer('done') }
   const start = { type: 'tool_execution_start' }
@@ -347,7 +376,7 @@ test('no model event before dispatch, repeated finalization does not create usag
   await meter.finish('completed')
   assert.deepEqual(
     s.usage.map(e => e.kind),
-    ['task', 'model', 'tool', 'task']
+    ['task', 'model', 'model', 'tool', 'task']
   )
 })
 
@@ -394,5 +423,10 @@ test('transport attempts, including retries, get independent IDs and missing fie
   const models = s.usage.filter(e => e.kind === 'model')
   assert.equal(attempts, 2)
   assert.equal(new Set(models.map(e => e.requestId)).size, attempts)
-  assert.ok(models.every(e => e.status === 'failed' && e.missing.length === 4))
+  assert.deepEqual(
+    models.map(e => e.status),
+    ['running', 'failed', 'running', 'failed']
+  )
+  assert.equal(new Set(models.map(e => e.eventId)).size, 4)
+  assert.ok(models.every(e => e.missing.length === 4))
 })

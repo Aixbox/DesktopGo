@@ -1,9 +1,14 @@
 import type { AgentEvent } from '@earendil-works/pi-agent-core'
-import type { Usage } from '@earendil-works/pi-ai'
-import type { Clarification, Refusal, TokenCounts, UsageEvent, UsageStatus } from '../contracts'
+import type { Clarification, Refusal, UsageEvent, UsageStatus } from '../contracts'
+import type { Counters } from './sseUsage'
 
 export type RuntimeEvent = { taskId: string } & (
-  | { kind: 'queue'; id: string; state: 'queued' | 'started' | 'cancelled' | 'steered' }
+  | {
+      kind: 'queue'
+      id: string
+      state: 'queued' | 'started' | 'cancelled' | 'steered'
+      usageTaskId?: string
+    }
   | { kind: 'clarify'; question: Clarification }
   | { kind: 'progress'; phase: 'model' | 'stopped' | 'completed' | 'failed' }
   | { kind: 'result'; capabilityId: string; toolCallId: string; reason?: Refusal }
@@ -15,20 +20,6 @@ export interface Observers {
 }
 
 const fields = ['inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens'] as const
-function tokens(usage?: Usage) {
-  const reported: Partial<TokenCounts> = {}
-  const count = (v: number) => Number.isSafeInteger(v) && v >= 0
-  // Pi uses an all-zero report for missing provider usage.
-  if (usage && (usage.input || usage.output || usage.cacheRead || usage.cacheWrite)) {
-    if (count(usage.cacheRead)) reported.cachedTokens = usage.cacheRead
-    if (count(usage.cacheWrite)) reported.cacheWriteTokens = usage.cacheWrite
-    if (count(usage.output)) reported.outputTokens = usage.output
-    if (count(usage.input) && usage.input + usage.cacheRead + usage.cacheWrite > 0)
-      reported.inputTokens = usage.input + usage.cacheRead + usage.cacheWrite
-  }
-  return { reported, missing: fields.filter(k => reported[k] === undefined) }
-}
-
 function refusal(text?: string): Refusal {
   const reasons: Refusal[] = [
     'denied',
@@ -56,35 +47,53 @@ export function createMeter(
   provider: string,
   model: string
 ) {
-  const startedAt = Date.now()
   const base = { taskId, sessionRef, taskType: options.taskType ?? 'chat' }
-  let request: { requestId: string; startedAt: number } | undefined
+  let startedAt = Date.now()
+  let started = false
+  let finished = false
+  let request: { requestId: string; startedAt: number; reported: Counters } | undefined
   let requestId: string | null = null
   let tool: { toolCallId: string; startedAt: number; capabilityId: string } | undefined
-  const pending: Promise<unknown>[] = []
+  const pending = new Set<Promise<unknown>>()
   const observed = new WeakSet<AgentEvent>()
   function record(event: UsageEvent) {
-    if (options.onUsage)
-      pending.push(
-        Promise.resolve()
-          .then(() => options.onUsage?.(event))
-          .catch(() => undefined)
-      )
+    if (!options.onUsage) return
+    const delivery = Promise.resolve()
+      .then(() => options.onUsage?.(event))
+      .catch(() => undefined)
+    pending.add(delivery)
+    void delivery.then(() => pending.delete(delivery))
   }
-  function finishRequest(status: UsageStatus, usage?: Usage) {
+  function task(status: UsageStatus) {
+    record({
+      ...base,
+      kind: 'task',
+      eventId: `task:${base.taskId}:${status}`,
+      startedAt,
+      status,
+      occurredAt: Date.now(),
+    })
+  }
+  function start() {
+    if (started) return
+    started = true
+    task('running')
+  }
+  function modelEvent(status: UsageStatus) {
     if (!request) return
+    const { reported } = request
     record({
       ...base,
       ...request,
       kind: 'model',
-      eventId: `model:${request.requestId}`,
+      eventId: `model:${request.requestId}:${status}`,
       status,
       occurredAt: Date.now(),
       provider,
       model,
-      ...tokens(usage),
+      missing: fields.filter(key => reported[key] === undefined),
     })
-    request = undefined
+    if (status !== 'running') request = undefined
   }
   function finishTool(status: UsageStatus, reason?: Refusal) {
     if (!tool) return
@@ -102,26 +111,43 @@ export function createMeter(
     options.onEvent?.({ kind: 'result', taskId, toolCallId, capabilityId, reason })
   }
   return {
+    start,
+    // Pi emits message_start only for dequeued instructions. Keep the trusted
+    // authorization context and W08 routing key independent of the usage ID.
+    startFollowUp() {
+      task('completed')
+      base.taskId = crypto.randomUUID()
+      base.taskType = 'follow-up'
+      startedAt = Date.now()
+      requestId = null
+      task('running')
+      return base.taskId
+    },
     sent(id: string) {
-      finishRequest('failed') // transport retry; no final assistant message for the previous attempt
+      start()
+      modelEvent('failed') // transport retry; no final assistant message for the previous attempt
       requestId = id
-      request = { requestId: id, startedAt: Date.now() }
+      request = { requestId: id, startedAt: Date.now(), reported: {} }
+      modelEvent('running')
+      // Never use Pi's zero-filled AssistantMessage.usage as provider evidence.
+      return (reported: Counters) => {
+        if (request?.requestId === id) request.reported = { ...reported }
+      }
     },
     callId: () => tool?.toolCallId,
     observe(event: AgentEvent, capabilityId: string, aborted: boolean) {
-      if (observed.has(event)) return
+      if (finished || observed.has(event)) return
       observed.add(event)
       if (event.type === 'turn_start')
         options.onEvent?.({ kind: 'progress', taskId, phase: 'model' })
       if (event.type === 'message_end' && event.message.role === 'assistant') {
-        const { stopReason, usage } = event.message
-        finishRequest(
+        const { stopReason } = event.message
+        modelEvent(
           aborted || stopReason === 'aborted'
             ? 'cancelled'
             : stopReason === 'error'
               ? 'failed'
-              : 'completed',
-          usage
+              : 'completed'
         )
       }
       if (event.type === 'tool_execution_start' && !tool)
@@ -136,16 +162,11 @@ export function createMeter(
       }
     },
     async finish(status: UsageStatus) {
-      finishRequest(status)
+      if (finished) return
+      finished = true
+      modelEvent(status)
       finishTool(status, status === 'cancelled' ? 'cancelled' : 'failed')
-      record({
-        ...base,
-        kind: 'task',
-        eventId: `task:${taskId}`,
-        startedAt,
-        status,
-        occurredAt: Date.now(),
-      })
+      task(status)
       options.onEvent?.({
         kind: 'progress',
         taskId,
