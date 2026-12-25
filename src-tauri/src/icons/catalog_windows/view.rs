@@ -109,6 +109,95 @@ pub(super) fn snapshot_to_ordered_icon_manager_items(
         .collect()
 }
 
+#[cfg(test)]
+mod audit_tests;
+
+// Never resolve shortcuts, open URLs, follow junctions, or query a mapped share.
+// Drive type is checked before accessing any path on that volume.
+fn audit_access(path: &Path) -> Result<(), ErrorKind> {
+    use std::os::windows::fs::MetadataExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
+    let drive = path.as_os_str().as_encoded_bytes()[0];
+    let root = [drive as u16, 58, 92, 0];
+    const DRIVE_FIXED: u32 = 3;
+    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+        return Err(ErrorKind::Unsupported);
+    }
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        if matches!(component, Component::Prefix(_)) {
+            continue;
+        }
+        let metadata = current.symlink_metadata().map_err(|e| e.kind())?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(ErrorKind::Unsupported);
+        }
+    }
+    Ok(())
+}
+
+fn audit_local_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+        && !value[3..].contains([':', '*', '?', '"', '<', '>', '|'])
+        && !value.chars().any(char::is_control)
+        && !value[3..].split(['/', '\\']).any(|part| {
+            let stem = part
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_uppercase();
+            part.ends_with(['.', ' '])
+                || matches!(
+                    stem.as_str(),
+                    "AUX" | "NUL" | "CON" | "PRN" | "CONIN$" | "CONOUT$"
+                )
+                || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+                    && stem.chars().count() == 4)
+        })
+}
+
+pub(super) fn audit_icon_reason(item: &SnapshotIconItem) -> Option<&'static str> {
+    audit_reason_with(item, audit_access)
+}
+
+fn audit_reason_with(
+    item: &SnapshotIconItem,
+    access: impl Fn(&Path) -> Result<(), ErrorKind>,
+) -> Option<&'static str> {
+    let unknown = Some("target_unresolved");
+    if item.item_type == "website" && is_web_url(&item.target_path) {
+        return None;
+    }
+    if !matches!(
+        item.item_type.as_str(),
+        "shortcut" | "executable" | "file" | "folder"
+    ) || !audit_local_path(&item.path)
+        || (!audit_local_path(&item.target_path) && !is_web_url(&item.target_path))
+    {
+        return unknown;
+    }
+    match probe_path(Path::new(&item.path), &access) {
+        PathStatus::Missing => return Some("entry_missing"),
+        PathStatus::Unknown => return unknown,
+        PathStatus::Present => {}
+    }
+    if is_web_url(&item.target_path) || item.target_path == item.path {
+        return None;
+    }
+    match probe_path(Path::new(&item.target_path), access) {
+        PathStatus::Missing => Some("target_missing"),
+        PathStatus::Unknown => unknown,
+        PathStatus::Present => None,
+    }
+}
+
 pub(super) fn invalid_icon_reason(item: &SnapshotIconItem) -> Option<&'static str> {
     let entry_path = item.path.trim();
     if is_non_filesystem_path(entry_path) {

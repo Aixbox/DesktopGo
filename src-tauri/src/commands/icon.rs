@@ -92,19 +92,78 @@ pub fn cancel_icon_drag_out_watch(token: String) {
     let _ = token;
 }
 
+// Tauri's Option<Vec<_>> treats explicit null like omission. Only the original
+// UI payloads may fall through to an unscoped (possibly migrating) query.
+fn audit_scope(
+    body: &tauri::ipc::InvokeBody,
+    legacy_keys: &[&str],
+) -> Result<Option<Vec<String>>, String> {
+    const INVALID: &str = "Invalid icon audit scope";
+    let tauri::ipc::InvokeBody::Json(serde_json::Value::Object(payload)) = body else {
+        return Err(INVALID.into());
+    };
+    if !payload
+        .keys()
+        .all(|k| k == "auditIds" || legacy_keys.contains(&k.as_str()))
+    {
+        return Err(INVALID.into());
+    }
+    payload
+        .get("auditIds")
+        .map(|value| serde_json::from_value(value.clone()).map_err(|_| INVALID.to_owned()))
+        .transpose()
+}
+
+#[cfg(test)]
+#[test]
+fn audit_scope_only_omission_uses_legacy_ui() {
+    use serde_json::json;
+    use tauri::ipc::InvokeBody::Json;
+    assert_eq!(audit_scope(&Json(json!({})), &[]), Ok(None));
+    assert_eq!(
+        audit_scope(
+            &Json(json!({"iconSize":48,"access":"token"})),
+            &["iconSize", "access"]
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        audit_scope(&Json(json!({"auditIds":[]})), &[]),
+        Ok(Some(vec![]))
+    );
+    for payload in [
+        json!({"auditIds":null}),
+        json!({"audit_ids":[]}),
+        json!({"auditIds":[1]}),
+    ] {
+        assert!(audit_scope(&Json(payload), &[]).is_err());
+    }
+}
+
 #[tauri::command]
 pub async fn get_icon_manager_items(
     window: tauri::Window,
     app_handle: tauri::AppHandle,
     icon_size: i32,
     access: Option<String>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<Vec<IconManagerItem>, String> {
+    let audit_ids = audit_scope(request.body(), &["iconSize", "access"])?;
+    if access.is_some() && audit_ids.is_some() {
+        return Err("Icon audit is visible-only".into());
+    }
     let scale = window.scale_factor().unwrap_or(1.0);
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(token) = &access {
             crate::hidden_icons::check(&window, token)?;
         }
-        let items = icons::get_icon_manager_items(app_handle, icon_size, scale, access.is_some())?;
+        let items = icons::get_icon_manager_items(
+            app_handle,
+            icon_size,
+            scale,
+            access.is_some(),
+            audit_ids,
+        )?;
         if let Some(token) = &access {
             crate::hidden_icons::check(&window, token)?;
         }
@@ -181,8 +240,10 @@ pub fn delete_icons(
 #[tauri::command]
 pub async fn scan_invalid_icons(
     app_handle: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<Vec<icons::InvalidIconEntry>, String> {
-    tauri::async_runtime::spawn_blocking(move || icons::scan_invalid_icons(app_handle))
+    let audit_ids = audit_scope(request.body(), &[])?;
+    tauri::async_runtime::spawn_blocking(move || icons::scan_invalid_icons(app_handle, audit_ids))
         .await
         .map_err(|error| format!("Failed to scan invalid icons: {}", error))?
 }

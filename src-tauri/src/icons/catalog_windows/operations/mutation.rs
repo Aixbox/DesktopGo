@@ -22,7 +22,31 @@ mod tests;
 
 pub(in crate::icons) fn scan_invalid_icons_windows(
     app_handle: &tauri::AppHandle,
+    audit_ids: Option<Vec<String>>,
 ) -> Result<Vec<InvalidIconEntry>, String> {
+    if let Some(ids) = audit_ids {
+        let expected = ids.len();
+        let items = super::super::storage::audit_items(app_handle, ids)?;
+        if items.len() != expected {
+            // Disappeared or no longer visible: absence of an issue is not proof
+            // that every requested row was inspected.
+            return Err("Icon audit scope changed".into());
+        }
+        return Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                let reason = super::super::view::audit_icon_reason(&item)?;
+                Some(InvalidIconEntry {
+                    id: item.id,
+                    reason: reason.into(),
+                    hidden: false,
+                    name: String::new(),
+                    path: String::new(),
+                    target_path: String::new(),
+                })
+            })
+            .collect());
+    }
     let mut invalid_icons = Vec::new();
     let snapshot = {
         let _library = lock_icon_library()?;

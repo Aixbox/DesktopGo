@@ -142,6 +142,89 @@ fn obsolete_legacy_icon_paths(snapshot: &IconSnapshot) -> HashSet<String> {
     obsolete
 }
 
+// Unlike normal UI reads this must never create a profile, migrate a library,
+// register previews or repair caches. Parse while locked, then probe only the
+// scoped copy after releasing the library lock.
+pub(super) fn audit_items(
+    app: &tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<Vec<crate::icons::models::SnapshotIconItem>, String> {
+    use crate::storage_profile::{scoped_dir, Profile};
+    use tauri::Manager;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _library = lock_icon_library()?;
+    let base = scoped_dir(&app.state::<Profile>().local_root);
+    read_audit_items(&base.join(IconSource::Library.snapshot_file_name()), ids)
+}
+
+fn read_audit_items(
+    path: &Path,
+    ids: Vec<String>,
+) -> Result<Vec<crate::icons::models::SnapshotIconItem>, String> {
+    const UNAVAILABLE: &str = "Icon audit unavailable";
+    let mut allowed = HashSet::new();
+    for id in ids {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || !allowed.insert(id)
+        {
+            return Err(UNAVAILABLE.into());
+        }
+    }
+    if allowed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = std::fs::read(path).map_err(|_| UNAVAILABLE)?;
+    // A legacy row with omitted visibility or launch options must not silently
+    // acquire the normal migration defaults (visible, no arguments).
+    #[derive(serde::Deserialize)]
+    struct AuditSnapshot {
+        version: u32,
+        icons: Vec<serde_json::Value>,
+    }
+    let snapshot: AuditSnapshot = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
+    if snapshot.version != ICON_SNAPSHOT_VERSION {
+        return Err(UNAVAILABLE.into());
+    }
+    let mut seen = HashSet::new();
+    let mut visible = Vec::new();
+    for row in snapshot.icons {
+        let id = row["id"].as_str().ok_or(UNAVAILABLE)?;
+        if !allowed.contains(id) {
+            continue;
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err(UNAVAILABLE.into());
+        }
+        if row["hidden"].as_bool().ok_or(UNAVAILABLE)? {
+            continue;
+        }
+        if !row["launch_arguments"].is_string() || !row["working_directory"].is_string() {
+            return Err(UNAVAILABLE.into());
+        }
+        let item: crate::icons::models::SnapshotIconItem =
+            serde_json::from_value(row).map_err(|_| UNAVAILABLE)?;
+        if item.legacy_icons.is_some() {
+            return Err(UNAVAILABLE.into());
+        }
+        if !item.hidden
+            && item.id != "desktopgo-hidden-icons"
+            && item.path != "desktopgo://hidden-icons"
+        {
+            visible.push(item);
+        }
+    }
+    Ok(visible)
+}
+
+#[cfg(test)]
+mod audit_tests;
+
 pub(super) fn read_icon_snapshot(
     app_handle: &tauri::AppHandle,
     source: IconSource,
