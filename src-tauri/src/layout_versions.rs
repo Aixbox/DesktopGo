@@ -116,6 +116,7 @@ pub struct LayoutVersionMeta {
     pub geometry_key: Option<String>,
     pub thumbnail: Option<LayoutThumbnail>,
     pub created_at: i64,
+    pub revision: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -178,20 +179,21 @@ fn ensure_thumbnail_column(conn: &Connection) -> Result<(), String> {
     let columns = stmt
         .query_map([], |row| row.get::<_, String>(1))
         .map_err(|e| format!("Failed to read the layout version columns: {}", e))?;
-    let mut has_thumbnail = false;
-    for column in columns {
-        if column.map_err(|e| format!("Failed to read a layout version column: {}", e))?
-            == "thumbnail"
-        {
-            has_thumbnail = true;
-            break;
+    let columns = columns
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for (column, ty) in [
+        ("thumbnail", "TEXT"),
+        ("revision", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !columns.iter().any(|c| c == column) {
+            conn.execute(
+                &format!("ALTER TABLE layout_versions ADD COLUMN {column} {ty}"),
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
-    if has_thumbnail {
-        return Ok(());
-    }
-    conn.execute("ALTER TABLE layout_versions ADD COLUMN thumbnail TEXT", [])
-        .map_err(|e| format!("Failed to add the layout version thumbnail column: {}", e))?;
     Ok(())
 }
 
@@ -511,10 +513,12 @@ fn row_to_meta(row: &Row<'_>) -> rusqlite::Result<LayoutVersionMeta> {
         geometry_key: row.get(5)?,
         thumbnail: thumbnail.and_then(|raw| serde_json::from_str::<LayoutThumbnail>(&raw).ok()),
         created_at: row.get(7)?,
+        revision: row.get(8)?,
     })
 }
 
-const META_COLUMNS: &str = "id, scope, kind, name, icon_count, geometry_key, thumbnail, created_at";
+const META_COLUMNS: &str =
+    "id, scope, kind, name, icon_count, geometry_key, thumbnail, created_at, revision";
 
 fn latest_auto_snapshot_id(
     conn: &Connection,
@@ -554,11 +558,21 @@ fn latest_auto_snapshot_id(
 }
 
 fn prune_versions(conn: &Connection, scope: &str, kind: &str) -> Result<(), String> {
-    let limit = if kind == KIND_SAVED {
-        SAVED_LAYOUT_LIMIT
-    } else {
-        AUTO_SNAPSHOT_LIMIT
-    };
+    if kind == KIND_SAVED {
+        let count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM layout_versions WHERE scope=?1 AND kind=?2",
+                params![scope, kind],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        return if count > SAVED_LAYOUT_LIMIT {
+            Err("Saved layout limit reached".into())
+        } else {
+            Ok(())
+        };
+    }
+    let limit = AUTO_SNAPSHOT_LIMIT;
     conn.execute(
         "DELETE FROM layout_versions
          WHERE scope = ?1 AND kind = ?2 AND id NOT IN (
@@ -625,12 +639,44 @@ pub fn get_layout_version(
     Ok(Some(LayoutVersionDetail { meta, payload }))
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SaveSource {
+    Current,
+    Version { id: String, revision: i64 },
+}
+
+impl SaveSource {
+    fn check(self, db: &Connection, scope: &str, payload: &str) -> Result<(), String> {
+        let found = match self {
+            Self::Current => {
+                let key = if scope == SCOPE_SCROLL {
+                    "desktopgo.launchpad.layout.scroll.v1"
+                } else {
+                    "desktopgo.launchpad.layout.v1"
+                };
+                db.query_row(
+                    "SELECT 1 FROM kv_store WHERE key=?1 AND trim(value)=?2",
+                    params![key, payload],
+                    |_| Ok(()),
+                )
+            }
+            Self::Version { id, revision } => db.query_row(
+                "SELECT 1 FROM layout_versions WHERE id=?1 AND scope=?2 AND revision=?3 AND trim(payload)=?4",
+                params![id, scope, revision, payload],
+                |_| Ok(()),
+            ),
+        };
+        found.map_err(|_| "Layout source changed".to_string())
+    }
+}
+
 pub fn save_layout_version(
     app_handle: &tauri::AppHandle,
     scope: &str,
     kind: &str,
     name: Option<&str>,
-    payload: &str,
+    (payload, source): (String, Option<SaveSource>),
 ) -> Result<LayoutVersionMeta, String> {
     let scope = normalize_scope(scope)?;
     let kind = normalize_kind(kind)?;
@@ -638,8 +684,14 @@ pub fn save_layout_version(
     if payload.is_empty() {
         return Err("Layout payload cannot be empty".to_string());
     }
-    let conn = layout_db::open_db(app_handle)?;
+    let mut db = layout_db::open_db(app_handle)?;
+    let conn = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
 
+    if let Some(source) = source {
+        source.check(&conn, scope, payload)?;
+    }
     // 快照只关心"布局变没变"：连续写入相同内容不该堆出一串一模一样的版本。
     if kind == KIND_AUTO {
         if let Some(existing) = latest_auto_snapshot_id(&conn, scope, payload)? {
@@ -671,41 +723,61 @@ pub fn save_layout_version(
     .map_err(|e| format!("Failed to save layout version: {}", e))?;
     prune_versions(&conn, scope, kind)?;
 
-    conn.query_row(
-        &format!("SELECT {} FROM layout_versions WHERE id = ?1", META_COLUMNS),
-        [id.as_str()],
-        row_to_meta,
-    )
-    .map_err(|e| format!("Failed to read the saved layout version: {}", e))
+    let meta = conn
+        .query_row(
+            &format!("SELECT {} FROM layout_versions WHERE id = ?1", META_COLUMNS),
+            [id.as_str()],
+            row_to_meta,
+        )
+        .map_err(|e| format!("Failed to read the saved layout version: {}", e))?;
+    conn.commit().map_err(|e| e.to_string())?;
+    Ok(meta)
 }
 
-pub fn rename_layout_version(
-    app_handle: &tauri::AppHandle,
+#[derive(Deserialize)]
+pub struct ExpectedVersion {
+    scope: String,
+    revision: i64,
+}
+
+pub fn mutate_saved(
+    conn: &Connection,
     id: &str,
-    name: &str,
+    name: Option<&str>,
+    expected: Option<ExpectedVersion>,
 ) -> Result<(), String> {
-    let Some(name) = normalize_layout_name(Some(name)) else {
-        return Err("Layout name cannot be empty".to_string());
+    // Legacy callers provide only an ID. Capture their baseline before the conditional write.
+    let expected = match expected {
+        Some(value) => value,
+        None => conn
+            .query_row(
+                "SELECT scope,revision FROM layout_versions WHERE id=?1",
+                [id],
+                |row| {
+                    Ok(ExpectedVersion {
+                        scope: row.get(0)?,
+                        revision: row.get(1)?,
+                    })
+                },
+            )
+            .map_err(|e| e.to_string())?,
     };
-    let conn = layout_db::open_db(app_handle)?;
-    let affected = conn
-        .execute(
-            "UPDATE layout_versions SET name = ?1 WHERE id = ?2 AND kind = ?3",
-            params![name, id, KIND_SAVED],
-        )
-        .map_err(|e| format!("Failed to rename layout version: {}", e))?;
-    if affected == 0 {
-        return Err("Saved layout not found".to_string());
+    let scope = normalize_scope(&expected.scope)?;
+    let affected = if let Some(raw) = name {
+        let name = normalize_layout_name(Some(raw)).ok_or("Layout name cannot be empty")?;
+        conn.execute("UPDATE layout_versions SET name=?5, revision=revision+1 WHERE id=?1 AND scope=?2 AND revision=?3 AND kind=?4", params![id,scope,expected.revision,KIND_SAVED,name])
+    } else {
+        conn.execute("DELETE FROM layout_versions WHERE id=?1 AND scope=?2 AND revision=?3 AND kind=?4", params![id,scope,expected.revision,KIND_SAVED])
+    }.map_err(|e| e.to_string())?;
+    if affected != 1 {
+        return Err("Saved layout changed or unavailable".into());
     }
     Ok(())
 }
 
-pub fn delete_layout_version(app_handle: &tauri::AppHandle, id: &str) -> Result<(), String> {
-    let conn = layout_db::open_db(app_handle)?;
-    conn.execute("DELETE FROM layout_versions WHERE id = ?1", [id])
-        .map_err(|e| format!("Failed to delete layout version: {}", e))?;
-    Ok(())
-}
+#[cfg(test)]
+#[path = "layout_versions_tests.rs"]
+mod mutation_tests;
 
 #[cfg(test)]
 mod tests {

@@ -19,12 +19,15 @@ import {
   listLayoutVersions,
   type LayoutVersionMeta,
 } from './layoutLibrary'
+import { VersionActions } from './VersionActions'
+import type { LibraryContext } from '../ai/resources/library/context'
 import { LayoutHoverPreview } from './LayoutHoverPreview'
 import { LayoutThumbnailView } from './LayoutThumbnailView'
 import { useLayoutHoverPreview } from './useLayoutHoverPreview'
 import { useLayoutDrawerWheel } from './useLayoutDrawerWheel'
 
 interface LayoutLibraryDrawerProps {
+  onAskLibrary?: (context: LibraryContext) => void
   currentGeometryKey: string
   previewId: string | null
   refreshToken: number
@@ -155,6 +158,7 @@ function VersionCard({
 /** 布局抽屉：顶部一条工具栏，展开时横向排缩略图卡片，折叠后只留工具栏以便看全网格。 */
 export function LayoutLibraryDrawer({
   currentGeometryKey,
+  onAskLibrary,
   previewId,
   refreshToken,
   collapsed,
@@ -171,6 +175,8 @@ export function LayoutLibraryDrawer({
   const icons = useIconStore(state => state.icons)
   const [versions, setVersions] = useState<LayoutVersionMeta[] | null>(null)
   const [tab, setTab] = useState<DrawerTab>('saved')
+  const scope = useIconStore(state => state.launchpadGridViewMode)
+  const [copies, setCopies] = useState(0)
   const loading = versions === null
 
   // 缩略图按图标 id 取图；图标库变动时才重建，不跟着刷新令牌走。
@@ -178,7 +184,7 @@ export function LayoutLibraryDrawer({
 
   useEffect(() => {
     let disposed = false
-    void listLayoutVersions('paged')
+    void listLayoutVersions(scope)
       .then(list => {
         if (!disposed) setVersions(list)
       })
@@ -194,9 +200,9 @@ export function LayoutLibraryDrawer({
     return () => {
       disposed = true
     }
-  }, [refreshToken, toast])
+  }, [copies, scope, refreshToken, toast])
 
-  const allVersions = versions ?? []
+  const allVersions = versions?.filter(v => v.scope === scope) ?? []
   const savedVersions = allVersions.filter(version => version.kind === 'saved')
   const historyVersions = allVersions.filter(version => version.kind === 'auto')
   const visibleVersions = tab === 'saved' ? savedVersions : historyVersions
@@ -219,6 +225,7 @@ export function LayoutLibraryDrawer({
             <LayoutTemplate className="h-3.5 w-3.5" />
           </div>
           <p className="min-w-0 truncate text-sm font-medium">
+            {scope === 'scroll' ? translate('侧栏分组') : translate('分页网格')} ·{' '}
             {previewed
               ? translate('正在预览：{name}', { name: versionLabel(previewed) })
               : translate('预览布局')}
@@ -244,6 +251,19 @@ export function LayoutLibraryDrawer({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {previewed && (
+              <VersionActions
+                key={previewed.id}
+                scope={scope}
+                version={previewed}
+                versions={allVersions}
+                onAsk={onAskLibrary}
+                reload={() => {
+                  setCopies(n => n + 1)
+                  setTab('saved')
+                }}
+              />
+            )}
             <Button variant="ghost" size="sm" className="h-7 px-2" onClick={onSaveCurrent}>
               {translate('保存当前')}
             </Button>

@@ -17,15 +17,29 @@ pub fn get_layout_version(
     layout_versions::get_layout_version(&app_handle, &id)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum VersionInput {
+    Legacy(String),
+    Checked {
+        raw: String,
+        source: layout_versions::SaveSource,
+    },
+}
+
 #[tauri::command]
 pub fn save_layout_version(
     app_handle: tauri::AppHandle,
     scope: String,
     kind: String,
     name: Option<String>,
-    payload: String,
+    payload: VersionInput,
 ) -> Result<layout_versions::LayoutVersionMeta, String> {
-    layout_versions::save_layout_version(&app_handle, &scope, &kind, name.as_deref(), &payload)
+    let input = match payload {
+        VersionInput::Legacy(raw) => (raw, None),
+        VersionInput::Checked { raw, source } => (raw, Some(source)),
+    };
+    layout_versions::save_layout_version(&app_handle, &scope, &kind, name.as_deref(), input)
 }
 
 #[tauri::command]
@@ -33,13 +47,23 @@ pub fn rename_layout_version(
     app_handle: tauri::AppHandle,
     id: String,
     name: String,
+    expected: Option<layout_versions::ExpectedVersion>,
 ) -> Result<(), String> {
-    layout_versions::rename_layout_version(&app_handle, &id, &name)
+    layout_versions::mutate_saved(
+        &layout_db::open_db(&app_handle)?,
+        &id,
+        Some(&name),
+        expected,
+    )
 }
 
 #[tauri::command]
-pub fn delete_layout_version(app_handle: tauri::AppHandle, id: String) -> Result<(), String> {
-    layout_versions::delete_layout_version(&app_handle, &id)
+pub fn delete_layout_version(
+    app_handle: tauri::AppHandle,
+    id: String,
+    expected: Option<layout_versions::ExpectedVersion>,
+) -> Result<(), String> {
+    layout_versions::mutate_saved(&layout_db::open_db(&app_handle)?, &id, None, expected)
 }
 
 #[tauri::command]

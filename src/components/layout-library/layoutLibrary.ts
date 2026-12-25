@@ -6,8 +6,7 @@ import {
 } from '../icon-grid/domain/gridGeometry'
 import { canMigratePagedGridCapacity } from '../icon-grid/domain/pagedGridMetrics'
 
-/** 布局库只对分页网格开放；滚动模式的分组结构是另一套，先不混进来。 */
-export type LayoutLibraryScope = 'paged'
+export type LayoutLibraryScope = 'paged' | 'scroll'
 
 /** 底部抽屉展开时的高度（逻辑像素）：顶栏 48 + 卡片区 136 + 上边框 1，翻页指示器按它上移避开。 */
 export const LAYOUT_DRAWER_HEIGHT = 185
@@ -48,6 +47,7 @@ export interface LayoutVersionMeta {
   geometryKey: string | null
   thumbnail: LayoutThumbnail | null
   createdAt: number
+  revision: number
 }
 
 export interface LayoutVersionDetail extends LayoutVersionMeta {
@@ -68,10 +68,41 @@ export const setLayoutHistoryPaused = (paused: boolean) => {
  * 一串连续改动只留最终结果。
  */
 const SNAPSHOT_IDLE_MS = 3000
-let snapshotTimer: ReturnType<typeof setTimeout> | null = null
-let pendingSnapshotPayload: string | null = null
-let lastSnapshotPayload: string | null = null
-let snapshotWrite: Promise<void> = Promise.resolve()
+function historyQueue(scope: LayoutLibraryScope) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending: string | undefined
+  let last: string | undefined
+  let writing = Promise.resolve()
+  function flush() {
+    clearTimeout(timer)
+    const payload = pending
+    pending = undefined
+    if (!payload || payload === last) return writing
+    last = payload
+    writing = writing
+      .catch(() => {})
+      .then(async () => {
+        await saveLayoutVersion({ scope, kind: 'auto', payload })
+      })
+    void writing.catch(error => {
+      if (last === payload) {
+        last = undefined
+        pending ??= payload
+      }
+      console.error('Failed to record layout snapshot:', error)
+    })
+    return writing
+  }
+  return {
+    flush,
+    record(payload: string) {
+      pending = payload
+      clearTimeout(timer)
+      timer = setTimeout(flush, SNAPSHOT_IDLE_MS)
+    },
+  }
+}
+const history = { paged: historyQueue('paged'), scroll: historyQueue('scroll') }
 
 export const listLayoutVersions = (scope: LayoutLibraryScope = 'paged') =>
   invoke<LayoutVersionMeta[]>('list_layout_versions', { scope })
@@ -84,42 +115,31 @@ export const saveLayoutVersion = (options: {
   name?: string | null
   payload: string
   scope?: LayoutLibraryScope
+  source?: { kind: 'current' } | { kind: 'version'; id: string; revision: number }
 }) =>
   invoke<LayoutVersionMeta>('save_layout_version', {
     scope: options.scope ?? 'paged',
     kind: options.kind,
     name: options.name ?? null,
-    payload: options.payload,
+    payload: options.source ? { raw: options.payload, source: options.source } : options.payload,
   })
 
-export const renameLayoutVersion = (id: string, name: string) =>
-  invoke<void>('rename_layout_version', { id, name })
+export type ExpectedVersion = Pick<LayoutVersionMeta, 'scope' | 'revision'>
+const expectation = (v?: ExpectedVersion) => v && { scope: v.scope, revision: v.revision }
+export const renameLayoutVersion = (id: string, name: string, version?: ExpectedVersion) =>
+  invoke<void>('rename_layout_version', { id, name, expected: expectation(version) })
 
-export const deleteLayoutVersion = (id: string) => invoke<void>('delete_layout_version', { id })
+export const deleteLayoutVersion = (id: string, version?: ExpectedVersion) =>
+  invoke<void>('delete_layout_version', { id, expected: expectation(version) })
 
 const flushLayoutSnapshot = () => {
-  if (snapshotTimer !== null) {
-    clearTimeout(snapshotTimer)
-    snapshotTimer = null
-  }
-  const payload = pendingSnapshotPayload
-  pendingSnapshotPayload = null
-  if (!payload || payload === lastSnapshotPayload) return
-  lastSnapshotPayload = payload
-  snapshotWrite = saveLayoutVersion({ kind: 'auto', payload }).then(() => undefined)
-  void snapshotWrite.catch(error => {
-    if (lastSnapshotPayload === payload) {
-      lastSnapshotPayload = null
-      pendingSnapshotPayload ??= payload
-    }
-    console.error('Failed to record layout snapshot:', error)
-  })
+  void history.paged.flush()
+  void history.scroll.flush()
 }
 
 export function flushBackupHistory() {
   if (historyPaused) throw new Error('Layout preview active')
-  flushLayoutSnapshot()
-  return snapshotWrite
+  return Promise.all([history.paged.flush(), history.scroll.flush()]).then(() => undefined)
 }
 
 /**
@@ -129,10 +149,8 @@ export function flushBackupHistory() {
  * 就不写"，一次拖拽产生的多轮写入最终只会留下真正变化的版本。
  */
 export const recordAutoLayoutSnapshot = (payload: string, scope: string) => {
-  if (scope !== 'paged' || historyPaused) return
-  pendingSnapshotPayload = payload
-  if (snapshotTimer !== null) clearTimeout(snapshotTimer)
-  snapshotTimer = setTimeout(flushLayoutSnapshot, SNAPSHOT_IDLE_MS)
+  if ((scope !== 'paged' && scope !== 'scroll') || historyPaused) return
+  history[scope].record(payload)
 }
 
 /** 窗口隐藏前把还没落盘的快照写完，别丢掉最后一次改动。 */

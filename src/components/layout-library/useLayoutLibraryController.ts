@@ -6,22 +6,21 @@ import { useToast } from '@/components/ui/toast'
 import {
   deleteLayoutVersion,
   formatLayoutVersionTime,
-  getLayoutVersion,
-  prepareLayoutPayloadForApply,
+  type LayoutVersionDetail,
   renameLayoutVersion,
   saveLayoutVersion,
   setLayoutHistoryPaused,
   type LayoutVersionMeta,
 } from './layoutLibrary'
 
-/** 命名弹窗的两种来意：存新布局，或给已保存的布局改名。 */
+import { assertCurrent, impactText, readVersion, saveNamed } from './versions'
+import { libraryText as t } from './messages'
 export type LayoutNameDialogState =
   | { mode: 'create' }
-  | { mode: 'rename'; id: string; initialName: string }
+  | { mode: 'rename'; version: LayoutVersionMeta; initialName: string }
 
 interface UseLayoutLibraryControllerOptions {
   currentGeometryKey: string
-  /** 布局库只认分页网格，滚动模式下直接挡住入口。 */
   gridViewMode: 'paged' | 'scroll'
   fetchIcons: () => Promise<void>
   bumpLayoutToken: () => void
@@ -46,16 +45,26 @@ export function useLayoutLibraryController({
   const [nameDialog, setNameDialog] = useState<LayoutNameDialogState | null>(null)
   const baselineRef = useRef<string | null>(null)
   const [previewLayout, setPreviewLayout] = useState<PersistedLayout>()
+  const selected = useRef<{
+    detail: LayoutVersionDetail
+    layout: PersistedLayout
+    geometry: string
+  } | null>(null)
   const editedLayout = useRef<PersistedLayout | null>(null)
   const generation = useRef(0)
   const applying = useRef(false)
-  const editPreview = useCallback((layout: PersistedLayout) => {
-    editedLayout.current = layout
-  }, [])
+  const editPreview = useCallback(
+    (layout: PersistedLayout) => {
+      if (selected.current?.detail.id === previewId && !applying.current)
+        editedLayout.current = layout
+    },
+    [previewId]
+  )
   const clearPreview = useCallback(() => {
     generation.current++
     setPreviewId(null)
     setPreviewLayout(undefined)
+    selected.current = null
     editedLayout.current = null
   }, [])
 
@@ -70,55 +79,43 @@ export function useLayoutLibraryController({
     [toast]
   )
 
-  const canEnter = useCallback(() => {
-    if (gridViewMode !== 'paged') {
-      toast.info(translate('布局库只支持分页网格。'), {
-        key: 'layout-library',
-        title: translate('布局'),
-      })
-      return false
-    }
-    return true
-  }, [gridViewMode, toast])
-
   const openLibrary = useCallback(async () => {
-    if (!canEnter()) return
+    if (applying.current) return
     onBeforeOpen()
     clearPreview()
-    setLayoutHistoryPaused(true)
+    const token = generation.current
     try {
-      const { readLayoutPayload } = await import('@/components/icon-grid/services/layoutStore')
-      baselineRef.current = await readLayoutPayload('paged')
+      const { readLayoutPayload, parsePersistedLayoutStrict } =
+        await import('@/components/icon-grid/services/layoutStore')
+      const raw = await readLayoutPayload(gridViewMode)
+      if (generation.current !== token) return
+      if (raw !== null) parsePersistedLayoutStrict(raw, gridViewMode)
+      baselineRef.current = raw
+      setLayoutHistoryPaused(true)
+      setIsOpen(true)
     } catch (error) {
-      console.error('Failed to capture the current layout:', error)
-      baselineRef.current = null
+      reportError(translate('加载布局失败，请重试。'), error)
     }
-    setIsOpen(true)
-  }, [canEnter, clearPreview, onBeforeOpen])
+  }, [gridViewMode, clearPreview, onBeforeOpen, reportError])
 
   const previewVersion = useCallback(
     async (version: LayoutVersionMeta) => {
       if (applying.current) return
       const token = ++generation.current
-      if (version.id === previewId) return
       try {
-        const detail = await getLayoutVersion(version.id)
-        if (!detail) throw new Error(translate('布局已不存在'))
-        const { parsePersistedLayoutStrict } =
-          await import('@/components/icon-grid/services/layoutStore')
+        const { detail, layout } = await readVersion(gridViewMode, version)
         if (token !== generation.current) return
-        const layout = parsePersistedLayoutStrict(
-          prepareLayoutPayloadForApply(detail.payload, currentGeometryKey),
-          'paged'
-        )
-        editedLayout.current = layout
+        selected.current = { detail, layout, geometry: currentGeometryKey }
+        // Both grid implementations hydrate the catalog, migrate capacity and return the
+        // measured result through editPreview. Never persist the unhydrated source.
+        editedLayout.current = null
         setPreviewLayout(layout)
         setPreviewId(version.id)
       } catch (error) {
         if (token === generation.current) reportError(translate('预览布局失败'), error)
       }
     },
-    [currentGeometryKey, previewId, reportError]
+    [currentGeometryKey, gridViewMode, reportError]
   )
 
   const finish = useCallback(() => {
@@ -128,17 +125,46 @@ export function useLayoutLibraryController({
     setLayoutHistoryPaused(false)
   }, [clearPreview])
 
+  useEffect(
+    () => () => {
+      // Invalidate pending reads before a different grid can reuse this controller.
+      finish()
+      setNameDialog(null)
+    },
+    [finish, gridViewMode]
+  )
+
   const applyPreview = useCallback(async () => {
     const baseline = baselineRef.current
     const layout = editedLayout.current
-    if (!layout || applying.current || document.querySelector('[data-icon-dragging="true"]')) return
+    const source = selected.current
+    if (!source || applying.current || document.querySelector('[data-icon-dragging="true"]')) return
     applying.current = true
     generation.current++
     try {
-      const { writePersistedLayout, parsePersistedLayoutStrict } =
+      const { writePersistedLayout, parsePersistedLayoutStrict, readLayoutPayload } =
         await import('@/components/icon-grid/services/layoutStore')
-      const revision = baseline ? parsePersistedLayoutStrict(baseline, 'paged').revision : 0
-      await writePersistedLayout(layout, 'paged', revision ?? 0)
+      assertCurrent(
+        layout && source.geometry === currentGeometryKey && source.detail.scope === gridViewMode
+      )
+      const original = baseline ? parsePersistedLayoutStrict(baseline, gridViewMode) : null
+      const impact = impactText(source.layout, original, layout)
+      if (!window.confirm(`${impact}\n\n${t('应用此预览？只更新当前模式，另一模式不变。')}`)) return
+      const fresh = await readVersion(gridViewMode, source.detail)
+      assertCurrent(
+        source.detail.payload === fresh.detail.payload &&
+          (await readLayoutPayload(gridViewMode)) === baseline &&
+          source === selected.current
+      )
+      if (baseline)
+        await saveLayoutVersion({
+          scope: gridViewMode,
+          kind: 'auto',
+          name: translate('应用前'),
+          payload: baseline,
+        })
+      assertCurrent(source === selected.current)
+      await writePersistedLayout(layout, gridViewMode, original?.revision ?? 0)
       finish()
       bumpLayoutToken()
       void fetchIcons().catch(error => console.error('Failed to refresh icons:', error))
@@ -149,17 +175,8 @@ export function useLayoutLibraryController({
       applying.current = false
     }
 
-    // 应用前补一条快照：误点应用还能从历史里找回应用前的样子。
-    if (baseline) {
-      try {
-        await saveLayoutVersion({ kind: 'auto', name: translate('应用前'), payload: baseline })
-        setRefreshToken(current => current + 1)
-      } catch (error) {
-        console.error('Failed to snapshot the layout before applying:', error)
-      }
-    }
     toast.success(translate('已应用布局。'), { key: 'layout-library', title: translate('布局') })
-  }, [bumpLayoutToken, fetchIcons, finish, reportError, toast])
+  }, [bumpLayoutToken, fetchIcons, finish, reportError, toast, gridViewMode, currentGeometryKey])
 
   const cancelPreview = useCallback(() => {
     if (!applying.current) finish()
@@ -196,10 +213,7 @@ export function useLayoutLibraryController({
   const saveCurrent = useCallback(
     async (name: string) => {
       try {
-        const { readLayoutPayload } = await import('@/components/icon-grid/services/layoutStore')
-        const payload = await readLayoutPayload('paged')
-        if (!payload) throw new Error(translate('当前布局为空'))
-        await saveLayoutVersion({ kind: 'saved', name, payload })
+        await saveNamed(gridViewMode, name)
         setRefreshToken(current => current + 1)
         setNameDialog(null)
         toast.success(translate('已保存布局「{name}」。', { name }), {
@@ -210,13 +224,14 @@ export function useLayoutLibraryController({
         reportError(translate('保存布局失败'), error)
       }
     },
-    [reportError, toast]
+    [reportError, toast, gridViewMode]
   )
 
   const renameVersion = useCallback(
-    async (id: string, name: string) => {
+    async (version: LayoutVersionMeta, name: string) => {
       try {
-        await renameLayoutVersion(id, name)
+        await renameLayoutVersion(version.id, name, version)
+        if (selected.current?.detail.id === version.id) clearPreview()
         setRefreshToken(current => current + 1)
         setNameDialog(null)
         toast.success(translate('已重命名为「{name}」。', { name }), {
@@ -227,14 +242,14 @@ export function useLayoutLibraryController({
         reportError(translate('重命名失败'), error)
       }
     },
-    [reportError, toast]
+    [reportError, toast, clearPreview]
   )
 
   /** 弹窗确认：按打开时的来意分流到「存新布局」或「改名」。 */
   const submitName = useCallback(
     async (name: string) => {
       if (!nameDialog) return
-      if (nameDialog.mode === 'rename') await renameVersion(nameDialog.id, name)
+      if (nameDialog.mode === 'rename') await renameVersion(nameDialog.version, name)
       else await saveCurrent(name)
     },
     [nameDialog, renameVersion, saveCurrent]
@@ -245,7 +260,7 @@ export function useLayoutLibraryController({
       const label = version.name?.trim() || formatLayoutVersionTime(version.createdAt)
       if (!window.confirm(translate('确定删除布局「{name}」吗？', { name: label }))) return
       try {
-        await deleteLayoutVersion(version.id)
+        await deleteLayoutVersion(version.id, version)
         if (version.id === previewId) clearPreview()
         setRefreshToken(current => current + 1)
         toast.success(translate('已删除布局「{name}」。', { name: label }), {
@@ -260,19 +275,11 @@ export function useLayoutLibraryController({
   )
 
   const openNameDialog = useCallback(() => {
-    // 滚动模式的布局没法存成"分页布局"，这里直接挡掉，免得存出个对不上的东西。
-    if (gridViewMode !== 'paged') {
-      toast.info(translate('布局库只支持分页网格。'), {
-        key: 'layout-library',
-        title: translate('布局'),
-      })
-      return
-    }
     setNameDialog({ mode: 'create' })
-  }, [gridViewMode, toast])
+  }, [])
 
   const openRenameDialog = useCallback((version: LayoutVersionMeta) => {
-    setNameDialog({ mode: 'rename', id: version.id, initialName: version.name?.trim() ?? '' })
+    setNameDialog({ mode: 'rename', version, initialName: version.name?.trim() ?? '' })
   }, [])
 
   return {
