@@ -10,11 +10,56 @@ fn parse(data: &[u8]) -> Result<(&str, Value), String> {
         .ok_or("Invalid command")?;
     if !matches!(
         action,
-        "list" | "get" | "preview" | "validate" | "apply" | "restore"
+        "list"
+            | "get"
+            | "preview"
+            | "validate"
+            | "apply"
+            | "restore"
+            | "capabilities"
+            | "call"
+            | "result"
+            | "revoke"
     ) {
         return Err("Unsupported CLI command".into());
     }
-    let input = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let input: Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let fields = input.as_object().ok_or("Expected a JSON object")?;
+    let allowed: &[&str] = match action {
+        "list" | "capabilities" => &["cursor", "limit"],
+        "validate" | "preview" => &["version", "groups"],
+        "get" => &[],
+        "call" => &[
+            "apiVersion",
+            "action",
+            "id",
+            "version",
+            "args",
+            "planId",
+            "revision",
+            "query",
+            "cursor",
+            "limit",
+        ],
+        _ => &["planId"],
+    };
+    if fields.keys().any(|key| !allowed.contains(&key.as_str())) {
+        return Err("Unexpected request field".into());
+    }
+    if matches!(action, "apply" | "restore" | "result" | "revoke") {
+        let id = input["planId"].as_str().ok_or("Missing planId")?;
+        if id.len() != 36 || uuid::Uuid::parse_str(id).is_err() {
+            return Err("Invalid planId".into());
+        }
+    }
+    for (field, min, max) in [("cursor", 0, u32::MAX as u64), ("limit", 1, 200)] {
+        if fields
+            .get(field)
+            .is_some_and(|v| !v.as_u64().is_some_and(|n| (min..=max).contains(&n)))
+        {
+            return Err(format!("Invalid {field}"));
+        }
+    }
     Ok((action, input))
 }
 
@@ -31,16 +76,31 @@ async fn receive(client: &mut NamedPipeServer) -> io::Result<Vec<u8>> {
 async fn handle(app: tauri::AppHandle, mut client: NamedPipeServer) -> io::Result<()> {
     let data = receive(&mut client).await?;
     let result = match parse(&data) {
-        Ok((action, input)) => crate::layout_bridge::dispatch(&app, action, input).await,
-        Err(error) => Err(error),
+        Ok((command, input)) => {
+            let path = super::install::executable(&app.package_info().name)?;
+            if let Some(caller) = super::identity::caller(&client, &path) {
+                crate::layout_bridge::dispatch(
+                    &app,
+                    "cli",
+                    serde_json::json!({"caller":caller,"command":command,"input":input}),
+                )
+                .await
+            } else {
+                Err("denied".into())
+            }
+        }
+        Err(_) => Err("invalid".into()),
     };
     respond(client, result).await
 }
 
 async fn respond(mut client: NamedPipeServer, result: super::Reply) -> io::Result<()> {
     let (status, text) = match result {
-        Ok(output) => (1, output.to_string()),
-        Err(error) => (0, error),
+        Ok(mut output) => {
+            output["apiVersion"] = Value::from(super::catalog::API_VERSION);
+            (1, output.to_string())
+        }
+        Err(error) => (0, super::catalog::failure(&error).to_string()),
     };
     client.write_u32_le((text.len() + 1) as u32).await?;
     client.write_u8(status).await?;
@@ -83,6 +143,10 @@ mod tests {
         assert!(parse(b"commit\n{}").is_err());
         assert!(parse(b"snapshot\n{}").is_err());
         assert!(parse(b"preview\ninvalid").is_err());
+        assert!(parse(b"preview\n{\"approval\":true}").is_err());
+        assert!(parse(b"result\n{}").is_err());
+        assert!(parse(b"capabilities\n{\"limit\":201}").is_err());
+        assert!(parse(b"revoke\n{\"planId\":\"bad\"}").is_err());
         let (action, input) = parse(b"list\n{\"limit\": 20}").unwrap();
         assert_eq!(action, "list");
         assert_eq!(input["limit"], 20);
@@ -136,13 +200,13 @@ mod tests {
                     .stdin
                     .take()
                     .unwrap()
-                    .write_all("{\"folder_name\":\"工具\"}".as_bytes())
+                    .write_all("{\"groups\":[{\"folder_name\":\"工具\"}]}".as_bytes())
                     .unwrap();
                 pipe.connect().await.unwrap();
                 let request = receive(&mut pipe).await.unwrap();
                 let (action, input) = parse(&request).unwrap();
                 assert_eq!(action, "preview");
-                assert_eq!(input["folder_name"], "工具");
+                assert_eq!(input["groups"][0]["folder_name"], "工具");
                 let result = if success {
                     Ok(input)
                 } else {
@@ -160,10 +224,13 @@ mod tests {
             assert_eq!(output.status.success(), success);
             if success {
                 let json: Value = serde_json::from_slice(&output.stdout).unwrap();
-                assert_eq!(json["folder_name"], "工具");
+                assert_eq!(json["groups"][0]["folder_name"], "工具");
+                assert_eq!(json["apiVersion"], 1);
             } else {
                 assert!(output.stdout.is_empty());
-                assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), "过期");
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "unavailable");
+                assert_eq!(error["status"], "verify");
             }
         }
         std::fs::remove_file(discovery).unwrap();

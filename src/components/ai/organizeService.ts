@@ -1,4 +1,8 @@
 import { applyAiGroupsToLayout, buildAiIconInputs, type AiGroup } from '../../lib/aiOrganize'
+import { cliPlan } from './plans/cli'
+import { safeLabel, visible } from './cli/public'
+import { ensure } from './plans/journal'
+import type { CliLease } from './plans/legacy'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import type { DesktopIcon, LaunchpadGridViewMode } from '../../types'
 import {
@@ -34,6 +38,8 @@ export interface LayoutRequest {
     | 'validate'
     | 'apply'
     | 'restore'
+    | 'result'
+    | 'revoke'
     | 'snapshot'
     | 'showPreview'
     | 'previewStatus'
@@ -66,7 +72,8 @@ export interface LaunchpadPreview {
   icons: DesktopIcon[]
 }
 
-interface Environment {
+export interface Environment {
+  lease?: CliLease
   current: () => {
     launchpadGridViewMode: LaunchpadGridViewMode
     dockEnabled?: boolean
@@ -328,9 +335,14 @@ async function commitVisiblePreview(state: State, id: string) {
 
 export async function organize({ action, input }: LayoutRequest, environment: Environment) {
   if (!input || typeof input !== 'object') throw new Error('Expected a JSON object')
+  if (action === 'result' || action === 'revoke') return cliPlan(action, input.planId ?? '',environment.lease?.callerId)
   const state = await readState(environment)
   const { snapshot, layout } = state
-  if (action === 'list') return listIcons(snapshot, input.cursor, input.limit)
+  const publicIcons = snapshot.icons.filter((icon,index) => visible(state.icons[index]) && safeLabel(icon.key)===icon.key).map(({key,name,item_type})=>({key,name:safeLabel(name),item_type:safeLabel(item_type)}))
+  if (action === 'list') {
+    const page = listIcons({...snapshot,icons:publicIcons.map(i=>({...i,target_leaf:''}))}, input.cursor, input.limit)
+    return {...page,icons:page.icons.map(({key,name,item_type})=>({key,name,item_type}))}
+  }
   if (action === 'snapshot') {
     const live = input.previewId ? environment.currentPreview(input.previewId) : null
     if (live) requireVersion(snapshot, live.version)
@@ -360,19 +372,11 @@ export async function organize({ action, input }: LayoutRequest, environment: En
     }
   }
   if (action === 'get') {
-    return {
-      ...snapshot,
-      folders: state.items
-        .filter(item => item.kind === 'folder')
-        .map(item => ({
-          id: item.id,
-          name: item.name,
-          size: item.size,
-          keys: item.children.map(child => child.key),
-        })),
-      slots: layout?.slots,
-      grids: layout?.scrollGroups,
-    }
+    const allowed = new Set(publicIcons.map(i=>i.key))
+    const folders = state.items.filter(item => item.kind === 'folder').filter(item=>safeLabel(item.id)===item.id && item.children.every(c=>allowed.has(c.key))).map(item=>({id:item.id,name:safeLabel(item.name),size:item.size,keys:item.children.map(c=>c.key)}))
+    folders.forEach(f=>allowed.add(`folder:${f.id}`))
+    const project = (id:string|null)=>id && allowed.has(id) ? id : null
+    return { version: snapshot.version, scope: snapshot.scope, icons: publicIcons, folders, dock: snapshot.dock.map(project), slots: layout?.slots?.map(project), grids: layout?.scrollGroups?.filter(g => safeLabel(g.id) === g.id).map(g => ({ id: g.id, name: safeLabel(g.name), itemIds: g.itemIds.filter(id => allowed.has(id)) })) }
   }
   if (action === 'apply' || action === 'restore') {
     const id = input.planId ?? ''
@@ -380,7 +384,8 @@ export async function organize({ action, input }: LayoutRequest, environment: En
       { planId: id, revision: 1 },
       'cli',
       action === 'restore',
-      async () => (await readState(environment)).snapshot
+      async () => (await readState(environment)).snapshot,
+      undefined, environment.lease
     )
     environment.refresh()
     return { ok: true, action, planId: id }
@@ -428,11 +433,20 @@ export async function organize({ action, input }: LayoutRequest, environment: En
     return { ok: true }
   }
   if (action !== 'preview' && action !== 'validate') throw new Error('Unsupported action')
+  const publicKeys = new Set(publicIcons.map(icon => icon.key))
+  ensure(
+    groups.every(
+      group =>
+        safeLabel(group.folder_name) === group.folder_name &&
+        group.icon_keys.every(key => publicKeys.has(key))
+    ),
+    'protected'
+  )
   const planId =
     action === 'preview'
-      ? (await adoptLayout(snapshot, layout, buildPreview(state, groups, []).layout, 'cli'))?.planId
+      ? (await adoptLayout(snapshot, layout, buildPreview(state, groups, []).layout, 'cli',undefined,environment.lease))?.planId
       : undefined
-  const names = new Map(snapshot.icons.map(icon => [icon.key, icon.name]))
+  const names = new Map(publicIcons.map(icon => [icon.key, icon.name]))
   return {
     ok: true,
     planId,

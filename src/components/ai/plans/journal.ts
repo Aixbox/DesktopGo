@@ -12,6 +12,7 @@ import { refuse } from '../contracts/index'
 export interface PlanRecord {
   plan: ChangePlan
   backupRequired?: true
+  cliPolicyRevision?: number
   preview?: LayoutDraft
   /** Preserve drag history while a layout dependency is unchecked. Never executable. */
   suspended?: LayoutDraft
