@@ -69,6 +69,7 @@ export interface EditableAiGroup {
 }
 
 export interface QueuedAiPrompt {
+  scope?: import('./conversation/scope').Selection
   id: string
   prompt: string
   label?: string

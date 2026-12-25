@@ -5,6 +5,7 @@ import type { AiOrganizeSession } from '../../lib/aiOrganizeSessions'
 import type { AiConfig } from '../../lib/aiConfigStore'
 import { resolveModelProfile } from '../../lib/aiModelProfile'
 import { Button } from '../ui/button'
+import { confirmUnchanged } from './conversation/confirm'
 import { agentMemory, type AgentMemory } from './agentMemory'
 import {
   AUTO_COMPACT_RATIO,
@@ -27,6 +28,14 @@ function MemoryEditor({ busy }: { busy: boolean }) {
   const [rules, setRules] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const version = useRef(0)
+  const writing = useRef(false)
+  useEffect(
+    () => () => {
+      version.current++
+    },
+    [busy, memory, rules]
+  )
   useEffect(() => {
     let disposed = false
     void agentMemory()
@@ -43,20 +52,31 @@ function MemoryEditor({ busy }: { busy: boolean }) {
     }
   }, [])
   const save = async (action: 'rules' | 'forget' | 'clear', value = '') => {
-    if (
-      action === 'clear' &&
-      !window.confirm(translate('清空所有偏好规则和整理记忆？不会删除聊天记录。'))
-    )
-      return
+    if (busy || writing.current || !memory) return
+    writing.current = true
+    const expected = version.current
+    const current = () => version.current === expected
     setSaving(true)
     setError('')
     try {
+      if (
+        action === 'clear' &&
+        (!(await confirmUnchanged(
+          translate('清空旧整理规则、记录和撤销凭据？不会删除聊天或结构化保护。'),
+          memory,
+          () => agentMemory(),
+          current
+        )) ||
+          !current())
+      )
+        return
       const data = await agentMemory(action, value)
       setMemory(data)
       if (action !== 'forget') setRules(data.rules.join('\n'))
     } catch (e) {
       setError(String(e))
     } finally {
+      writing.current = false
       setSaving(false)
     }
   }
@@ -283,11 +303,21 @@ export function AiInspector(props: InspectorProps & { config: AiConfig | null; b
               </button>
             </div>
             {inspector === 'memory' ? (
-              <MemoryEditor busy={busy} />
+              <MemoryEditor key={session?.id} busy={busy} />
             ) : (
               <div className="space-y-4">
                 <SessionContext display={display} model={model} />
                 <UsageDetails session={session} usage={usage} />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!session}
+                  onClick={() => {
+                    if (onLocalCommand('/usage settings')) close()
+                  }}
+                >
+                  {translate('查看本会话用量')}
+                </Button>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     disabled={busy}

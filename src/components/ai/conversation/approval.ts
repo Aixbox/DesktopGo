@@ -1,0 +1,175 @@
+import {
+  checkScope,
+  refuse,
+  success,
+  type Authority,
+  type ChangePlan,
+  type ConfirmationScope,
+  type OperationContext,
+  type PlanDiff,
+  type SettingDiff,
+} from '../contracts/index'
+import { createPlanEffectAuthority } from '../effects/authority'
+import { createSettingsEffects, type EffectsPort } from '../effects/index'
+import { descriptions } from '../groups/index'
+import { createPlanCoordinator, type JournalStorage, type PlanHost } from '../plans/index'
+import { equal } from '../plans/layout'
+import { operation, targets } from '../plans/planning'
+import { checkPreferenceWrite } from '../preferences/index'
+import { describeSetting } from '../settings/index'
+import { callerId, impact } from './scope'
+
+export const selected = (plan: ChangePlan) =>
+  plan.diffs.filter(d => plan.selectedDiffIds.includes(d.id))
+export const settingsOf = (plan: ChangePlan) =>
+  selected(plan).filter((d): d is SettingDiff => d.kind === 'setting')
+export const requiresSeparate = (d: PlanDiff) => d.risk === 'L3' || d.risk === 'L4'
+export function scopeAuthority(
+  current: () => OperationContext | undefined,
+  expiresAt: number
+): Authority {
+  return {
+    now: Date.now,
+    current({ context, signal, capability, targetIds }) {
+      const live = current()
+      if (!live || signal.aborted || live.callerId !== callerId || !equal(live, context))
+        return refuse('denied')
+      if (Date.now() >= expiresAt) return refuse('expired')
+      const result = checkScope(live.scope, capability.id, targetIds)
+      return result.ok
+        ? success({ callerId, version: live.authorizationVersion, scope: live.scope, expiresAt })
+        : result
+    },
+    consume: () => refuse('confirmation-required'),
+  }
+}
+// Created only from an explicit final gesture in the trusted card. Approval is
+// single-use, bound to the displayed values, not just an ID echoed by a caller.
+export async function approve(input: {
+  plan: ChangePlan
+  direction: 'submit' | 'undo'
+  separate: readonly ConfirmationScope[]
+  current: () => OperationContext | undefined
+  port: EffectsPort
+  storage?: JournalStorage
+  signal: AbortSignal
+  checkPolicy?: typeof checkPreferenceWrite
+  verify: () => Promise<boolean>
+}) {
+  const {
+    direction,
+    current,
+    port,
+    storage,
+    signal,
+    verify,
+    checkPolicy = checkPreferenceWrite,
+  } = input
+  const plan = structuredClone(input.plan),
+    callId = crypto.randomUUID(),
+    context = plan.context
+  const approvals = plan.confirmations.filter(
+    scope => scope.risk === 'L2' || input.separate.some(a => equal(a, scope))
+  )
+  if (approvals.length !== selected(plan).length || selected(plan).some(d => d.risk === 'L4'))
+    return refuse('confirmation-required')
+  const authority = scopeAuthority(current, Date.now() + 60000)
+  const consumed = new Set<string>()
+  authority.consume = check => {
+    const args = check.args as { direction: string; diff: PlanDiff }
+    const d = args.diff
+    if (
+      check.callId !== callId ||
+      args.direction !== direction ||
+      !authority.current(check).ok ||
+      consumed.has(d.id) ||
+      !selected(plan).some(item => equal(item, d)) ||
+      !approvals.some(scope => scope.diffIds[0] === d.id && equal(check.confirmation, scope))
+    )
+      return refuse('denied')
+    consumed.add(d.id)
+    return success(null)
+  }
+  const bridge = createPlanEffectAuthority(authority)
+  let effects: ReturnType<typeof createSettingsEffects> | undefined
+  const policy = () =>
+    checkPolicy(
+      Number(context.baseline.split(':')[0]),
+      selected(plan).flatMap(d => targets(d).map(id => impact(id, d.kind === 'setting')))
+    )
+  const guardedPort: EffectsPort = {
+    read: port.read,
+    async write(changes, guard, restoring) {
+      if (!(await policy()).ok) throw new Error('protected')
+      guard()
+      await port.write(changes, guard, restoring)
+    },
+  }
+  let verified = false
+  const host: PlanHost = {
+    authority: bridge.authority,
+    async resolve(row, d, action) {
+      if (
+        action !== direction ||
+        !equal(row.plan, plan) ||
+        row.settingsVersion?.baseline !== context.baseline
+      )
+        return refuse('conflict')
+      if (!verified) {
+        if (!(await verify())) return refuse('conflict')
+        verified = true
+      }
+      const live = await policy()
+      if (!live.ok) return live
+      if (d.kind === 'setting') {
+        const info = describeSetting(d.key)
+        if (info.risk !== d.risk || info.preview !== d.preview || info.preview === 'none')
+          return refuse('denied')
+        effects ??= createSettingsEffects(
+          guardedPort,
+          bridge.effects,
+          settingsOf(plan),
+          row.receipts
+        )
+        const check = await effects.check(d, direction)
+        if (!check.ok) return check
+      } else if (
+        !row.layoutIds.includes(d.id) ||
+        !row.preview ||
+        !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId) ||
+        d.risk !== 'L2' ||
+        d.capabilityVersion !== 1 ||
+        d.recovery !== 'undo'
+      )
+        return refuse('denied')
+      return success({
+        capability: {
+          id: operation(d),
+          risk: d.risk,
+          version: 1,
+          description: operation(d),
+          dependencies: [],
+          objectTypes: [d.kind],
+          aliases: [],
+          previewable: d.preview === 'live',
+          recoverable: true,
+        },
+        targetIds: targets(d),
+      })
+    },
+    settings: {
+      async apply(diffs, request) {
+        return effects ? effects.executor.apply(diffs, request) : refuse('unavailable')
+      },
+      async compensate(ref, request) {
+        return effects ? effects.executor.compensate(ref, request) : refuse('unavailable')
+      },
+    },
+  }
+  return createPlanCoordinator(host, { storage }).confirm(
+    plan,
+    { context, signal, confirmation: null, callId },
+    approvals,
+    direction
+  )
+}

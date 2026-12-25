@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { invoke } from '@tauri-apps/api/core'
 import { translate } from '@/lib/i18n'
 import { useToast } from '../ui/toast'
+import { mountAssistantConsumers } from './conversation/consumers'
 import {
   activeContainer,
   captureEntry,
@@ -17,6 +18,11 @@ export function useLaunchpadAssistant(
   close: () => void,
   preview: boolean
 ) {
+  const livePreview = useRef(preview)
+  useEffect(() => {
+    livePreview.current = preview
+  }, [preview])
+  useEffect(() => mountAssistantConsumers(() => livePreview.current), [])
   const open = useOpenWithEntry()
   const enter = useCallback(
     (target?: EntryTarget) => {
