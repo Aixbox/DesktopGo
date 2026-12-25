@@ -53,6 +53,93 @@ pub(super) fn strict_snapshot(path: &Path) -> Result<IconSnapshot, String> {
     Ok(snapshot)
 }
 
+// A6 never receives a hidden row, even for a local-only search. This is a pure
+// snapshot read: no migration, shell resolution, icon cache or filesystem walk.
+fn search_visibility<T>(
+    path: &Path,
+    run: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
+) -> Result<T, String> {
+    let _lock = lock_icon_library().map_err(|_| "unavailable")?;
+    let snapshot = strict_snapshot(path).map_err(|_| "unavailable")?;
+    let mut blocked = HashSet::new();
+    for row in snapshot.icons.iter().filter(|row| row.hidden) {
+        if row.path.is_empty() && row.target_path.is_empty() {
+            return Err("unavailable".into());
+        }
+        for raw in [
+            &row.path,
+            &row.target_path,
+            &row.drag_out_source,
+            &row.custom_icon_path,
+        ] {
+            if raw.is_empty()
+                || raw.starts_with("https://")
+                || raw.starts_with("http://")
+                || raw.starts_with("shell:")
+            {
+                continue;
+            }
+            let normalized = raw.replace('/', "\\").to_uppercase();
+            let value = normalized.strip_prefix(r"\\?\").unwrap_or(&normalized);
+            let p = Path::new(value);
+            if !p.is_absolute() || value.split('\\').any(|part| part.ends_with([' ', '.'])) {
+                return Err("unavailable".into());
+            }
+            blocked.insert(p.to_owned());
+        }
+    }
+    run(&|candidate| {
+        !Path::new(&candidate.to_uppercase())
+            .ancestors()
+            .any(|p| blocked.contains(p))
+    })
+}
+
+pub(crate) fn with_search_visibility<T>(
+    app: &tauri::AppHandle,
+    run: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
+) -> Result<T, String> {
+    search_visibility(
+        &managed_base(app).join(IconSource::Library.snapshot_file_name()),
+        run,
+    )
+}
+
+#[test]
+fn assistant_search_visibility_rechecks_hidden_roots_before_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("library.json");
+    let mut snapshot: IconSnapshot = serde_json::from_value(serde_json::json!({"version": ICON_SNAPSHOT_VERSION,"icons":[{
+        "id":"a","key":"a","name":"a","display_order":1,"path":"C:/Private","target_path":"D:/Real.exe","drag_out_source":"C:/Source.lnk","item_type":"folder"
+    }]})).unwrap();
+    let mut opened = vec![];
+    let mut open = |s: &str| {
+        search_visibility(&path, |allowed| {
+            if allowed(s) {
+                opened.push(s.to_owned());
+                Ok(())
+            } else {
+                Err("denied".into())
+            }
+        })
+    };
+    assert!(open(r"C:\Private").is_err());
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    open(r"C:\Private").unwrap();
+    snapshot.icons[0].hidden = true;
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    for p in [
+        r"C:\Private",
+        r"c:\private\a.exe",
+        r"D:\REAL.exe",
+        r"C:\Source.lnk",
+    ] {
+        assert!(open(p).is_err());
+    }
+    open(r"C:\Private2\a.exe").unwrap();
+    assert_eq!(opened.len(), 2);
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "purpose", rename_all = "camelCase", deny_unknown_fields)]
 enum ManagedRead {
