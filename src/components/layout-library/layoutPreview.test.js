@@ -37,6 +37,7 @@ test('library preview keeps edits local, discards cancelled and late versions, a
       useRef: current => (state[cursor++] ??= { current }),
       useCallback: fn => fn,
       useEffect() {},
+      useLayoutEffect() {},
     },
     '@/lib/i18n': { translate: text => text },
     '@/components/ui/toast': { useToast: () => ({ success() {}, error: assert.fail }) },
@@ -72,6 +73,7 @@ test('library preview keeps edits local, discards cancelled and late versions, a
   )
   runInNewContext(code.outputText, {
     exports,
+    structuredClone,
     require: name => modules[name],
     document: { querySelector: () => null },
     window: {
