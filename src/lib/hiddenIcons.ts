@@ -185,10 +185,21 @@ export function createHiddenAccess(ipc: typeof invoke) {
       const items = await ipc<IconManagerItem[]>('get_icon_manager_items', { iconSize, access })
       return items.filter(item => item.hidden === Boolean(access))
     },
-    mutate(type: 'hide' | 'unhide' | 'delete', targets: IconMutationTarget[], access?: string) {
+    mutate(
+      type: 'hide' | 'unhide' | 'delete',
+      targets: IconMutationTarget[],
+      access?: string,
+      source?: 'confirmed-single'
+    ) {
       if (type === 'hide') return hide(targets)
       if (type === 'unhide' && !access) return undoHide(targets)
-      return ipc<number>(type === 'unhide' ? 'unhide_icons' : 'delete_icons', { targets, access })
+      if (type === 'delete') {
+        if (access !== state.access) return Promise.resolve(null)
+        // Only the separate single-item dialog can explicitly confirm recycling.
+        const preserveSourceFiles = source !== 'confirmed-single' || targets.length !== 1
+        return ipc<number>('delete_icons', { targets, access, preserveSourceFiles })
+      }
+      return ipc<number>('unhide_icons', { targets, access })
     },
   }
 }

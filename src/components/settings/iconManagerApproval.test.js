@@ -1,0 +1,260 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
+import { hiddenIcons } from '../../lib/hiddenIcons.ts'
+import { setLayoutHistoryPaused } from '../layout-library/layoutLibrary.ts'
+import {
+  calculateLayoutChecksum,
+  LAYOUT_KEY,
+  SCROLL_LAYOUT_KEY,
+} from '../icon-grid/services/layoutStore.ts'
+import {
+  createManagerApproval,
+  checkLibrary,
+  checkInvalidScan,
+  loadManagerView,
+  readResetBaseline,
+  resetApprovedLayouts,
+} from './iconManagerApproval.ts'
+
+const tick = () => new Promise(resolve => setImmediate(resolve))
+const targets = [{ id: 'a' }]
+const row = { id: 'a', name: 'Private name', hidden: true, path: 'not-for-prompt' }
+const invalid = {
+  id: 'a',
+  name: 'A',
+  path: 'fixture',
+  target_path: 'missing',
+  reason: 'target_missing',
+  hidden: false,
+}
+function payload(revision, key = 'a') {
+  const layout = { items: [{ type: 'icon', key }], slots: [key], dockKeys: [], revision }
+  return JSON.stringify({ version: 10, ...layout, checksum: calculateLayoutChecksum(layout) })
+}
+function setup(t) {
+  const prompt = Promise.withResolvers()
+  const state = {
+    now: 0,
+    visible: true,
+    focused: true,
+    version: 'a'.repeat(64),
+    asked: [],
+    writes: [],
+    invalid: [invalid],
+    private: [row],
+    layouts: new Map([
+      [LAYOUT_KEY, payload(3)],
+      [SCROLL_LAYOUT_KEY, payload(6)],
+    ]),
+  }
+  globalThis.window = {}
+  setLayoutHistoryPaused(true)
+  mockIPC(async (cmd, args) => {
+    switch (cmd) {
+      case 'hidden_password_configured':
+        return true
+      case 'unlock_hidden_icons':
+        return 'fixture-grant'
+      case 'lock_hidden_icons':
+        return
+      case 'get_icons':
+        assert.deepEqual(args.managedVersions, { purpose: 'baseline' })
+        return { managed_versions: { '': state.version } }
+      case 'get_icon_manager_items':
+        if (args.access && state.revoked) throw Error('hidden_icons_locked')
+        return structuredClone(args.access ? state.private : [invalid])
+      case 'scan_invalid_icons':
+        return structuredClone(state.invalid)
+      case 'get_layout_payload':
+        return state.layouts.get(args.key) ?? null
+      case 'set_layout_payload':
+        state.writes.push(args)
+        return
+      case 'delete_icons':
+        state.writes.push(args)
+        return args.targets.length
+      default:
+        throw Error(`Unexpected IPC: ${cmd}`)
+    }
+  })
+  t.after(() => {
+    hiddenIcons.lock()
+    clearMocks()
+    delete globalThis.window
+    setLayoutHistoryPaused(false)
+  })
+  const approval = createManagerApproval({
+    access: hiddenIcons,
+    now: () => state.now,
+    visible: () => state.visible,
+    focused: async () => state.focused,
+    ask: message => {
+      state.asked.push(message)
+      return prompt.promise
+    },
+  })
+  const run = (
+    access,
+    read = () => checkLibrary(access, access ? [row] : [invalid], 'a'.repeat(64))
+  ) =>
+    approval.run({
+      access,
+      message: 'Remove 1?',
+      read,
+      commit: () => hiddenIcons.mutate('delete', targets, access),
+    })
+  const reset = () =>
+    approval.run({ message: 'Reset?', read: readResetBaseline, commit: resetApprovedLayouts })
+  return { state, prompt, approval, run, reset }
+}
+
+test('real adapter awaits the plugin window.confirm promise before rechecking and committing', async t => {
+  const { state, prompt } = setup(t)
+  const saved = globalThis.document
+  globalThis.document = { hidden: false }
+  t.after(() => {
+    if (saved) globalThis.document = saved
+    else delete globalThis.document
+  })
+  window.confirm = () => prompt.promise
+  const pending = createManagerApproval().run({
+    message: 'Remove?',
+    read: () => checkLibrary(undefined, [], state.version),
+    commit: () => hiddenIcons.mutate('delete', targets),
+  })
+  await tick()
+  assert.deepEqual(state.writes, [])
+  prompt.resolve(false)
+  await pending
+  assert.deepEqual(state.writes, [])
+})
+
+for (const answer of [true, false, undefined, 1, 'true', 'error'])
+  test(`bulk: strict asynchronous consent ${typeof answer}:${answer}`, async t => {
+    const { state, prompt, run } = setup(t)
+    const first = run()
+    await tick()
+    await run()
+    assert.equal(state.asked.length, 1)
+    assert.equal(state.writes.length, 0)
+    if (answer === 'error') prompt.reject(new Error('not permitted'))
+    else prompt.resolve(answer)
+    await first
+    assert.deepEqual(
+      state.writes,
+      answer === true ? [{ targets, access: undefined, preserveSourceFiles: true }] : []
+    )
+  })
+
+for (const change of ['closed', 'expired', 'selection', 'refresh', 'baseline', 'during-validation'])
+  test(`late consent has no effect after ${change}`, async t => {
+    const { state, prompt, approval, run } = setup(t)
+    let reads = 0
+    const pending = run(undefined, async () => {
+      const stamp = await checkLibrary(undefined, [], 'a'.repeat(64))
+      if (++reads === 2 && change === 'during-validation') approval.invalidate()
+      return stamp
+    })
+    await tick()
+    if (change === 'closed') state.visible = false
+    if (change === 'expired') state.now = 120001
+    if (change === 'selection' || change === 'refresh') approval.invalidate()
+    if (change === 'baseline') state.version = 'b'.repeat(64)
+    prompt.resolve(true)
+    await pending
+    assert.deepEqual(state.writes, [])
+  })
+
+for (const change of [
+  'modal-blur',
+  'lost-focus',
+  'revoked',
+  'changed-row',
+  'password-changed',
+  'native-revoked',
+])
+  test(`hidden bulk: ${change}`, async t => {
+    const { state, prompt, run } = setup(t)
+    await hiddenIcons.request('open')
+    await hiddenIcons.submit({ password: '012345' })
+    const access = hiddenIcons.snapshot().access
+    const view = await loadManagerView(access)
+    const pending = run(access, () => checkLibrary(access, view.icons, view.version))
+    await tick()
+    hiddenIcons.onBlur()
+    assert.deepEqual(state.asked, ['Remove 1?'])
+    assert.equal(hiddenIcons.snapshot().access, access)
+    if (change === 'revoked') hiddenIcons.lock()
+    if (change === 'native-revoked') state.revoked = true
+    if (change === 'password-changed') hiddenIcons.passwordChanged()
+    if (change === 'lost-focus') state.focused = false
+    if (change === 'changed-row') state.private = [{ ...row, name: 'changed' }]
+    prompt.resolve(true)
+    await pending
+    assert.deepEqual(
+      state.writes,
+      change === 'modal-blur' ? [{ targets, access, preserveSourceFiles: true }] : []
+    )
+    if (change === 'native-revoked') assert.equal(hiddenIcons.snapshot().access, undefined)
+    hiddenIcons.onBlur()
+    assert.equal(hiddenIcons.snapshot().access, undefined)
+    assert.equal(await hiddenIcons.mutate('delete', targets, access), null)
+  })
+
+for (const change of ['valid', 'rescanned', 'repaired', 'different-reason', 'library'])
+  test(`invalid scan checks the live result: ${change}`, async t => {
+    const { state, prompt, approval, run } = setup(t)
+    const view = await loadManagerView()
+    const pending = run(undefined, () => checkInvalidScan([invalid], view.version))
+    await tick()
+    assert.equal(state.writes.length, 0)
+    if (change === 'rescanned') approval.invalidate()
+    if (change === 'repaired') state.invalid = []
+    if (change === 'different-reason') state.invalid = [{ ...invalid, reason: 'entry_missing' }]
+    if (change === 'library') state.version = 'b'.repeat(64)
+    prompt.resolve(true)
+    await pending
+    assert.equal(state.writes.length, change === 'valid' ? 1 : 0)
+    if (change === 'valid') assert.equal(state.writes[0].preserveSourceFiles, true)
+  })
+
+for (const change of [
+  'valid',
+  'cancelled',
+  'closed',
+  'paged',
+  'scroll',
+  'same-revision',
+  'invalid',
+])
+  test(`reset validates both persisted layouts: ${change}`, async t => {
+    const { state, prompt, approval, reset } = setup(t)
+    const pending = reset()
+    await tick()
+    assert.deepEqual(state.asked, ['Reset?'])
+    assert.deepEqual(state.writes, [])
+    if (change === 'closed') approval.invalidate()
+    if (change === 'paged') state.layouts.set(LAYOUT_KEY, payload(4))
+    if (change === 'scroll') state.layouts.set(SCROLL_LAYOUT_KEY, payload(7))
+    if (change === 'same-revision') state.layouts.set(LAYOUT_KEY, payload(3, 'other'))
+    if (change === 'invalid') state.layouts.set(SCROLL_LAYOUT_KEY, 'broken')
+    prompt.resolve(change !== 'cancelled')
+    await pending
+    if (change !== 'valid') return assert.deepEqual(state.writes, [])
+    assert.equal(state.writes.length, 2)
+    for (const write of state.writes) {
+      assert.equal(write.expectedRevision, write.key === LAYOUT_KEY ? 3 : 6)
+      assert.deepEqual(JSON.parse(write.payload).items, [])
+    }
+  })
+
+test('source preference requires the explicit single-entry confirmation, not a bulk request', async t => {
+  const { state } = setup(t)
+  await hiddenIcons.mutate('delete', targets, undefined, 'confirmed-single')
+  await hiddenIcons.mutate('delete', [...targets, { id: 'b' }], undefined, 'confirmed-single')
+  assert.deepEqual(
+    state.writes.map(w => w.preserveSourceFiles),
+    [false, true]
+  )
+})
