@@ -6,6 +6,7 @@ import type { AiConfig } from '../../../lib/aiConfigStore'
 import { aiGatewayBaseUrl, resolveAiTransport } from '../../../lib/aiModelProfile'
 import { normalizeThemeAccentColor } from '../../../lib/appearancePolicy'
 import { piConnection } from '../piTransport'
+import { visualMeter, type VisualUsageListener } from './usage'
 
 type Chunk =
   | { kind: 'head'; status: number; mime: string }
@@ -17,6 +18,7 @@ type Chunk =
 async function postOnce(
   config: AiConfig,
   request: Request,
+  meter: ReturnType<typeof visualMeter>,
   signal: AbortSignal,
   current: () => boolean
 ) {
@@ -32,6 +34,7 @@ async function postOnce(
     const finish = (ok: boolean) => {
       if (settled) return
       settled = true
+      meter.capture(chunks)
       clearTimeout(timer)
       signal.removeEventListener('abort', cancel)
       request.signal.removeEventListener('abort', cancel)
@@ -73,6 +76,7 @@ async function postOnce(
         anthropicBeta: request.headers.get('anthropic-beta'),
       },
     }).catch(() => finish(false))
+    meter.dispatched(requestId)
   })
 }
 
@@ -98,7 +102,8 @@ export async function requestAccent(
   config: AiConfig,
   jpeg: string,
   signal: AbortSignal,
-  current: () => boolean
+  current: () => boolean,
+  onUsage?: VisualUsageListener
 ) {
   if (
     !visionRecipient(config) ||
@@ -108,13 +113,30 @@ export async function requestAccent(
     !/^[a-zA-Z0-9+/]+={0,2}$/.test(jpeg)
   )
     return null
+  const meter = visualMeter(config, onUsage)
+  let accent: string | null = null
+  try {
+    accent = await runVision(config, jpeg, signal, current, meter)
+    return accent
+  } finally {
+    meter.finish(signal.aborted || !current() ? 'cancelled' : accent ? 'completed' : 'failed')
+  }
+}
+
+async function runVision(
+  config: AiConfig,
+  jpeg: string,
+  signal: AbortSignal,
+  current: () => boolean,
+  meter: ReturnType<typeof visualMeter>
+) {
   let sent = false
   const { model, streamFn } = piConnection(
     { ...config, cacheRetention: 'none', reasoningEffort: 'none' },
     async (input, init) => {
       if (sent || !current() || signal.aborted) return new Response(null, { status: 403 })
       sent = true
-      return postOnce(config, new Request(input, init), signal, current)
+      return postOnce(config, new Request(input, init), meter, signal, current)
     }
   )
   const stream = await streamFn(

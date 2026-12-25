@@ -9,6 +9,7 @@ import {
   type ThemeSuggestion,
 } from './palette'
 import { requestAccent, visionRecipient } from './vision'
+import type { VisualUsageListener } from './usage'
 
 type Selection = VisualBaseline &
   Pick<SettingValueMap, 'launchpadBackgroundImage' | 'launchpadBackgroundSource'>
@@ -18,6 +19,7 @@ export type ReviewContext = {
   /** Abort on caller, settings, wallpaper, capability or permission changes. */
   signal: AbortSignal
   isCurrent: () => boolean
+  onUsage?: VisualUsageListener
 }
 export type VisualCandidate = { revision: number; suggestion: ThemeSuggestion }
 
@@ -81,7 +83,7 @@ export function createReview(
   }
   const config = ai && { ...ai, customPrompt: '', modelOptions: [] }
   const recipient = visionRecipient(config)
-  const { revision, signal, isCurrent } = context
+  const { revision, signal, isCurrent, onUsage } = context
   const valid = () =>
     !signal.aborted && Number.isSafeInteger(revision) && revision >= 0 && isCurrent()
   return Object.freeze({
@@ -113,7 +115,7 @@ export function createReview(
             try {
               const data = frame.thumbnail()
               if (!data || !permitted()) return null
-              const accent = await send(config, data, combined, permitted)
+              const accent = await send(config, data, combined, permitted, onUsage)
               if (accent && permitted()) {
                 const next = suggestTheme(metrics, baseline, accent)
                 if (next.source === 'vision') return next

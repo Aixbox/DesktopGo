@@ -2,7 +2,8 @@ import test from 'node:test'
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
 import assert from 'node:assert/strict'
 import { measureWallpaper, suggestTheme } from './palette.ts'
-import { createReview } from './review.ts'
+import { createReview, selectWallpaper } from './review.ts'
+import { reportedUsage } from './usage.ts'
 import { requestAccent, visionRecipient } from './vision.ts'
 
 const config = {
@@ -245,4 +246,150 @@ test('Pi wire: failed provider never replays a grant and cancels its native requ
     ['pi_stream', 'ai_cancel']
   )
   assert.equal(events[0][1], events[1][1])
+})
+
+const sse = data => new TextEncoder().encode(`data: ${JSON.stringify(data)}\r\n\r\n`)
+const fields = ['inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens']
+
+test('USG-01: declining the selected image never counts as a model request', async t => {
+  browser(t)
+  const seen = []
+  bridge(t, command => seen.push(command))
+  const review = selectWallpaper(
+    selection,
+    { ...context(), onUsage: event => seen.push(event) },
+    config
+  )
+  const local = await review.analyze(controller().signal)
+  local.revoke()
+  assert.equal(await local.confirmOnce(), null)
+  assert.deepEqual(seen, [])
+})
+
+for (const outcome of ['completed', 'missing', 'cancelled', 'failed']) {
+  test(`USG-03/06: ${outcome} emits one redacted lifecycle at actual IPC, even with broken listeners`, async t => {
+    browser(t)
+    const sent = [],
+      usage = []
+    const review = selectWallpaper(
+      selection,
+      {
+        ...context(),
+        onUsage: event => {
+          usage.push(event)
+          if (event.status === 'running') throw Error('observer failure')
+          return Promise.reject(Error('observer rejection'))
+        },
+      },
+      config
+    )
+    const local = await review.analyze(controller().signal)
+    bridge(t, (command, { channel, requestId }) => {
+      if (command !== 'pi_stream') return
+      sent.push(requestId)
+      channel.onmessage({ kind: 'head', status: 200, mime: 'text/event-stream' })
+      const part = {
+        id: 'sensitive-id',
+        model: config.model,
+        choices: [
+          { index: 0, delta: { role: 'assistant', content: '#123456' }, finish_reason: 'stop' },
+        ],
+      }
+      if (outcome === 'completed')
+        part.usage = {
+          prompt_tokens: 30,
+          completion_tokens: 5,
+          prompt_tokens_details: { cached_tokens: 4, cache_write_tokens: 0 },
+        }
+      if (outcome === 'cancelled' || outcome === 'failed') part.usage = { prompt_tokens: 18 }
+      const bytes = sse(part)
+      channel.onmessage({ kind: 'data', bytes: bytes.slice(0, 27) })
+      channel.onmessage({ kind: 'data', bytes: bytes.slice(27) })
+      if (outcome === 'failed') throw Error('private error text')
+      setImmediate(() => {
+        if (outcome === 'cancelled') local.revoke()
+        channel.onmessage({ kind: 'end' })
+      })
+    })
+    assert.deepEqual(usage, [])
+    const result = await local.confirmOnce()
+    assert.equal(sent.length, 1)
+    const status = outcome === 'missing' ? 'completed' : outcome
+    assert.equal(Boolean(result), status === 'completed')
+    assert.deepEqual(
+      usage.map(event => event.status),
+      ['running', status]
+    )
+    const [start, end] = usage
+    assert.deepEqual(start.missing, fields)
+    assert.deepEqual(start.reported, {})
+    assert.equal(start.startedAt, end.startedAt)
+    assert.notEqual(start.eventId, end.eventId)
+    for (const event of usage) {
+      assert.equal(event.kind, 'model')
+      assert.equal(event.requestId, sent[0])
+      assert.equal(event.provider, 'openai')
+      assert.equal(event.model, config.model)
+      assert.ok(event.occurredAt >= event.startedAt)
+    }
+    assert.doesNotMatch(
+      JSON.stringify(usage),
+      /REVG|QUJD|sensitive-id|synthetic|image|private|#123456|https|api.openai.com/
+    )
+    const expected =
+      outcome === 'completed'
+        ? { inputTokens: 30, outputTokens: 5, cachedTokens: 4, cacheWriteTokens: 0 }
+        : outcome === 'missing'
+          ? {}
+          : { inputTokens: 18 }
+    assert.deepEqual(end.reported, expected)
+    assert.deepEqual(
+      end.missing,
+      fields.filter(key => !(key in expected))
+    )
+  })
+}
+
+test('Responses includes cache in input; Anthropic separates it and sends cumulative deltas', () => {
+  assert.deepEqual(
+    reportedUsage(
+      [
+        sse({
+          response: {
+            usage: {
+              input_tokens: 20,
+              output_tokens: 0,
+              input_tokens_details: { cached_tokens: 6 },
+            },
+          },
+        }),
+      ],
+      false
+    ),
+    { inputTokens: 20, outputTokens: 0, cachedTokens: 6 }
+  )
+  assert.deepEqual(
+    reportedUsage(
+      [
+        sse({
+          message: {
+            usage: {
+              input_tokens: 20,
+              cache_read_input_tokens: 6,
+              cache_creation_input_tokens: 2,
+              output_tokens: 1,
+            },
+          },
+        }),
+        sse({ usage: { output_tokens: 9 } }),
+        sse({ usage: { output_tokens: 9 } }),
+      ],
+      true
+    ),
+    { inputTokens: 28, outputTokens: 9, cachedTokens: 6, cacheWriteTokens: 2 }
+  )
+  assert.deepEqual(
+    reportedUsage([sse({ usage: { prompt_tokens: -1, completion_tokens: '7' } })], false),
+    {}
+  )
 })
