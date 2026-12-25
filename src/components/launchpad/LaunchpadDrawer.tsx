@@ -12,7 +12,7 @@ import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/toast'
 import { translate, useI18n } from '@/lib/i18n'
-import { useIconStore } from '@/stores/iconStore'
+import { useIconStore } from '../ai/preview/store'
 import { ICON_SIZE_CONFIG, type DesktopIcon } from '@/types'
 import {
   FOLDER_MODAL_MATERIAL_CLASS,
@@ -200,7 +200,11 @@ export function LaunchpadDrawer({ onClose }: { onClose: () => void }) {
         event.stopPropagation()
         if (event.target === event.currentTarget) onClose()
       }}
-      onContextMenu={event => event.preventDefault()}
+      onDragStartCapture={event => event.preventDefault()}
+      onContextMenuCapture={event => {
+        event.preventDefault()
+        event.stopPropagation()
+      }}
       className="window-portal-overlay launchpad-drawer-overlay items-center justify-center bg-transparent text-foreground open:flex"
     >
       <div
