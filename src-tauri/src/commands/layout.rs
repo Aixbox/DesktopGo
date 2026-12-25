@@ -96,10 +96,18 @@ pub fn set_layout_payload(
     layout_db::set_layout_payload(&app_handle, &key, &payload)
 }
 
+mod reset_pair;
+
 #[tauri::command]
 pub fn set_layout_payloads(
     app_handle: tauri::AppHandle,
-    entries: Vec<layout_db::LayoutPayloadEntry>,
+    entries: serde_json::Value,
 ) -> Result<(), String> {
-    layout_db::set_layout_payloads(&app_handle, &entries)
+    match reset_pair::decode(entries)? {
+        reset_pair::Batch::Legacy(entries) => layout_db::set_layout_payloads(&app_handle, &entries),
+        reset_pair::Batch::Reset(request) => {
+            let mut connection = layout_db::open_db(&app_handle)?;
+            reset_pair::commit(&mut connection, &request)
+        }
+    }
 }

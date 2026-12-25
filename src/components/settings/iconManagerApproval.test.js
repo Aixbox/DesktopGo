@@ -68,7 +68,7 @@ function setup(t) {
         return structuredClone(state.invalid)
       case 'get_layout_payload':
         return state.layouts.get(args.key) ?? null
-      case 'set_layout_payload':
+      case 'set_layout_payloads':
         state.writes.push(args)
         return
       case 'delete_icons':
@@ -227,6 +227,8 @@ for (const change of [
   'scroll',
   'same-revision',
   'invalid',
+  'legacy',
+  'checksum',
 ])
   test(`reset validates both persisted layouts: ${change}`, async t => {
     const { state, prompt, approval, reset } = setup(t)
@@ -239,13 +241,50 @@ for (const change of [
     if (change === 'scroll') state.layouts.set(SCROLL_LAYOUT_KEY, payload(7))
     if (change === 'same-revision') state.layouts.set(LAYOUT_KEY, payload(3, 'other'))
     if (change === 'invalid') state.layouts.set(SCROLL_LAYOUT_KEY, 'broken')
+    if (change === 'legacy')
+      state.layouts.set(
+        SCROLL_LAYOUT_KEY,
+        JSON.stringify({ version: 9, items: [], slots: [], dockKeys: [] })
+      )
+    if (change === 'checksum')
+      state.layouts.set(
+        SCROLL_LAYOUT_KEY,
+        JSON.stringify({ ...JSON.parse(payload(6)), checksum: '00000000' })
+      )
     prompt.resolve(change !== 'cancelled')
     await pending
     if (change !== 'valid') return assert.deepEqual(state.writes, [])
-    assert.equal(state.writes.length, 2)
-    for (const write of state.writes) {
-      assert.equal(write.expectedRevision, write.key === LAYOUT_KEY ? 3 : 6)
-      assert.deepEqual(JSON.parse(write.payload).items, [])
+    assert.equal(state.writes.length, 1)
+    const { entries } = state.writes[0]
+    assert.equal(entries.action, 'resetLayouts')
+    for (const [scope, revision] of [
+      ['paged', 3],
+      ['scroll', 6],
+    ]) {
+      const { expected, payload: next } = entries[scope]
+      assert.equal(expected.state, 'present')
+      assert.equal(expected.raw, payload(revision))
+      assert.equal(
+        expected.integrity,
+        JSON.stringify({
+          version: 10,
+          items: [{ type: 'icon', key: 'a' }],
+          slots: ['a'],
+          dockKeys: [],
+        })
+      )
+      assert.equal(
+        next,
+        JSON.stringify({
+          version: 10,
+          items: [],
+          slots: [],
+          dockKeys: [],
+          placements: [],
+          revision: revision + 1,
+          checksum: '04141cfe',
+        })
+      )
     }
   })
 
