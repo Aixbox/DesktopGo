@@ -117,7 +117,18 @@ interface WebsitePlacement {
 }
 
 function organizeItems(state: State, groups: AiGroup[], placements: WebsitePlacement[]) {
-  let items = applyAiGroupsToLayout(state.items, groups)
+  // The legacy grouping helper generates fresh IDs. Reuse an identical folder
+  // so repeating a CLI preview cannot manufacture a difference from UUIDs alone.
+  const previousFolders = new Map(
+    state.items.flatMap(item =>
+      item.kind === 'folder' ? [[JSON.stringify(item.children.map(c => c.key)), item] as const] : []
+    )
+  )
+  let items = applyAiGroupsToLayout(state.items, groups).map(item => {
+    if (item.kind !== 'folder') return item
+    const previous = previousFolders.get(JSON.stringify(item.children.map(c => c.key)))
+    return previous && previous.name === item.name && previous.size === item.size ? previous : item
+  })
   let dockKeys = state.snapshot.dock.filter((key): key is string => key !== null)
   for (const { addition, icon } of placements) {
     const placed = placeAiWebsiteIcon(
@@ -210,6 +221,7 @@ async function commitPreview(state: State, id: string) {
   }
   if (!preview.websites.length) {
     const ref = await adoptLayout(state.snapshot, state.layout, preview.layout, 'chat', historyId)
+    if (!ref) return { layout: preview.layout, planRef: undefined }
     await executeLayout(
       ref,
       'chat',
@@ -261,6 +273,7 @@ async function commitPreview(state: State, id: string) {
     const current = await snapshot()
     requireVersion(current, state.snapshot.version)
     const ref = await adoptLayout(current, state.layout, layout, 'chat', historyId)
+    if (!ref) return { layout, planRef: undefined }
     await executeLayout(ref, 'chat', false, snapshot, () =>
       replacePreviewWebsiteKeys(visible(), replacements)
     )
@@ -359,8 +372,8 @@ export async function organize({ action, input }: LayoutRequest, environment: En
         return []
       return [{ folder_name: item.name, folder_size: item.size, icon_keys: item.children }]
     })
-    environment.refresh()
-    return { ok: true, groups, layout: applied, planRef }
+    if (planRef) environment.refresh()
+    return { ok: true, groups, layout: applied, planRef, ...(!planRef ? { unchanged: true } : {}) }
   }
   const websites = action === 'showPreview' ? (input.websites ?? []) : []
   if (action === 'showPreview' && input.layout) {
@@ -378,12 +391,13 @@ export async function organize({ action, input }: LayoutRequest, environment: En
   if (action !== 'preview' && action !== 'validate') throw new Error('Unsupported action')
   const planId =
     action === 'preview'
-      ? (await adoptLayout(snapshot, layout, buildPreview(state, groups, []).layout, 'cli')).planId
+      ? (await adoptLayout(snapshot, layout, buildPreview(state, groups, []).layout, 'cli'))?.planId
       : undefined
   const names = new Map(snapshot.icons.map(icon => [icon.key, icon.name]))
   return {
     ok: true,
     planId,
+    ...(action === 'preview' && !planId ? { unchanged: true } : {}),
     scope: snapshot.scope,
     groups: groups.map(group => ({ ...group, names: group.icon_keys.map(key => names.get(key)) })),
   }

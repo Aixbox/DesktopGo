@@ -11,9 +11,13 @@ import {
 import { createPlanCoordinator } from './index'
 import { desktopJournal, ensure, retain, transaction, unwrap, type PlanRecord } from './journal'
 import { equal } from './layout'
+import { layoutSummary, summaryMessages } from './summary'
 import type { OrganizeSnapshot } from '../organizePlan'
 
 export const planMessages = {
+  ...summaryMessages,
+  变更前: 'Before',
+  变更后: 'After',
   'DesktopGo CLI 请求应用以下布局，是否允许？': 'Allow DesktopGo CLI to apply this layout?',
   'DesktopGo CLI 请求撤销以下布局，是否允许？': 'Allow DesktopGo CLI to undo this layout?',
   '允许向两种模式共享的图标库添加以下网站？撤销布局不会删除网站。':
@@ -51,6 +55,8 @@ export async function adoptLayout(
   const widgets = (layout: PersistedLayout | null) =>
     layout?.items.filter(i => i.type === 'widget') ?? []
   ensure(equal(widgets(original), widgets(draft)), 'protected')
+  const summary = layoutSummary(snapshot, original, draft)
+  if (!summary) return null
   const ref = { planId: crypto.randomUUID(), revision: 1 }
   const id = capability.id
   const targetIds = [
@@ -60,6 +66,7 @@ export async function adoptLayout(
       ...[original, draft].flatMap(
         layout => layout?.items.flatMap(i => (i.type === 'folder' ? [`folder:${i.id}`] : [])) ?? []
       ),
+      ...(original?.scrollGroups ?? []).map(g => g.id),
       ...(draft.scrollGroups ?? []).map(g => g.id),
     ]),
   ]
@@ -77,12 +84,6 @@ export async function adoptLayout(
     authorizationVersion: 1,
     scope: { allowedIds: targetIds, operations: [id], protectedIds: [] },
   }
-  const summary = (layout: PersistedLayout | null) =>
-    JSON.stringify(
-      layout?.items.flatMap(i =>
-        i.type === 'folder' ? [{ name: i.name, children: i.children }] : []
-      ) ?? []
-    )
   const plan: ChangePlan = {
     ...ref,
     version: 1,
@@ -98,8 +99,7 @@ export async function adoptLayout(
         capabilityId: id,
         capabilityVersion: 1,
         id,
-        before: summary(original),
-        after: summary(draft),
+        ...summary,
         targetIds,
         risk: 'L2',
         preview: 'live',
@@ -150,6 +150,7 @@ export async function executeLayout(
   visible?: () => PersistedLayout
 ) {
   let consumed = false
+  let details = ''
   const coordinator = createPlanCoordinator({
     authority: {
       now: Date.now,
@@ -163,7 +164,12 @@ export async function executeLayout(
         })
       },
       consume: check => {
-        if (consumed || !check.confirmation || !equal(check.confirmation, plan.confirmations[0]))
+        if (
+          !details ||
+          consumed ||
+          !check.confirmation ||
+          !equal(check.confirmation, plan.confirmations[0])
+        )
           return refuse('denied')
         consumed = true
         if (
@@ -178,8 +184,7 @@ export async function executeLayout(
               ? 'DesktopGo CLI 请求撤销以下布局，是否允许？'
               : 'DesktopGo CLI 请求应用以下布局，是否允许？'
           )
-          if (!window.confirm(`${prompt}\n${plan.context.layoutMode}\n${details}`))
-            return refuse('cancelled')
+          if (!window.confirm(`${prompt}\n${details}`)) return refuse('cancelled')
         }
         return success(null)
       },
@@ -199,6 +204,10 @@ export async function executeLayout(
         (!undo && snapshot.version !== plan.context.baseline)
       )
         return refuse('conflict')
+      // Regenerate even for journals written before readable summaries existed.
+      const summary = layoutSummary(snapshot, row.preview.original, row.preview.draft)
+      if (!summary) return refuse('invalid')
+      details = `${message('变更前')}\n${undo ? summary.after : summary.before}\n\n${message('变更后')}\n${undo ? summary.before : summary.after}`
       if (source === 'chat' && !undo && !equal(visible?.(), row.preview.draft))
         return refuse('conflict')
       if (!undo)
@@ -220,7 +229,6 @@ export async function executeLayout(
   )
   const diff = plan.diffs[0]
   ensure(diff.kind === 'action' && plan.diffs.length === 1)
-  const details = undo ? `${diff.after} → ${diff.before}` : `${diff.before} → ${diff.after}`
   const response = await coordinator.confirm(
     ref,
     {
