@@ -11,6 +11,9 @@ use std::{
     time::SystemTime,
 };
 
+#[cfg(all(test, windows))]
+mod tests;
+
 type Inventory = BTreeMap<String, (PathBuf, bool, u64, SystemTime)>;
 
 fn collect(items: &mut Inventory, path: &Path, name: &str) -> Result<()> {
@@ -203,6 +206,73 @@ fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>)> {
     Ok((items, imports))
 }
 
+// A managed wrapper may disappear along with an uninstalled program. Recreate
+// only the wrapper in the staged copy; the external target stays a reference.
+#[cfg(windows)]
+fn rebuild_missing_shortcuts(root: &Roots, stage: &Path, files: &mut Vec<Item>) -> Result<()> {
+    const ENTRIES: &str = "Local/icon-library-entries";
+    let source = root.local.join("icon-library-entries");
+    let directory = stage.join(ENTRIES);
+    for catalog in CATALOGS {
+        let path = stage.join(catalog);
+        if !path.try_exists()? {
+            continue;
+        }
+        for icon in json::<IconSnapshot>(&path)?.icons {
+            if icon.item_type != "shortcut" || !icon.drag_out_source.is_empty() {
+                continue;
+            }
+            let Some(relative) = relative_to(Path::new(&icon.path), &source) else {
+                continue;
+            };
+            if relative.file_name() != Some(relative.as_os_str())
+                || !relative
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
+            {
+                continue;
+            }
+            let name = relative.to_str().ok_or(Error::UnsafePath)?;
+            component(name)?;
+            let dest = directory.join(name);
+            safe(&dest)?;
+            let target = Path::new(&icon.target_path);
+            if dest.try_exists()?
+                || crate::imported_files::validate_local_path(target).is_err()
+                || relative_to(target, &root.local).is_some()
+                || relative_to(target, &root.imports).is_some()
+            {
+                continue;
+            }
+            if files.len() >= MAX_ENTRIES {
+                return Err(Error::Limit);
+            }
+            if !directory.try_exists()? {
+                fs::create_dir(&directory)?;
+                files.push(Item {
+                    path: ENTRIES.into(),
+                    size: 0,
+                    sha256: None,
+                });
+            }
+            crate::icons::create_shortcut_windows(
+                &dest,
+                &icon.target_path,
+                &icon.launch_arguments,
+                &icon.working_directory,
+            )
+            .map_err(|_| Error::Io)?;
+            let size = dest.metadata()?.len();
+            files.push(Item {
+                path: format!("{ENTRIES}/{name}"),
+                size,
+                sha256: Some(digest(&dest, size)?),
+            });
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn capture(root: &Roots, stage: &Path) -> Result<Manifest> {
     let db = database::read(&root.profile_path(DB)?)?;
     let before = database::version(&db)?;
@@ -243,6 +313,8 @@ pub(super) fn capture(root: &Roots, stage: &Path) -> Result<Manifest> {
             sha256,
         });
     }
+    #[cfg(windows)]
+    rebuild_missing_shortcuts(root, stage, &mut files)?;
     let (after, roots) = scan(root)?;
     if before != database::version(&db)? || items != after || roots != imports {
         return Err(Error::Changed);
