@@ -20,6 +20,7 @@ import {
 import { planGroupChange, type GroupChange } from './plan'
 
 export * from './baseline'
+export * from './dockProjection'
 export * from './plan'
 export * from './operations'
 

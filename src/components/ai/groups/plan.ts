@@ -91,6 +91,11 @@ function calculate(
     'unavailable'
   )
   const base = before.draft
+  // Never accept a Dock-off rendering projection as the editable or durable draft.
+  if (original) {
+    const pins = original.dockKeys.map(id => id?.replace(/^(desktop|customapp):/, '') ?? null)
+    requireCondition(equal(pins, base.dockKeys), 'conflict')
+  }
   const keys = iconKeys(base)
   unique(keys)
   checkDraft(base, keys)

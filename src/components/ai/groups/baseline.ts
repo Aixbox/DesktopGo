@@ -10,6 +10,7 @@ import {
   hydrateLayout,
 } from '../../icon-grid/services/layoutStore'
 import { checkDraft } from '../draftLayout'
+import { projectGroupLayout } from './dockProjection'
 import {
   refuse,
   success,
@@ -54,8 +55,10 @@ export function initializeGroupLayout(
   layouts: Record<LayoutDraft['mode'], LayoutDraft['original']>,
   icons: DesktopIcon[],
   defaultName: (index: number) => string,
-  dockEnabled = true
-): Result<Pick<GroupSnapshot, 'preview' | 'protectedIds'>> {
+  dockEnabled = input.settings.target.dockEnabled ?? true
+): Result<
+  Pick<GroupSnapshot, 'preview' | 'protectedIds'> & { renderLayout: LayoutDraft['draft'] }
+> {
   const { mode, measurement: m, settings } = input
   const original = layouts[mode]
   if (!validMeasurement(input) || new Set(icons.map(i => i.id)).size !== icons.length)
@@ -79,7 +82,11 @@ export function initializeGroupLayout(
     const { items, layout } = hydrateLayout(icons, original)
     const ids = items.map(getId)
     const dock = hydrateDockKeys(ids, layout?.dockKeys)
-    if (!dockEnabled && dock.length) return refuse('protected')
+    // Visibility is not ownership. Keep sparse cells and placeholders in the durable
+    // baseline, and fail closed if hydration would silently drop a pinned item.
+    const storedDock =
+      layout?.dockKeys.map(id => id?.replace(/^(desktop|customapp):/, '') ?? null) ?? []
+    if (storedDock.filter(id => id !== null).length !== dock.length) return refuse('conflict')
     const slots = (layout?.slots ?? []).map(id => id?.replace(/^(desktop|customapp):/, '') ?? null)
     const groups =
       mode === 'scroll'
@@ -102,7 +109,7 @@ export function initializeGroupLayout(
     const draft = buildPersistedLayout(
       items,
       grid.slots,
-      dock,
+      storedDock,
       grid.columns * grid.rows,
       grid.columns,
       m.geometryKey,
@@ -115,9 +122,18 @@ export function initializeGroupLayout(
       draft,
       icons.map(icon => icon.id)
     )
+    const preview = structuredClone({ ...input, original, draft, edits: [] })
+    const render = projectGroupLayout(preview, settings.target.dockEnabled ?? dockEnabled)
+    if (!render.ok) return refuse(render.reason)
     return success({
-      preview: structuredClone({ ...input, original, draft, edits: [] }),
-      protectedIds: icons.filter(i => i.hiddenEntry || i.item_type === 'special').map(i => i.id),
+      preview,
+      renderLayout: render.value,
+      protectedIds: [
+        ...new Set([
+          ...dock,
+          ...icons.filter(i => i.hiddenEntry || i.item_type === 'special').map(i => i.id),
+        ]),
+      ],
     })
   } catch {
     return refuse('invalid')
@@ -136,6 +152,9 @@ export function protection(snapshot: GroupSnapshot, context: OperationContext) {
     ...snapshot.protectedIds,
     ...context.scope.protectedIds,
     ...layout.dockKeys,
+    ...(snapshot.preview.original?.dockKeys ?? []).map(
+      id => id?.replace(/^(desktop|customapp):/, '') ?? null
+    ),
   ])
   const allowed = new Set(context.scope.allowedIds)
   const children = new Map<string, string[]>()
