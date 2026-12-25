@@ -31,7 +31,6 @@ import { useAiLaunchpadPreview } from './useAiLaunchpadPreview'
 import {
   createAiOrganizeId,
   createAiOrganizeSession,
-  loadAiOrganizeSessions,
   saveAiOrganizeSessions,
   upsertAiOrganizeSession,
   type AiOrganizeSession,
@@ -59,6 +58,7 @@ import {
   type QueuedAiPrompt as QueuedPrompt,
 } from './aiOrganizePanelModel'
 import { useAiOrganizeExecution } from './useAiOrganizeExecution'
+import { startupMessage, useAiSessionStartup } from './useAiSessionStartup'
 import { useAiOrganizeConfig } from './useAiOrganizeConfig'
 import { useAiOrganizeMenuDismiss } from './useAiOrganizeMenuDismiss'
 import { useQueuedPrompts } from './useQueuedPrompts'
@@ -104,7 +104,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const [editingSnapshotId, setEditingSnapshotId] = useState<string | null>(null)
     const [composerValue, setComposerValue] = useState('')
     const [composerCommand, setComposerCommand] = useState<ComposerCommand | null>(null)
-    const [sessionsLoaded, setSessionsLoaded] = useState(false)
     const [sessionSaveError, setSessionSaveError] = useState<string | null>(null)
     const [historyExpanded, setHistoryExpanded] = useState(false)
     const [presetsExpanded, setPresetsExpanded] = useState(false)
@@ -149,7 +148,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const currentLayout = currentSnapshot?.layout
     const websiteAdditions = currentSnapshot?.websiteAdditions
     const runId = currentSnapshot?.runId
-    const isBusy = selecting || phase === 'loading' || phase === 'applying'
 
     useEffect(() => {
       sessionsRef.current = sessions
@@ -162,36 +160,6 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     useEffect(() => {
       activeSnapshotIdRef.current = activeSnapshotId
     }, [activeSnapshotId])
-
-    const commitSessions = useCallback(
-      async (
-        nextSessions: AiOrganizeSession[],
-        nextActiveSessionId = activeSessionIdRef.current
-      ) => {
-        sessionsRef.current = nextSessions
-        setSessions(nextSessions)
-        if (nextActiveSessionId) {
-          activeSessionIdRef.current = nextActiveSessionId
-          setActiveSessionId(nextActiveSessionId)
-        }
-
-        try {
-          await saveAiOrganizeSessions(nextSessions)
-          setSessionSaveError(null)
-        } catch (e) {
-          setSessionSaveError(String(e))
-        }
-      },
-      []
-    )
-
-    const commitSession = useCallback(
-      async (session: AiOrganizeSession) => {
-        const nextSessions = upsertAiOrganizeSession(sessionsRef.current, session)
-        await commitSessions(nextSessions, session.id)
-      },
-      [commitSessions]
-    )
 
     const activateSnapshot = useCallback(
       (session: AiOrganizeSession, snapshot?: AiOrganizeSnapshot) => {
@@ -211,6 +179,35 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       []
     )
 
+    const receiveSessions = useCallback(
+      (loaded: AiOrganizeSession[]) => {
+        const next = loaded.length ? loaded : [createAiOrganizeSession(translate('新的整理对话'))]
+        sessionsRef.current = next
+        setSessions(next)
+        activateSnapshot(next[0])
+      },
+      [activateSnapshot]
+    )
+    const { sessionsLoaded, canWrite, failure, retry } = useAiSessionStartup(open, receiveSessions)
+    const isBusy = !sessionsLoaded || selecting || phase === 'loading' || phase === 'applying'
+    const commitSession = useCallback(
+      async (session: AiOrganizeSession) => {
+        if (!canWrite()) return
+        const next = upsertAiOrganizeSession(sessionsRef.current, session)
+        sessionsRef.current = next
+        setSessions(next)
+        activeSessionIdRef.current = session.id
+        setActiveSessionId(session.id)
+        try {
+          await saveAiOrganizeSessions(next)
+          if (canWrite()) setSessionSaveError(null)
+        } catch (e) {
+          if (canWrite()) setSessionSaveError(String(e))
+        }
+      },
+      [canWrite]
+    )
+
     const handleSelectSession = useCallback(
       (session: AiOrganizeSession) => {
         if (session.id !== activeSessionIdRef.current) activateSnapshot(session)
@@ -221,11 +218,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
     const handleDeleteSession = useCallback(
       async (sessionId: string) => {
-        if (isBusy) return
+        if (isBusy || !canWrite()) return
         const session = sessionsRef.current.find(item => item.id === sessionId)
         if (!session) return
         const active = activeSessionIdRef.current
         const current = () =>
+          canWrite() &&
           activeSessionIdRef.current === active &&
           sessionsRef.current.find(item => item.id === sessionId) === session
         setSelecting(true)
@@ -236,6 +234,17 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
             current
           )
           if (!removed || !current()) return
+          const remaining = sessionsRef.current.filter(item => item.id !== sessionId)
+          try {
+            await saveAiOrganizeSessions(remaining)
+          } catch (e) {
+            if (canWrite()) setSessionSaveError(String(e))
+            return
+          }
+          if (!current()) return
+          sessionsRef.current = remaining
+          setSessions(remaining)
+          setSessionSaveError(null)
         } catch (e) {
           conversation.error(e)
           return
@@ -243,14 +252,9 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           setSelecting(false)
         }
 
-        const nextSessions = sessionsRef.current.filter(item => item.id !== sessionId)
-        sessionsRef.current = nextSessions
-        setSessions(nextSessions)
-        await saveAiOrganizeSessions(nextSessions)
-
         if (activeSessionIdRef.current !== sessionId) return
 
-        const nextSession = nextSessions[0] ?? null
+        const nextSession = sessionsRef.current[0] ?? null
         if (nextSession) {
           activateSnapshot(nextSession)
           return
@@ -265,7 +269,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setPhase('idle')
         setError(null)
       },
-      [activateSnapshot, isBusy, conversation, text]
+      [activateSnapshot, isBusy, canWrite, conversation, text]
     )
 
     const handleSelectSnapshot = useCallback(
@@ -422,6 +426,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       statusTitle,
       stopRun,
     } = useAiOrganizeExecution({
+      canWrite,
       runAssistant,
       open,
       frequent,
@@ -453,6 +458,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     }, [activeSessionId, clearQueuedPrompts])
 
     const handleNewSession = useCallback(() => {
+      if (!canWrite()) return
       const session = createAiOrganizeSession(translate('新的整理对话'))
       const nextSessions = upsertAiOrganizeSession(sessionsRef.current, session)
       sessionsRef.current = nextSessions
@@ -469,39 +475,11 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setPhase('idle')
       resetExecution()
       setHistoryExpanded(false)
-    }, [resetExecution])
+    }, [resetExecution, canWrite])
 
     useEffect(() => {
       if (!open) return
-
-      let active = true
-      void loadAiOrganizeSessions()
-        .then(loadedSessions => {
-          if (!active) return
-          sessionsRef.current = loadedSessions
-          setSessions(loadedSessions)
-          const firstSession = loadedSessions[0]
-          if (firstSession) {
-            activateSnapshot(firstSession)
-          } else {
-            const session = createAiOrganizeSession(translate('新的整理对话'))
-            sessionsRef.current = [session]
-            setSessions([session])
-            activeSessionIdRef.current = session.id
-            activeSnapshotIdRef.current = null
-            setActiveSessionId(session.id)
-            setActiveSnapshotId(null)
-          }
-        })
-        .catch(caughtError => {
-          if (active) setSessionSaveError(String(caughtError))
-        })
-        .finally(() => {
-          if (active) setSessionsLoaded(true)
-        })
-
       return () => {
-        active = false
         setGroups([])
         sessionsRef.current = []
         activeSessionIdRef.current = null
@@ -510,13 +488,12 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setActiveSessionId(null)
         setActiveSnapshotId(null)
         setEditingSnapshotId(null)
-        setSessionsLoaded(false)
         setSessionSaveError(null)
         setComposerValue('')
         setComposerCommand(null)
         setPresetsExpanded(false)
       }
-    }, [activateSnapshot, open])
+    }, [open])
 
     const handleRenameGroup = (id: string, name: string) => {
       const nextGroups = groups.map(group =>
@@ -815,6 +792,17 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
 
           <div className="min-h-0 flex-1 overflow-hidden border-t border-border/80 bg-card">
             <div className="relative flex h-full min-h-0 flex-col px-4">
+              {failure && (
+                <div
+                  role="alert"
+                  className="mt-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200"
+                >
+                  {startupMessage(failure, english)}
+                  <button type="button" className="shrink-0 underline" onClick={retry}>
+                    {english ? 'Retry' : '重试'}
+                  </button>
+                </div>
+              )}
               {sessionSaveError ? (
                 <div className="shrink-0 py-2">
                   <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-200">
