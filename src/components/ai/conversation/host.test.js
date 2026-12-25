@@ -41,6 +41,7 @@ import * as themePolicy from '../../../lib/themePolicy.ts'
 import * as resourceScope from './resourceScope.ts'
 import * as impacts from './impacts.ts'
 import { protectionFlow } from './protectionFlow.js'
+import { integrationFlow } from '../integration/launchpadFlow.js'
 import * as resources from './resources.ts'
 import * as webCandidates from './webCandidates.ts'
 import * as reopen from './reopen.ts'
@@ -396,6 +397,16 @@ async function setup(t, mode = 'scroll', initial = scroll) {
   }
   return {
     chat,
+    restart() {
+      chat.release()
+      const next = createConversation()
+      next.switchSession('s')
+      t.after(() => next.release())
+      return next
+    },
+    notice(payload) {
+      handlers.get(protocol.channel)({ payload })
+    },
     fixture,
     prompt,
     begin,
@@ -415,6 +426,7 @@ async function setup(t, mode = 'scroll', initial = scroll) {
 }
 resourceFlow(setup)
 protectionFlow(setup)
+integrationFlow(setup)
 test('P0-03: create, edit and reorder an empty group, then explicitly authorize its stable ID for whole-folder movement', async t => {
   const f = await setup(t)
   f.chat.choose({ kind: 'all', layoutMode: 'scroll' })
