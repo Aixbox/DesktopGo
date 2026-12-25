@@ -6,8 +6,9 @@ import type { IconManagerItem, InvalidIconEntry } from '../../types'
 import {
   parsePersistedLayoutStrict,
   readLayoutPayload,
-  writePersistedLayout,
+  resetLayoutsIfCurrent,
 } from '../icon-grid/services/layoutStore'
+import { resetRevision } from '../icon-grid/services/layoutCommit'
 
 // A native dialog owns the focus temporarily. Do not treat loss of focus as
 // approval, or hold a hidden grant if focus doesn't return to this window.
@@ -156,15 +157,9 @@ export async function readResetBaseline() {
   return Promise.all(
     modes.map(async scope => {
       const raw = await readLayoutPayload(scope)
-      const revision = raw === null ? 0 : (parsePersistedLayoutStrict(raw, scope).revision ?? 0)
-      return { scope, raw, revision }
+      if (raw !== null) resetRevision(parsePersistedLayoutStrict(raw, scope))
+      return { scope, raw }
     })
   )
 }
-export async function resetApprovedLayouts(
-  snapshot: Awaited<ReturnType<typeof readResetBaseline>>
-) {
-  await Promise.all(
-    snapshot.map(({ scope, revision }) => writePersistedLayout(null, scope, revision, true))
-  )
-}
+export const resetApprovedLayouts = resetLayoutsIfCurrent

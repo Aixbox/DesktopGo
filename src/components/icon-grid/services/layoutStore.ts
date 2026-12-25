@@ -28,6 +28,14 @@ import { makeFolderId, SCROLL_GROUP_ICONS } from '../model'
 import type { DesktopIcon } from '../../../types'
 import { buildIconSelectionKey } from '../../../lib/iconKey'
 import { flushBackupHistory, recordAutoLayoutSnapshot } from '../../layout-library/layoutLibrary'
+import {
+  calculateLayoutChecksum,
+  serializeLayoutForIntegrity,
+  encodeLayout,
+  commitResetPair,
+  type ResetBaseline,
+} from './layoutCommit'
+export { calculateLayoutChecksum, serializeLayoutForIntegrity } from './layoutCommit'
 
 export const LAYOUT_KEY = 'desktopgo.launchpad.layout.v1'
 export const SCROLL_LAYOUT_KEY = 'desktopgo.launchpad.layout.scroll.v1'
@@ -379,36 +387,6 @@ type PersistedLayoutPayload =
 const isFolderLayoutProfileId = (value: unknown): value is FolderLayoutProfileId =>
   value === 'standard' || value === 'simple' || value === 'big'
 
-const hashLayoutString = (value: string): string => {
-  let hash = 2166136261
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index)
-    hash = Math.imul(hash, 16777619)
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0')
-}
-
-const buildIntegrityPayload = (layout: PersistedLayout) => ({
-  version: 10,
-  items: layout.items,
-  slots: layout.slots ?? [],
-  dockKeys: layout.dockKeys ?? [],
-  pageSize: layout.pageSize,
-  columns: layout.columns,
-  coordinates: layout.coordinates,
-  geometryKey: layout.geometryKey,
-  scrollGroups: layout.scrollGroups,
-  placements: layout.placements,
-  folderProfileId: layout.folderProfileId,
-  hotseatEntries: layout.hotseatEntries,
-})
-
-export const serializeLayoutForIntegrity = (layout: PersistedLayout): string =>
-  JSON.stringify(buildIntegrityPayload(layout))
-
-export const calculateLayoutChecksum = (layout: PersistedLayout): string =>
-  hashLayoutString(serializeLayoutForIntegrity(layout))
-
 export const parsePersistedLayout = (raw: string): PersistedLayout | null => {
   const parsed = JSON.parse(raw) as unknown
   if (!parsed || typeof parsed !== 'object') return null
@@ -633,12 +611,21 @@ const rememberSuccessfulLayout = (key: string, serialized: string, layout?: Pers
   lastRevisionByKey.set(key, Math.max(0, layout.revision ?? 0))
 }
 
-const enqueueLayoutWrite = (key: string, operation: () => Promise<void>): Promise<void> => {
-  const previous = writeQueueByKey.get(key) ?? Promise.resolve()
-  const next = previous.catch(() => undefined).then(operation)
-  writeQueueByKey.set(key, next)
+const enqueueLayoutWrite = (
+  target: string | readonly string[],
+  operation: () => Promise<void>
+): Promise<void> => {
+  // Reserve all keys synchronously, behind both current tails and ahead of any
+  // subsequent single-mode save. A rejected predecessor must not authorize a reset.
+  const keys = typeof target === 'string' ? [target] : target
+  const next = Promise.allSettled(keys.map(key => writeQueueByKey.get(key))).then(results => {
+    const failed = results.find(r => r.status === 'rejected')
+    if (typeof target !== 'string' && failed) throw failed.reason
+    return operation()
+  })
+  for (const key of keys) writeQueueByKey.set(key, next)
   return next.finally(() => {
-    if (writeQueueByKey.get(key) === next) writeQueueByKey.delete(key)
+    for (const key of keys) if (writeQueueByKey.get(key) === next) writeQueueByKey.delete(key)
   })
 }
 
@@ -693,8 +680,7 @@ async function commitLayoutSnapshot(
   let currentLayout = layout
   for (const id of movedOutIconIds) currentLayout = removeLayoutIcon(currentLayout, id)
   const canonicalLayout = createCanonicalLayoutSnapshot(currentLayout)
-  const basePayload = buildIntegrityPayload(canonicalLayout)
-  const content = JSON.stringify(basePayload)
+  const content = serializeLayoutForIntegrity(canonicalLayout)
   if (lastWrittenContentByKey.get(key) === content) {
     writeDiagnosticsByKey.delete(key)
     return
@@ -702,11 +688,7 @@ async function commitLayoutSnapshot(
 
   const revision = (lastRevisionByKey.get(key) ?? 0) + 1
   const nextLayout: PersistedLayout = { ...canonicalLayout, revision }
-  const serialized = JSON.stringify({
-    ...basePayload,
-    revision,
-    checksum: calculateLayoutChecksum(nextLayout),
-  })
+  const serialized = encodeLayout(nextLayout)
   try {
     const validation = validatePersistedLayout(nextLayout)
     if (!validation.valid) {
@@ -806,11 +788,28 @@ export const writePersistedLayout = async (
   return writePersistedLayoutSnapshot(restored, scope, recordSnapshot, expectedRevision)
 }
 
+export function resetLayoutsIfCurrent(baseline: readonly ResetBaseline[]) {
+  const captured = structuredClone(baseline)
+  return enqueueLayoutWrite([LAYOUT_KEY, SCROLL_LAYOUT_KEY], async () => {
+    const written = await commitResetPair(captured, parsePersistedLayoutStrict)
+    for (const { scope, layout, entry } of written) {
+      const key = getLayoutKey(scope)
+      rememberSuccessfulLayout(key, entry.payload, layout)
+      hydrationDiagnosticsByKey.delete(key)
+      writeDiagnosticsByKey.delete(key)
+    }
+    for (const { entry, scope } of written) recordAutoLayoutSnapshot(entry.payload, scope)
+  })
+}
+
+// Keep the existing no-argument service atomic too. Confirmation flows must
+// instead submit the exact earlier snapshot to resetLayoutsIfCurrent.
 export const resetLaunchpadLayout = async () => {
-  await Promise.all([
-    writeLayout([], [], []),
-    writeLayout([], [], [], undefined, undefined, undefined, undefined, 'scroll'),
-  ])
+  const scopes = ['paged', 'scroll'] as const
+  const baseline = await Promise.all(
+    scopes.map(async scope => ({ scope, raw: await readLayoutPayload(scope) }))
+  )
+  await resetLayoutsIfCurrent(baseline)
 }
 
 export const hydrateDockKeys = (
