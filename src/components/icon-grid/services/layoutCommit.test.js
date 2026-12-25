@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
-import { setLayoutHistoryPaused } from '../../layout-library/layoutLibrary.ts'
+import { saveLayoutVersion, setLayoutHistoryPaused } from '../../layout-library/layoutLibrary'
 import { encodeLayout } from './layoutCommit.ts'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -9,13 +10,37 @@ const scopes = ['paged', 'scroll']
 function content(key, revision) {
   return { items: [{ type: 'icon', key }], slots: [key], dockKeys: [], revision }
 }
-async function harness(t) {
-  const store = await import(`./layoutStore.ts?pair-${encodeURIComponent(t.name)}`)
+// Observe the writer boundary before debounce or per-scope history policy can
+// hide a missing/duplicate notification. Only replace this store instance's port.
+async function loadStore(name, realHistory) {
+  const url = new URL(`./layoutStore.ts?pair-${encodeURIComponent(name)}`, import.meta.url).href
+  if (realHistory) return { store: await import(url), history: [] }
+  const source = `export const history = []
+    export function recordAutoLayoutSnapshot(payload, scope) { history.push({payload, scope}) }
+    export async function flushBackupHistory() {}`
+  const port = `data:text/javascript,${encodeURIComponent(source)}#${encodeURIComponent(name)}`
+  const { history } = await import(port)
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL === url && specifier === '../../layout-library/layoutLibrary')
+        return { url: port, shortCircuit: true }
+      return next(specifier, context)
+    },
+  })
+  try {
+    return { store: await import(url), history }
+  } finally {
+    hooks.deregister()
+  }
+}
+async function harness(t, realHistory = false) {
+  const { store, history } = await loadStore(t.name, realHistory)
   const keys = { paged: store.LAYOUT_KEY, scroll: store.SCROLL_LAYOUT_KEY }
   const state = {
     rows: new Map(),
     events: [],
-    history: [],
+    history,
+    saved: [],
     writes: [],
     batches: [],
     beforeSingle: async () => {},
@@ -55,7 +80,7 @@ async function harness(t) {
         return
       }
       case 'save_layout_version':
-        state.history.push(args)
+        state.saved.push(args)
         return
       default:
         throw Error(`Unexpected IPC ${command}`)
@@ -76,21 +101,52 @@ test('a single IPC commits both, including missing, before updating dedupe, hist
   const { state, keys, baseline, store } = await harness(t)
   state.rows.set(keys.scroll, encodeLayout(content('工具🌿', 7)))
   const original = baseline()
+  state.beforeBatch = async () => assert.deepEqual(state.history, [])
   await store.resetLayoutsIfCurrent(original)
   assert.deepEqual(state.events, ['pair'])
   assert.deepEqual(state.batches[0].paged.expected, { state: 'missing' })
   assert.equal(state.batches[0].scroll.expected.raw, original[1].raw)
-  assert.equal(state.history.length, 0)
   await store.flushBackupLayouts()
-  assert.deepEqual(state.history, [
-    { scope: 'paged', kind: 'auto', name: null, payload: state.rows.get(keys.paged) },
-  ])
+  assert.deepEqual(
+    state.history,
+    scopes.map(scope => ({ scope, payload: state.rows.get(keys[scope]) }))
+  )
+  assert.deepEqual(
+    state.history.map(record => JSON.parse(record.payload).revision),
+    [1, 8]
+  )
   for (const scope of scopes) await store.writePersistedLayout(null, scope, undefined, false)
   assert.equal(state.writes.length, 0)
   for (const scope of scopes) await store.writePersistedLayout(content('new'), scope)
   assert.deepEqual(
     state.writes.map(w => JSON.parse(w.payload).revision),
     [2, 9]
+  )
+})
+
+test('real history adapter persists both scopes on the source-aware A5 API, paged only on legacy', async t => {
+  const { state, keys, baseline, store } = await harness(t, true)
+  // Probe the independent A5 source-aware save contract against mock IPC, not
+  // the number of history writes under test. An unknown payload shape fails.
+  const payload = encodeLayout(content('fixture', 7))
+  const source = { kind: 'current' }
+  await saveLayoutVersion({ kind: 'saved', payload, source })
+  assert.equal(state.saved.length, 1)
+  const probe = state.saved.pop().payload
+  const legacy = probe === payload
+  if (!legacy) assert.deepEqual(probe, { raw: payload, source })
+  state.rows.set(keys.scroll, payload)
+  await store.resetLayoutsIfCurrent(baseline())
+  await store.flushBackupLayouts()
+  const expected = legacy ? ['paged'] : scopes
+  assert.deepEqual(
+    state.saved,
+    expected.map(scope => ({
+      scope,
+      kind: 'auto',
+      name: null,
+      payload: state.rows.get(keys[scope]),
+    }))
   )
 })
 
@@ -108,7 +164,8 @@ test('rejects both when a second window edits the same revision at dispatch; doe
   assert.equal(state.rows.get(keys.paged), original[0].raw)
   assert.equal(state.rows.get(keys.scroll), encodeLayout(content('manual', 4)))
   await store.flushBackupLayouts()
-  assert.equal(state.history.length, 0)
+  assert.deepEqual(state.history, [])
+  assert.deepEqual(state.saved, [])
   await store.writePersistedLayout(null, 'paged', undefined, false)
   assert.equal(state.writes.length, 1)
   assert.equal(JSON.parse(state.writes[0].payload).revision, 5)
@@ -161,4 +218,5 @@ test('malformed, duplicate, legacy and damaged approved snapshots never reach wr
     await assert.rejects(store.resetLayoutsIfCurrent([current[0], { scope: 'scroll', raw }]))
   }
   assert.deepEqual(state.events, [])
+  assert.deepEqual(state.history, [])
 })
