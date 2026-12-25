@@ -88,6 +88,143 @@ function setup(responses, ops = ['group.preview']) {
   return { run, sent, events, trace, usage, calls, register, host, fixture }
 }
 
+function continuationRun(responses = [answer('ok')], extra = {}) {
+  const s = setup(responses, ['get_current_draft'])
+  const origin = s.fixture.request.context
+  const continuation = s.host.remember(origin, {
+    readOperation: 'get_current_draft',
+    version: 1,
+    targetIds: ['steam'],
+    constraints: ['游戏分组保留原有成员'],
+    plan: { planId: 'trusted-plan', revision: 7, body: 'raw-payload' },
+    messages: ['untrusted-history'],
+    ...extra,
+  })
+  s.run.runtime = s.host.bind({ ...origin, taskId: 'new-task' }, { continuation })
+  s.run.taskType = 'layout'
+  s.run.summary = 'untrusted-summary'
+  s.run.messages = [
+    { role: 'user', content: 'untrusted-history' },
+    {
+      role: 'assistant',
+      content: 'untrusted-response',
+      contextMessages: [{ role: 'toolResult', content: 'untrusted-tools' }],
+    },
+    { role: 'user', content: '继续，把游戏改成娱乐' },
+  ]
+  s.run.model = { ...s.run.model, contextWindow: 2048 }
+  delete s.run.snapshot
+  s.run.loadSnapshot = async () => {
+    throw Error('continuation must not read the library')
+  }
+  return s
+}
+
+test('host-scoped continuation preserves constraints and current plan without replaying raw history', async () => {
+  const s = continuationRun([search(''), answer('ok')])
+  const result = await executePiAgent(s.run)
+  assert.equal(s.sent.length, 2)
+  for (const messages of s.sent) {
+    const text = JSON.stringify(messages)
+    assert.match(text, /游戏分组保留原有成员/)
+    assert.match(text, /继续，把游戏改成娱乐/)
+    assert.equal(text.match(/trusted-plan/g).length, 1)
+    assert.match(text, /revision.{1,4}7/)
+    assert.doesNotMatch(text, /untrusted|raw-payload/)
+  }
+  assert.equal(result.contextMessages, undefined)
+  assert.doesNotMatch(
+    JSON.stringify([s.usage, s.trace, s.events]),
+    /trusted-plan|游戏分组保留原有成员/
+  )
+})
+
+test('changed scope, revoked grants, different host and unverified history never authorize continuation', async () => {
+  for (const change of [
+    s => (s.run.runtime.context.containerId = 'other'),
+    s => (s.run.runtime.context.selectedIds = ['steam']),
+    s => (s.run.runtime.context.sessionId = 'other-session'),
+    s => s.run.runtime.context.authorizationVersion++,
+    s => (s.run.runtime.context.scope.protectedIds = ['steam']),
+    s => (s.run.runtime.context.scope.allowedIds = ['steam']),
+    s => (s.run.runtime.context.mode = 'suggest'),
+    s => (s.fixture.state.baseline = 'b6'),
+    s => (s.fixture.state.now = 200),
+    s => s.run.runtime.continuation.forget(),
+    s => (s.run.runtime.continuation = JSON.parse(JSON.stringify(s.run.runtime.continuation))),
+    s => (s.run.runtime.registry = createPiHost(s.fixture.authority).registry),
+    s => delete s.run.runtime.continuation,
+  ]) {
+    const s = continuationRun()
+    change(s)
+    await executePiAgent(s.run)
+    assert.doesNotMatch(
+      JSON.stringify(s.sent),
+      /trusted-plan|游戏分组保留原有成员|untrusted|raw-payload/,
+      String(change)
+    )
+  }
+  for (const extra of [
+    { targetIds: ['pin'] },
+    { targetIds: [] },
+    { readOperation: 'unknown' },
+    { constraints: ['C:\\Users\\alice\\private'] },
+    { constraints: ['x'.repeat(601)] },
+  ]) {
+    const s = continuationRun(undefined, extra)
+    await executePiAgent(s.run)
+    assert.doesNotMatch(JSON.stringify(s.sent), /trusted-plan|alice|untrusted|raw-payload/)
+  }
+})
+
+test('continuation is checked again at dispatch and never injected into ordinary chat', async () => {
+  const s = continuationRun()
+  s.run.runtime.budget = () => {
+    s.fixture.state.now = 200
+    return true
+  }
+  await assert.rejects(executePiAgent(s.run), /denied/)
+  assert.equal(s.sent.length, 0)
+  assert.ok(!s.usage.some(e => e.kind === 'model'))
+  for (const taskType of ['chat', undefined]) {
+    const chat = continuationRun([tool('icons_list'), answer('ok')])
+    chat.run.taskType = taskType
+    chat.run.messages.at(-1).content = 'hello'
+    let reads = 0
+    chat.run.loadSnapshot = async () => {
+      reads++
+      throw Error('unexpected')
+    }
+    await executePiAgent(chat.run)
+    assert.equal(reads, 0)
+    assert.doesNotMatch(JSON.stringify(chat.sent), /trusted-plan|游戏分组保留原有成员|untrusted/)
+  }
+})
+
+test('authorized continuation reaches the HTTP payload, but a revoked retry cannot dispatch', async () => {
+  const s = continuationRun()
+  const config = {
+    ...s.run.config,
+    provider: 'custom',
+    compatibleProtocol: 'chat',
+    baseUrl: 'https://example.org',
+  }
+  const bodies = []
+  const connection = piConnection(config, async (input, init) => {
+    bodies.push(await new Request(input, init).text())
+    s.run.runtime.continuation.forget()
+    return new Response('{"error":{"message":"retry"}}', {
+      status: 429,
+      headers: { 'retry-after-ms': '1', 'content-type': 'application/json' },
+    })
+  })
+  await assert.rejects(executePiAgent({ ...s.run, ...connection, config }))
+  assert.equal(bodies.length, 1)
+  assert.match(bodies[0], /trusted-plan/)
+  assert.doesNotMatch(bodies[0], /untrusted|raw-payload/)
+  assert.equal(s.usage.filter(e => e.kind === 'model' && e.status === 'running').length, 1)
+})
+
 test('compact and full Pi load only discovered, authorized preview tools by alias', async () => {
   for (const size of [2048, 8192]) {
     const s = setup(

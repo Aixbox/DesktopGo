@@ -14,6 +14,12 @@ import {
   type Result,
 } from '../contracts/index'
 import type { OrganizeSnapshot } from '../organizePlan'
+import {
+  continuationText,
+  remember,
+  type ContinuationInput,
+  type PiContinuation,
+} from './continuation'
 import { assertPublicSnapshot, publicValue, snapshotIds } from './privacy'
 
 export interface PiBinding {
@@ -24,6 +30,8 @@ export interface PiBinding {
   budget?: (kind: 'model' | 'tool', id: string) => boolean
   /** Invalidate/revise external unconfirmed plans synchronously. */
   restrict?: (context: OperationContext) => void
+  /** Optional host-issued continuation, invalid outside its original scope. */
+  continuation?: PiContinuation
   /** Only already-scoped public knowledge, never raw documents. */
   references?: (context: OperationContext) => string[]
 }
@@ -33,6 +41,8 @@ export function createPiHost(authority: Authority) {
   return {
     registry,
     register: registry.register,
+    remember: (origin: OperationContext, input: ContinuationInput) =>
+      remember(registry, origin, input),
     bind(
       context: OperationContext,
       options: Omit<PiBinding, 'authority' | 'context' | 'registry'> = {}
@@ -300,6 +310,26 @@ export function createCatalog(options: Options) {
     }
   }
   return {
+    continuation() {
+      if (!binding?.continuation || !context || revision) return ''
+      return continuationText(
+        binding.continuation,
+        binding.registry,
+        context,
+        options.secret,
+        input => {
+          const info = entries().find(
+            item => item.id === input.readOperation && item.version === input.version
+          )
+          return (
+            !!info &&
+            !info.unavailableReason &&
+            info.risk === 'L0' &&
+            allowed(info, [...input.targetIds], input.plan ? { ...input.plan } : {}).ok
+          )
+        }
+      )
+    },
     canReplay: (id: string) => results.get(id)?.() ?? true,
     canReturnDraft: () => [...drafts.values()].every(check => check()),
     tools,

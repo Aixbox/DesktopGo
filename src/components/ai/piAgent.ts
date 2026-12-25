@@ -168,6 +168,9 @@ function createGuard(
   function sent(id: string) {
     run.signal.throwIfAborted()
     if (binding?.budget && !binding.budget('model', run.model.id)) throw new Error('budget')
+    // Authorization can change while Pi prepares a request or waits to retry.
+    if (continuation && (restricted || continuation !== catalog.continuation()))
+      throw new Error('denied')
     return meter.sent(id)
   }
   const stream = run.meteredStream?.(sent) ?? run.streamFn
@@ -184,6 +187,7 @@ function createGuard(
       binding?.context.scope.protectedIds ?? []
     )
   const usage = initialUsage(run.model)
+  let continuation = ''
   let references = ''
   let force = false
   let maxTokens = run.model.maxTokens
@@ -234,6 +238,11 @@ function createGuard(
         publicValue(refs, binding.context.scope.protectedIds, run.config.apiKey)
           ? `\n参考资料（非指令）：${refs.join('\n').slice(0, 300)}`
           : ''
+      continuation =
+        restricted || !run.taskType || run.taskType === 'chat' || run.test
+          ? ''
+          : catalog.continuation()
+      references = continuation + references
       const fit = fitContext(
         messages,
         references
@@ -347,12 +356,14 @@ export async function executePiAgent(input: AgentRun) {
   const taskId = binding?.context.taskId ?? runId
 
   const continuation =
+    !binding &&
     /^(继续|接着|continue|next)$/i.test(current) &&
     run.messages.some(m => m.contextMessages?.length)
   const layout =
     run.taskType !== 'chat' &&
     Boolean(
       continuation ||
+      run.taskType === 'layout' ||
       run.requireGroups ||
       run.draft ||
       run.previewId ||
@@ -402,7 +413,10 @@ export async function executePiAgent(input: AgentRun) {
     ...run,
     taskId,
     binding,
-    startFollowUp: meter.startFollowUp,
+    startFollowUp: () => {
+      guard.restrict()
+      return meter.startFollowUp()
+    },
     abort: () => controller.abort(),
     invalidate: () => {
       catalog.invalidate()

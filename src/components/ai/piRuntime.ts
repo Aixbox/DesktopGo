@@ -10,6 +10,7 @@ import type { UsageEvent } from './contracts'
 import type { RuntimeEvent } from './runtime/events'
 export { createPiHost } from './runtime/catalog'
 export type { PiBinding } from './runtime/catalog'
+export type { PiContinuation, ContinuationInput } from './runtime/continuation'
 export type { PiControl } from './runtime/controls'
 export type { RuntimeEvent } from './runtime/events'
 
