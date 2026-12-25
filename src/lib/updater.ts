@@ -24,7 +24,14 @@ export interface AppUpdateInfo {
   date: string | null
 }
 
+// Local updater handle only. Never include in model results, persisted notes or logs.
+export interface UpdateIdentity {
+  version: string
+  candidateId: string
+}
+
 export interface AppUpdateCheckResult {
+  candidate?: UpdateIdentity | null
   configured: boolean
   available: boolean
   currentVersion: string
@@ -71,4 +78,5 @@ export const getUpdaterConfigurationStatus = async (): Promise<UpdaterConfigurat
 export const checkForAppUpdate = async (): Promise<AppUpdateCheckResult> =>
   invoke('check_for_app_update')
 
-export const installAppUpdate = async (): Promise<void> => invoke('install_app_update')
+export const installAppUpdate = async (expected?: UpdateIdentity): Promise<void> =>
+  invoke('install_app_update', { expected })

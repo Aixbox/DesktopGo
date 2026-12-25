@@ -18,6 +18,8 @@ import {
   switchAiProvider,
 } from './aiConfigStore.ts'
 import { resolveModelProfile } from './aiModelProfile.ts'
+import { registerModelUpdateCapabilities } from '../components/ai/product/modelUpdate/service.ts'
+import { createCapabilityRegistry, success } from '../components/ai/contracts/index.ts'
 
 test('one configuration keeps the whole model list across switches and normalizes IDs', () => {
   const names = Array.from({ length: 20 }, (_, index) => `model-${index}`)
@@ -155,12 +157,172 @@ function mockConfigStore(t) {
     delete globalThis.window
   })
   let saved
-  mockIPC((command, args) => {
+  const state = { readsFail: false, failNextSave: false, writes: 0, beforeSave: null }
+  mockIPC(async (command, args) => {
     if (command === 'plugin:store|load') return 1
-    if (command === 'plugin:store|set') saved = JSON.stringify(args.value)
-    if (command === 'plugin:store|get') return [JSON.parse(saved), true]
+    if (command === 'plugin:store|set') {
+      state.writes++
+      saved = JSON.stringify(args.value)
+    }
+    if (command === 'plugin:store|save') {
+      await state.beforeSave?.()
+      if (state.failNextSave) {
+        state.failNextSave = false
+        throw new Error('save failed')
+      }
+    }
+    if (command === 'plugin:store|get') {
+      if (state.readsFail) throw new Error('read failed')
+      return saved ? [JSON.parse(saved), true] : [null, false]
+    }
   })
+  return state
 }
+
+test('read failures never authorize a default draft and ordinary saves compensate in the lock', async t => {
+  const state = mockConfigStore(t)
+  state.readsFail = true
+  const fallback = await loadAiConfig()
+  await assert.rejects(saveAiConfig(DEFAULT_AI_CONFIG), /read failed/)
+  state.readsFail = false
+  await assert.rejects(saveAiConfig({ ...fallback, model: 'stale' }), /reload/)
+  assert.equal(state.writes, 0)
+  const first = await saveAiConfig({ ...DEFAULT_AI_CONFIG, model: 'first' })
+  state.failNextSave = true
+  await assert.rejects(saveAiConfig({ ...first, model: 'second' }), /save failed/)
+  assert.deepEqual(await loadAiConfig(), first)
+  assert.equal(state.writes, 3)
+})
+
+test('two legacy editors cannot overwrite a newer saved draft', async t => {
+  mockConfigStore(t)
+  const a = await loadAiConfig(),
+    b = await loadAiConfig()
+  await saveAiConfig({ ...a, model: 'winner' })
+  await assert.rejects(saveAiConfig({ ...b, model: 'stale' }), /reload/)
+  assert.equal((await loadAiConfig()).model, 'winner')
+})
+
+function registerSwitch() {
+  const scope = {
+    operations: ['product.models', 'product.switchModel'],
+    allowedIds: ['desktopgo.model'],
+    protectedIds: [],
+  }
+  const authority = {
+    now: () => 1,
+    current: () => success({ scope, callerId: 'ui', version: 1, expiresAt: 100 }),
+    consume: () => success(null),
+  }
+  const registry = createCapabilityRegistry(authority)
+  const service = registerModelUpdateCapabilities(registry, authority)
+  const context = {
+    scope,
+    callerId: 'ui',
+    mode: 'collaborate',
+    source: 'chat',
+    authorizationVersion: 1,
+    baseline: 'a',
+    sessionId: 's',
+    taskId: 't',
+  }
+  const request = { context, callId: 'r', confirmation: null, signal: new AbortController().signal }
+  return async () => {
+    const models = await registry.execute({ id: 'product.models', version: 1, args: {} }, request)
+    const args = { snapshot: models.value.snapshot, target: 'second' }
+    const diff = service.preview('switch', args, context).value
+    const confirmation = {
+      planId: 'p',
+      revision: 1,
+      risk: diff.risk,
+      diffIds: [diff.id],
+      targetIds: diff.targetIds,
+    }
+    return () =>
+      registry.execute(
+        { id: 'product.switchModel', version: 1, args },
+        { ...request, confirmation }
+      )
+  }
+}
+
+for (const fail of [false, true])
+  test(`A9 and ordinary saves share one lock during ${fail ? 'compensation' : 'commit'}`, async t => {
+    const state = mockConfigStore(t)
+    if (fail) {
+      // Exercise the WebView path as well as the single-realm fallback.
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks')
+      let tail = Promise.resolve()
+      const names = []
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request(name, run) {
+            names.push(name)
+            const pending = tail.then(run)
+            tail = pending.catch(() => {})
+            return pending
+          },
+        },
+      })
+      t.after(() => {
+        if (descriptor) Object.defineProperty(navigator, 'locks', descriptor)
+        else delete navigator.locks
+        assert.deepEqual(names, Array(3).fill('desktopgo-ai-config'))
+      })
+    }
+    const initial = await saveAiConfig({
+      ...DEFAULT_AI_CONFIG,
+      model: 'first',
+      modelOptions: ['first', 'second'],
+      apiKey: 'synthetic',
+      customPrompt: 'local',
+      enabled: true,
+    })
+    const change = await registerSwitch()()
+    const entered = Promise.withResolvers(),
+      release = Promise.withResolvers()
+    state.beforeSave = async () => {
+      entered.resolve()
+      await release.promise
+    }
+    state.failNextSave = fail
+    const switching = change()
+    await entered.promise
+    const saving = saveAiConfig({ ...initial, customPrompt: 'edited' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(state.writes, 2)
+    release.resolve()
+    const outcome = await switching
+    if (fail) {
+      assert.equal(outcome.partial.state, 'restored')
+      await saving
+      assert.deepEqual(await loadAiConfig(), { ...initial, customPrompt: 'edited' })
+    } else {
+      assert.equal(outcome.value.current.id, 'second')
+      await assert.rejects(saving, /reload/)
+      assert.deepEqual(await loadAiConfig(), { ...initial, model: 'second' })
+    }
+  })
+
+test('A9 rejects an intervening edit or strict read failure without writing', async t => {
+  const state = mockConfigStore(t)
+  const initial = await saveAiConfig({
+    ...DEFAULT_AI_CONFIG,
+    model: 'first',
+    modelOptions: ['first', 'second'],
+    apiKey: 'synthetic',
+    enabled: true,
+  })
+  const prepare = registerSwitch()
+  const change = await prepare()
+  await saveAiConfig({ ...initial, customPrompt: 'updated' })
+  assert.equal((await change()).reason, 'conflict')
+  const other = await prepare()
+  state.readsFail = true
+  assert.equal((await other()).reason, 'failed')
+  assert.equal(state.writes, 2)
+})
 
 test('custom protocols reload discovered and manual models and reset incompatible metadata', async t => {
   mockConfigStore(t)
@@ -182,9 +344,9 @@ test('custom protocols reload discovered and manual models and reset incompatibl
   assert.equal(isAiConfigReady(chat), true)
   assert.equal(resolveModelProfile(chat).contextWindow, 65536)
   const responses = changeAiProtocol(chat, 'responses')
-  await saveAiConfig(responses)
+  const savedResponses = await saveAiConfig(responses)
   assert.deepEqual(await loadAiConfig(), { ...chat, compatibleProtocol: 'responses' })
-  const messages = changeAiProtocol(responses, 'anthropic-messages')
+  const messages = changeAiProtocol(savedResponses, 'anthropic-messages')
   assert.equal(messages.model, '')
   assert.deepEqual(messages.modelOptions, [])
   assert.deepEqual(messages.limits, {})
