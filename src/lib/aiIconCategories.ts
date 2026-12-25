@@ -22,34 +22,60 @@ export type AiIconCategoryRow = AiIconCategoryEntry & {
   uid: string
 }
 
-/** 读取用户层状态（兼容旧格式：无墓碑字段视为空）。 */
-export async function loadAiIconCategoryState(): Promise<AiIconCategoryState> {
-  const raw = await invoke<string | null>('get_layout_payload', { key: AI_ICON_CATEGORIES_KEY })
-  if (!raw) return { entries: [], deletedBuiltinNames: [] }
+export interface CategorySnapshot extends AiIconCategoryState {
+  revision: number
+  /** Opaque CAS acknowledgement. Never a user name, icon ID or access token. */
+  lastChange?: string
+  /** Explicit labels survive even when they contain no rules. */
+  labels: string[]
+}
 
-  try {
-    const parsed = JSON.parse(raw) as { entries?: unknown; deletedBuiltinNames?: unknown }
-    const entries = Array.isArray(parsed.entries)
-      ? parsed.entries
-          .filter(
-            (entry): entry is { name: string; category: string } =>
-              typeof entry === 'object' &&
-              entry !== null &&
-              typeof (entry as { name?: unknown }).name === 'string' &&
-              typeof (entry as { category?: unknown }).category === 'string'
-          )
-          .map(entry => ({ name: entry.name.trim(), category: entry.category.trim() }))
-          .filter(entry => entry.name.length > 0 || entry.category.length > 0)
-      : []
-    const deletedBuiltinNames = Array.isArray(parsed.deletedBuiltinNames)
-      ? parsed.deletedBuiltinNames
-          .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
-          .map(name => name.trim())
-      : []
-    return { entries, deletedBuiltinNames }
-  } catch {
-    return { entries: [], deletedBuiltinNames: [] }
+export async function loadCategorySnapshot(): Promise<CategorySnapshot> {
+  const raw = await invoke<string | null>('get_layout_payload', { key: AI_ICON_CATEGORIES_KEY })
+  if (raw === null) return { entries: [], deletedBuiltinNames: [], labels: [], revision: 0 }
+  const parsed = JSON.parse(raw) as {
+    revision?: number
+    lastChange?: string
+    labels?: unknown
+    entries?: unknown
+    deletedBuiltinNames?: unknown
   }
+  const { revision = 0, labels = [] } = parsed
+  if (
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !Array.isArray(labels) ||
+    !labels.every(label => typeof label === 'string') ||
+    !Array.isArray(parsed.entries) ||
+    !Array.isArray(parsed.deletedBuiltinNames ?? [])
+  )
+    throw new Error('invalid-category-state')
+  const entries = parsed.entries.map(entry => {
+    if (
+      typeof entry?.name !== 'string' ||
+      typeof entry?.category !== 'string' ||
+      !entry.name.trim() ||
+      !entry.category.trim()
+    )
+      throw new Error('invalid-category-state')
+    return { name: entry.name.trim() as string, category: entry.category.trim() as string }
+  })
+  const deletedBuiltinNames = ((parsed.deletedBuiltinNames ?? []) as unknown[]).map(name => {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('invalid-category-state')
+    return name.trim()
+  })
+  return { entries, deletedBuiltinNames, labels, revision, lastChange: parsed.lastChange }
+}
+
+// The legacy settings editor passes replacement arrays, not the original object. Keep its
+// last observed base in this WebView; another window's CAS must force a refresh.
+let observedRevision: number | undefined
+
+/** Preserve W06's public snapshot equality and the existing settings UI data shape. */
+export async function loadAiIconCategoryState(): Promise<AiIconCategoryState> {
+  const { entries, deletedBuiltinNames, revision } = await loadCategorySnapshot()
+  observedRevision = revision
+  return { entries, deletedBuiltinNames }
 }
 
 /**
@@ -57,6 +83,24 @@ export async function loadAiIconCategoryState(): Promise<AiIconCategoryState> {
  * 空条目不入库（仅留在本地编辑中）。墓碑按内置表原名记录。
  */
 export async function saveAiIconCategoryState(state: AiIconCategoryState): Promise<void> {
+  const save = async () => {
+    const snapshot = await loadCategorySnapshot()
+    if (observedRevision !== undefined && observedRevision !== snapshot.revision)
+      throw new Error('conflict')
+    await saveCategorySnapshot({
+      ...snapshot,
+      entries: state.entries,
+      deletedBuiltinNames: state.deletedBuiltinNames,
+      lastChange: undefined,
+    })
+    observedRevision = snapshot.revision + 1
+  }
+  if (globalThis.navigator?.locks) return navigator.locks.request('desktopgo.category.legacy', save)
+  return save()
+}
+
+/** Native SQLite CAS also covers windows outside the Web Locks namespace. */
+export async function saveCategorySnapshot(state: CategorySnapshot): Promise<void> {
   const deduped = new Map<string, AiIconCategoryEntry>()
   for (const entry of state.entries) {
     const name = entry.name.trim()
@@ -67,7 +111,11 @@ export async function saveAiIconCategoryState(state: AiIconCategoryState): Promi
 
   await invoke('set_layout_payload', {
     key: AI_ICON_CATEGORIES_KEY,
+    expectedRevision: state.revision,
     payload: JSON.stringify({
+      revision: state.revision + 1,
+      lastChange: state.lastChange,
+      labels: state.labels,
       entries: [...deduped.values()],
       deletedBuiltinNames: state.deletedBuiltinNames,
     }),
