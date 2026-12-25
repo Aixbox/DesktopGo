@@ -19,7 +19,7 @@ import {
   ICON_CORNER_RADIUS_MIN,
   ICON_OPACITY_MAX,
   ICON_OPACITY_MIN,
-} from '@/types'
+} from '../types/index'
 import { isIconManagerViewMode } from './iconManager'
 import { isHiddenEntryAppearance, type HiddenEntryAppearance } from './hiddenEntryAppearance'
 import {
@@ -363,6 +363,27 @@ async function ensureStoreReady(): Promise<void> {
     })
   }
   await storeReadyPromise
+}
+
+/** Read an existing preference without migrations, repairs or default substitution. */
+export async function peekSetting<K extends ExtendedSettingKey>(
+  key: K
+): Promise<SettingValueMap[K] | null> {
+  const value = await store.get<unknown>(key)
+  return validators[key](value) ? value : null
+}
+
+/** Host-only conditional write. Do not initialize unrelated settings during a plan. */
+export async function replaceSetting<K extends ExtendedSettingKey>(
+  key: K,
+  expected: SettingValueMap[K],
+  next: SettingValueMap[K],
+  guard: () => void
+) {
+  if (!validators[key](next) || (await peekSetting(key)) !== expected) throw new Error('conflict')
+  guard()
+  await store.set(key, next)
+  await store.save()
 }
 
 export async function getSetting<K extends ExtendedSettingKey>(

@@ -8,7 +8,14 @@ import {
   type PlanDiff,
   type PlanRef,
 } from '../contracts/index'
-import { authorize, batches, current, type ActionEffect, type PlanHost } from './execution'
+import {
+  authorize,
+  batches,
+  current,
+  matchesOriginalSetting,
+  type ActionEffect,
+  type PlanHost,
+} from './execution'
 import {
   ensure,
   findRecord,
@@ -64,8 +71,8 @@ function observed(
   const receipt = row.receipts.find(r => r.ids.includes(id))
   if (state === 'skipped' && (undo || receipt)) return manual(id)
   if (d.kind === 'setting') {
-    const expected = applied ? d.target : (d.effective ?? d.saved)
-    if (!equal(value.actual?.[d.key], expected)) return manual(id)
+    if (applied ? !equal(value.actual?.[d.key], d.target) : !matchesOriginalSetting(d, value))
+      return manual(id)
   }
   if (applied && d.recovery !== 'none') {
     if (receipt?.ref && compensationRef && receipt.ref !== compensationRef) return manual(id)
