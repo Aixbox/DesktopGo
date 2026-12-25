@@ -28,6 +28,41 @@ const geometryKey = (width, height, dpr = 1, mode = 'medium') =>
     devicePixelRatio: dpr,
   })
 
+test('hidden Dock exposes whole folders but live saves keep sparse pins through restart and toggle', async () => {
+  const data = fixture()
+  data.layout.slots[2] = null
+  data.layout.dockKeys = ['dock', null, 'folder:work']
+  data.layout.hotseatEntries = [
+    { kind: 'item', id: 'dock' },
+    null,
+    { kind: 'item', id: 'folder:work' },
+  ]
+  const grid = harness(data)
+  grid.update({ dockEnabled: false })
+  await grid.settle()
+  assert.ok(grid.value.outerSlots.includes('folder:work'))
+  assert.ok(grid.value.outerSlots.includes('dock'))
+  const saved = grid.writes.at(-1)
+  assert.deepEqual([...saved[2]], data.layout.dockKeys)
+  assert.deepEqual(saved[9], data.layout.hotseatEntries)
+  assert.ok(!saved[1].includes('folder:work'))
+  const restart = harness({
+    ...data,
+    layout: layoutStore.buildPersistedLayout(...saved.slice(0, 7), saved[8], saved[9]),
+  })
+  await restart.settle()
+  assert.deepEqual([...restart.value.dockKeys], ['dock', 'folder:work'])
+  grid.update({ dockEnabled: true })
+  await grid.settle()
+  assert.deepEqual([...grid.value.dockKeys], ['dock', 'folder:work'])
+  assert.ok(!grid.value.outerSlots.includes('dock'))
+  assert.ok(grid.writes.every(write => write[2].join() === data.layout.dockKeys.join()))
+  const preview = harness(data)
+  preview.update({ dockEnabled: false, previewLayout: data.layout })
+  await preview.settle()
+  assert.equal(preview.writes.length, 0)
+})
+
 function fixture() {
   const icons = ['a', 'b', 'c', 'large', 'last', 'dock'].map(id => ({
     id,
