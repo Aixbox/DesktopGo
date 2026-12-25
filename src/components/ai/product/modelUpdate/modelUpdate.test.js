@@ -8,6 +8,31 @@ import { createCapabilityRegistry, refuse, success } from '../../contracts/index
 import { normalizeAiConfig } from '../../../../lib/aiConfigStore.ts'
 import * as service from './service.ts'
 import * as messages from './messages.ts'
+import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { installAppUpdate } from '../../../../lib/updater.ts'
+
+test('OPS-02 IPC forwards version and candidate only after approval and preserves the legacy call', async t => {
+  globalThis.window = { crypto: globalThis.crypto }
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  const calls = []
+  mockIPC((command, args) => {
+    calls.push([command, args.expected])
+  })
+  const { run, ports, change, approve, state } = fixture()
+  ports.install = installAppUpdate
+  const args = await change('install')
+  assert.equal((await run('install', args)).reason, 'confirmation-required')
+  assert.equal(calls.length, 0)
+  assert.equal((await run('install', args, approve('install', args))).ok, true)
+  await installAppUpdate()
+  assert.deepEqual(calls, [
+    ['install_app_update', state.candidate],
+    ['install_app_update', undefined],
+  ])
+})
 
 const caps = service.modelUpdateCapabilities
 function fixture() {
@@ -32,6 +57,7 @@ function fixture() {
     now: 1,
     approved: null,
     installs: 0,
+    candidate: { version: '1.1.0', candidateId: 'internal-handle' },
     saves: 0,
     checks: 0,
     grant: true,
@@ -48,9 +74,19 @@ function fixture() {
     updater: async () => status,
     check: async () => {
       state.checks++
-      return { ...status, available: !!state.release, update: state.release }
+      return {
+        ...status,
+        available: !!state.release,
+        update: state.release,
+        candidate: state.candidate,
+      }
     },
-    install: async () => {
+    install: async expected => {
+      if (
+        expected?.candidateId !== state.candidate.candidateId ||
+        expected.version !== state.candidate.version
+      )
+        return Promise.reject('update-candidate-changed')
       state.installs++
     },
     load: async () => structuredClone(state.config),
@@ -139,7 +175,7 @@ test('OPS-02 public version, notes and effective limits exclude private fields, 
   assert.equal(models.value.options[0].outputLimit, 3000)
   assert.doesNotMatch(
     JSON.stringify([version, check, models]),
-    /private|fakepriv|https|apiKey|customPrompt|baseUrl/i
+    /private|fakepriv|https|apiKey|customPrompt|baseUrl|internal-handle|candidateId/i
   )
   assert.equal((await run('models', { apiKey: 'privateKey' })).reason, 'invalid')
   ports.check = async () => {
@@ -165,6 +201,7 @@ test('OPS-02 approvals are independent, not automatic, one-use and read back the
   assert.equal((await run('install', install, once)).value.state, 'restart-required')
   assert.equal((await run('install', install, once)).reason, 'expired')
   assert.equal(state.installs, 1)
+  assert.equal(state.checks, 1)
   assert.equal(state.saves, 1)
 })
 
@@ -192,7 +229,7 @@ test('OPS-02 reject changed task, changed release/config, expiry, revoked grant 
     const args = await change(kind),
       req = approve(kind, args)
     if (cause === 'task') req.context = { ...req.context, taskId: 'other' }
-    if (cause === 'release') state.release.body = 'different notes'
+    if (cause === 'release') state.candidate.candidateId = 'another-package'
     if (cause === 'config') state.config.apiKey = 'changed'
     if (cause === 'expired') state.now += 301000
     if (cause === 'revoked' || cause === 'abort')

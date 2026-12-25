@@ -14,7 +14,7 @@ import {
   checkForAppUpdate,
   getUpdaterConfigurationStatus,
   installAppUpdate,
-  type AppUpdateInfo,
+  type UpdateIdentity,
 } from '../../../../lib/updater'
 import {
   checkScope,
@@ -137,7 +137,7 @@ export type UpdateStatus = {
 }
 export type ModelUpdateChange = { snapshot: string; target: string }
 type Snapshot = { owner: string; expires: number } & (
-  | { kind: 'install'; info: AppUpdateInfo; platform: string }
+  | { kind: 'install'; current: string; candidate: UpdateIdentity }
   | { kind: 'switch'; before: string; fingerprint: number[]; options: string[] }
 )
 const versionOk = (value: string) => /^\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]{1,60})?$/.test(value)
@@ -228,6 +228,8 @@ export function registerModelUpdateCapabilities(
     if (
       !info ||
       !versionOk(info.version) ||
+      !result.candidate?.candidateId ||
+      result.candidate.version !== info.version ||
       info.currentVersion !== current ||
       // DesktopGo reports os-arch while the plugin's nested info may only contain os.
       result.target !== config.target
@@ -237,8 +239,8 @@ export function registerModelUpdateCapabilities(
       kind: 'install',
       owner: owner(request.context),
       expires: authority.now() + 300000,
-      info: structuredClone(info),
-      platform: result.target,
+      current,
+      candidate: structuredClone(result.candidate),
     })
     // Plain text only. Never forward endpoints, diagnostics or clickable links.
     const notes = (info.body ?? '')
@@ -259,11 +261,11 @@ export function registerModelUpdateCapabilities(
     const row = snapshots.get(args.snapshot)
     if (!row || row.expires <= authority.now()) return refuse('expired')
     if (row.kind !== kind || row.owner !== owner(context)) return refuse('conflict')
-    const before = row.kind === 'install' ? row.info.currentVersion : row.before
+    const before = row.kind === 'install' ? row.current : row.before
     if (
       before === args.target ||
       !(row.kind === 'install'
-        ? row.info.version === args.target
+        ? row.candidate.version === args.target
         : row.options.includes(args.target))
     )
       return refuse('invalid')
@@ -303,30 +305,20 @@ export function registerModelUpdateCapabilities(
         if (row.kind === 'switch')
           return ports.write(writer => switchModel(writer, row.fingerprint, args.target, guard))
         return exclusive<unknown>(async () => {
-          // The updater has one shared pending slot. Refresh and match the exact approved release.
-          const allowed = guard()
-          if (!allowed.ok) return allowed
-          const result = await ports.check()
-          if (
-            !result.configured ||
-            !result.available ||
-            result.target !== row.platform ||
-            !same(result.update, row.info) ||
-            result.currentVersion !== row.info.currentVersion
-          )
-            return refuse('conflict')
+          // Native code compares and consumes the original candidate under its pending-slot lock.
           const ready = guard()
           if (!ready.ok) return ready
           try {
-            await ports.install()
-          } catch {
+            await ports.install(row.candidate)
+          } catch (error) {
+            if (error === 'update-candidate-changed') return refuse('conflict')
             return {
               ok: false,
               reason: 'partial',
               partial: { state: 'manual', settings: 'update' },
             }
           }
-          return success({ state: 'restart-required', version: row.info.version })
+          return success({ state: 'restart-required', version: row.candidate.version })
         })
       },
     })

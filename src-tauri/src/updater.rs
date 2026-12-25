@@ -26,7 +26,60 @@ static INSTALL_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static AUTO_CHECK_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
-pub struct PendingUpdate(pub Mutex<Option<Update>>);
+pub struct PendingUpdate(Mutex<Option<Candidate<Update>>>);
+
+// Even two checks for the same version may refer to different packages.
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateIdentity {
+    version: String,
+    candidate_id: uuid::Uuid,
+}
+
+struct Candidate<T> {
+    identity: UpdateIdentity,
+    package: T,
+}
+
+impl<T> Candidate<T> {
+    fn new(version: impl Into<String>, package: T) -> Self {
+        Self {
+            identity: UpdateIdentity {
+                version: version.into(),
+                candidate_id: uuid::Uuid::new_v4(),
+            },
+            package,
+        }
+    }
+}
+
+struct InstallGuard<'a>(&'a AtomicBool);
+
+impl Drop for InstallGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn claim_update<'a, T>(
+    pending: &Mutex<Option<Candidate<T>>>,
+    busy: &'a AtomicBool,
+    expected: Option<&UpdateIdentity>,
+) -> Result<(InstallGuard<'a>, T), String> {
+    busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .map_err(|_| "更新安装已在进行中，请稍候。".to_string())?;
+    let guard = InstallGuard(busy);
+    let mut slot = pending
+        .lock()
+        .map_err(|_| "无法读取待安装更新状态".to_string())?;
+    if expected.is_some() && slot.as_ref().map(|item| &item.identity) != expected {
+        return Err("update-candidate-changed".into());
+    }
+    let candidate = slot
+        .take()
+        .ok_or_else(|| "没有待安装的更新，请先执行“检查更新”。".to_string())?;
+    Ok((guard, candidate.package))
+}
 
 /// 持久化的更新元数据（不含 Update 对象，因为它不可序列化）
 #[derive(Serialize, Deserialize, Clone)]
@@ -68,6 +121,7 @@ pub struct UpdateCheckResult {
     pub target: String,
     pub endpoints: Vec<String>,
     pub update: Option<UpdateMetadata>,
+    pub candidate: Option<UpdateIdentity>,
     pub message: Option<String>,
 }
 
@@ -179,7 +233,7 @@ pub(crate) fn schedule_startup_update_check(app_handle: AppHandle) {
                 // 写入 PendingUpdate 状态,让设置页可以直接读取
                 if let Some(pending_update) = app_handle.try_state::<PendingUpdate>() {
                     if let Ok(mut guard) = pending_update.0.lock() {
-                        *guard = Some(update);
+                        *guard = Some(Candidate::new(&version, update));
                     }
                 }
 
@@ -233,6 +287,7 @@ pub async fn check_for_app_update(
             target: status.target,
             endpoints: status.endpoints,
             update: None,
+            candidate: None,
             message: status.message,
         });
     }
@@ -258,10 +313,12 @@ pub async fn check_for_app_update(
         clear_update_metadata(&app_handle);
     }
 
+    let entry = update.map(|update| Candidate::new(update.version.clone(), update));
+    let candidate = entry.as_ref().map(|item| item.identity.clone());
     *pending_update
         .0
         .lock()
-        .map_err(|_| "无法写入待安装更新状态".to_string())? = update;
+        .map_err(|_| "无法写入待安装更新状态".to_string())? = entry;
 
     Ok(UpdateCheckResult {
         configured: true,
@@ -270,6 +327,7 @@ pub async fn check_for_app_update(
         target: status.target,
         endpoints: status.endpoints,
         update: metadata,
+        candidate,
         message: if has_update {
             Some("检测到可用更新。".into())
         } else {
@@ -281,20 +339,10 @@ pub async fn check_for_app_update(
 pub async fn install_app_update(
     app_handle: AppHandle,
     pending_update: State<'_, PendingUpdate>,
+    expected: Option<UpdateIdentity>,
 ) -> Result<(), String> {
-    if INSTALL_IN_PROGRESS
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return Err("更新安装已在进行中，请稍候。".into());
-    }
-
-    let update = pending_update
-        .0
-        .lock()
-        .map_err(|_| "无法读取待安装更新状态".to_string())?
-        .take()
-        .ok_or_else(|| "没有待安装的更新，请先执行“检查更新”。".to_string())?;
+    let (_guard, update) =
+        claim_update(&pending_update.0, &INSTALL_IN_PROGRESS, expected.as_ref())?;
 
     let app_handle_started = app_handle.clone();
     let app_handle_installing = app_handle.clone();
@@ -331,8 +379,6 @@ pub async fn install_app_update(
             },
         )
         .await;
-
-    INSTALL_IN_PROGRESS.store(false, Ordering::SeqCst);
 
     match install_result {
         Ok(_) => {
@@ -471,4 +517,52 @@ fn parse_endpoint_urls(endpoints: &[String]) -> Result<Vec<Url>, String> {
             Url::parse(endpoint).map_err(|error| format!("更新地址 `{endpoint}` 无法解析：{error}"))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_replacement_even_at_same_version_preserves_new_candidate() {
+        let busy = AtomicBool::new(false);
+        let first = Candidate::new("1.1.0", "old");
+        let approved = first.identity.clone();
+        let pending = Mutex::new(Some(first));
+        std::thread::scope(|scope| {
+            scope.spawn(|| *pending.lock().unwrap() = Some(Candidate::new("1.1.0", "new")));
+        });
+        assert!(claim_update(&pending, &busy, Some(&approved)).is_err());
+        assert!(!busy.load(Ordering::SeqCst));
+        let current = pending.lock().unwrap().as_ref().unwrap().identity.clone();
+        let wrong_version = UpdateIdentity {
+            version: "1.2.0".into(),
+            ..current.clone()
+        };
+        assert!(claim_update(&pending, &busy, Some(&wrong_version)).is_err());
+        let (guard, package) = claim_update(&pending, &busy, Some(&current)).unwrap();
+        assert_eq!(package, "new");
+        assert!(busy.load(Ordering::SeqCst));
+        assert!(claim_update(&pending, &busy, None).is_err());
+        assert!(busy.load(Ordering::SeqCst));
+        drop(guard);
+        assert!(!busy.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn empty_slot_and_failed_installation_release_busy_flag_for_legacy_ui() {
+        let busy = AtomicBool::new(false);
+        let pending = Mutex::new(None);
+        let candidate = Candidate::new("1.1.0", "package");
+        assert!(claim_update(&pending, &busy, Some(&candidate.identity)).is_err());
+        assert!(claim_update(&pending, &busy, None).is_err());
+        assert!(!busy.load(Ordering::SeqCst));
+        *pending.lock().unwrap() = Some(candidate);
+        let fail = || -> Result<(), String> {
+            let (_guard, _) = claim_update(&pending, &busy, None)?;
+            Err("installation failed".into())
+        };
+        assert_eq!(fail().unwrap_err(), "installation failed");
+        assert!(!busy.load(Ordering::SeqCst));
+    }
 }
