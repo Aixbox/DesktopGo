@@ -380,6 +380,18 @@ export const SETTINGS_SEARCH_CATALOG: readonly SettingsSearchSection[] = [
     englishLabel: 'AI Assistant',
     settings: [
       {
+        id: 'ai-usage',
+        label: '用量统计',
+        englishLabel: 'Usage statistics',
+        keywords: ['用量', 'Token', '费用', '请求次数', '月度提醒', 'cost', 'requests', 'budget'],
+      },
+      {
+        id: 'ai-web',
+        label: '联网辅助分类',
+        englishLabel: 'Web-assisted classification',
+        keywords: ['联网', '检索缓存', '搜索授权', 'Exa', 'web search', 'search cache'],
+      },
+      {
         id: 'ai-cli',
         label: '安装 CLI',
         englishLabel: 'Install DesktopGo CLI',

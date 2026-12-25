@@ -27,7 +27,10 @@ import {
 } from 'lucide-react'
 import { AboutPanel } from '@/components/settings/AboutPanel'
 import { BackupPanel } from '@/components/settings/BackupPanel'
-import { AiSettingsPanel } from '@/components/settings/AiSettingsPanel'
+import { AiSettingsPage } from '@/components/settings/AiSettingsPanel'
+import { AI_WINDOW_EVENT, createEventInbox, type WindowEvent } from './ai/contracts'
+import { aiTabTarget, navigationTarget, type SettingsTarget } from './settings/aiUsage/navigation'
+import { SettingsEntry } from './settings/aiUsage/SettingsEntry'
 import { GeneralSettingsPanel } from '@/components/settings/GeneralSettingsPanel'
 import { IconManagerPanel } from '@/components/settings/IconManagerPanel'
 import { LayoutLibraryPanel } from '@/components/settings/LayoutLibraryPanel'
@@ -61,30 +64,31 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
   about: 'max-w-[1360px]',
 }
 
-function tabTarget(tab: string | null) {
+function tabTarget(tab: string | null): SettingsTarget | null {
   if (tab === HIDDEN_ICON_MANAGER_TAB) {
     return { navKey: 'iconManager' as const, setting: { id: tab } }
   }
   if (tab === 'launchpad-shortcut' || tab === 'search-shortcut') {
     return { navKey: 'settings' as const, setting: { id: tab } }
   }
-  return tab === 'ai' ? ({ navKey: tab, setting: { id: 'ai-model-connection' } } as const) : null
+  return tab === 'ai' ? { navKey: tab, setting: { id: 'ai-model-connection' } } : aiTabTarget(tab)
 }
 
 export function Settings() {
   const { language } = useI18n()
   const toast = useToast()
   const initialTab = useMemo(() => new URLSearchParams(window.location.search).get('tab'), [])
-  const [selectedSetting, setSelectedSetting] = useState<{
-    navKey: SettingsNavKey
-    setting: { id: string; fallbackId?: string }
-  } | null>(() => tabTarget(initialTab))
+  const [selectedSetting, setSelectedSetting] = useState<SettingsTarget | null>(() =>
+    tabTarget(initialTab)
+  )
+  const [focused, setFocused] = useState<string>()
   const [activeNav, setActiveNav] = useState<SettingsNavKey>(
     () =>
       selectedSetting?.navKey ?? NAV_ITEMS.find(item => item.key === initialTab)?.key ?? 'settings'
   )
   const settingsMainRef = useRef<HTMLElement>(null)
   const navigate = useCallback((key: SettingsNavKey) => {
+    setFocused(undefined)
     setSelectedSetting(null)
     setActiveNav(key)
   }, [])
@@ -107,14 +111,25 @@ export function Settings() {
   const activeNavItem = navItems.find(item => item.key === activeNav) ?? navItems[0]
 
   useEffect(() => {
+    const accept = createEventInbox()
+    const unsubscribe = getCurrentWindow().listen<WindowEvent>(AI_WINDOW_EVENT, ({ payload }) => {
+      if (payload?.kind !== 'navigate' || !accept(payload)) return
+      const target = navigationTarget(payload.target)
+      if (!target) return
+      setFocused(target.setting.id)
+      setSelectedSetting(target)
+      setActiveNav(target.navKey)
+    })
     const unlisten = getCurrentWindow().listen<string>('desktopgo:settings-tab', event => {
       const target = tabTarget(event.payload)
       const tab = target?.navKey ?? NAV_ITEMS.find(item => item.key === event.payload)?.key
       if (!tab) return
+      setFocused(target?.setting.id)
       setSelectedSetting(target)
       setActiveNav(tab)
     })
     return () => {
+      void unsubscribe.then(dispose => dispose())
       void unlisten.then(dispose => dispose())
     }
   }, [])
@@ -123,7 +138,7 @@ export function Settings() {
     const main = settingsMainRef.current
     if (!main || selectedSetting?.navKey !== activeNav) return
     const { id, fallbackId } = selectedSetting.setting
-    if (id === HIDDEN_ICON_MANAGER_TAB) {
+    if (!id || id === HIDDEN_ICON_MANAGER_TAB) {
       main.scrollTop = 0
       return
     }
@@ -192,6 +207,7 @@ export function Settings() {
         <nav className="flex min-h-0 flex-1 flex-col px-3 py-3">
           <SettingsSearch
             onSelect={result => {
+              setFocused(result.setting.id)
               setSelectedSetting(result)
               setActiveNav(result.navKey)
             }}
@@ -225,9 +241,24 @@ export function Settings() {
           </p>
         </WindowTitlebar>
 
+        {['settings', 'search', 'iconManager'].includes(activeNav) && (
+          <div className="px-6">
+            <SettingsEntry
+              key={`${activeNav}:${focused}:${selectedSetting?.contextKey}`}
+              current={focused}
+              contextKey={
+                focused === selectedSetting?.setting.id ? selectedSetting?.contextKey : undefined
+              }
+              english={language === 'en'}
+            />
+          </div>
+        )}
         <NativeScrollArea asChild>
           <main
             ref={settingsMainRef}
+            onFocusCapture={event =>
+              setFocused(event.target.closest<HTMLElement>('[data-setting-id]')?.dataset.settingId)
+            }
             className="settings-content-surface settings-main-scroll min-h-0 flex-1 overflow-y-auto rounded-tl-4xl border-l border-t border-border/80 bg-background px-6 py-6 xl:px-8"
           >
             <div className={cn('mx-auto w-full', NAV_CONTENT_WIDTH[activeNav])}>
@@ -242,7 +273,9 @@ export function Settings() {
               )}
               {activeNav === 'layoutLibrary' && <LayoutLibraryPanel />}
               {activeNav === 'operationLog' && <OperationLogPanel />}
-              {activeNav === 'ai' && <AiSettingsPanel />}
+              {activeNav === 'ai' && (
+                <AiSettingsPage target={selectedSetting} onSelect={setSelectedSetting} />
+              )}
               {activeNav === 'backup' && <BackupPanel />}
               {activeNav === 'update' && <UpdatePanel />}
               {activeNav === 'about' && <AboutPanel />}

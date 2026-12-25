@@ -32,6 +32,11 @@ import { textareaBaseClassName } from '@/components/ui/inputStyles'
 import { Select } from '@/components/ui/select'
 import { SettingCard } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
+import { WebSettingsView } from './aiWeb/WebSettingsView'
+import { UsageView } from './aiUsage/UsageView'
+import { testModelConnection } from './aiUsage/ready'
+import { action, settingsText } from './aiUsage/messages'
+import type { SettingsTarget } from './aiUsage/navigation'
 
 const PROVIDER_LABELS = {
   openai: 'OpenAI',
@@ -56,8 +61,61 @@ const CONNECTION_HINTS = {
     '填写服务商提供的接口地址和 API Key，按其文档选择请求协议。AI 整理需要模型支持流式输出和工具调用。',
 }
 
+export function AiSettingsPage({
+  target,
+  onSelect,
+}: {
+  target: SettingsTarget | null
+  onSelect: (target: SettingsTarget) => void
+}) {
+  const { language } = useI18n()
+  const t = settingsText(language === 'en')
+  const id = target?.setting.id
+  const tab = id === 'ai-usage' || id === 'ai-web' ? id : 'ai-model-connection'
+  const [visitedModel, setVisitedModel] = useState(tab === 'ai-model-connection')
+  if (!visitedModel && tab === 'ai-model-connection') setVisitedModel(true)
+  const [route, setRoute] = useState({ target, revision: 0 })
+  if (route.target !== target) setRoute({ target, revision: route.revision + 1 })
+  const tabs = {
+    'ai-model-connection': t('模型与分类'),
+    'ai-usage': t('用量统计'),
+    'ai-web': t('联网辅助分类'),
+  }
+  return (
+    <div className="space-y-4">
+      <nav className="flex flex-wrap gap-2" aria-label={translate('AI 助手')}>
+        {Object.entries(tabs).map(([key, label]) => (
+          <button
+            type="button"
+            key={key}
+            aria-current={tab === key ? 'page' : undefined}
+            className={`${action} aria-[current=page]:bg-accent font-medium`}
+            onClick={() => onSelect({ navKey: 'ai', setting: { id: key } })}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === 'ai-usage' ? (
+        <div data-setting-id="ai-usage">
+          <UsageView key={route.revision} initial={target?.filter} t={t} />
+        </div>
+      ) : tab === 'ai-web' ? (
+        <div data-setting-id="ai-web">
+          <WebSettingsView t={t} />
+        </div>
+      ) : null}
+      {(visitedModel || tab === 'ai-model-connection') && (
+        <div hidden={tab !== 'ai-model-connection'}>
+          <AiSettingsPanel />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AiSettingsPanel() {
-  useI18n()
+  const locale = useI18n()
   const toast = useToast()
   const [config, setConfig] = useState<AiConfig>(DEFAULT_AI_CONFIG)
   const [loading, setLoading] = useState(true)
@@ -125,12 +183,13 @@ export function AiSettingsPanel() {
     setTesting(true)
     try {
       const { runPi } = await import('../ai/piRuntime')
-      await runPi({
-        requestId: createAiOrganizeId('ai-test'),
+      await testModelConnection(
+        runPi,
+        createAiOrganizeId('ai-test'),
         config,
-        test: true,
-        messages: [{ role: 'user', content: '请简短回复：连接成功' }],
-      })
+        settingsText(locale.language === 'en'),
+        toast
+      )
       toast.success(translate('连接成功，AI 配置可用。'), {
         key: 'settings-ai',
         title: translate('AI 助手'),

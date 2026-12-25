@@ -17,7 +17,9 @@ export function locateSetting(container: HTMLElement, id: string, fallbackId?: s
     highlightTimer = window.setTimeout(() => {
       target.classList.remove('settings-search-highlight')
     }, 1800)
-    target.scrollIntoView({ block: 'start' })
+    // Keep the AI sub-navigation visible when locating a whole view, even on a long report.
+    if (id === 'ai-usage' || id === 'ai-web') container.scrollTop = 0
+    else target.scrollIntoView({ block: 'start' })
     const controls = [target, ...target.querySelectorAll<HTMLElement>(FOCUSABLE)]
     const control = controls.find(
       element =>
