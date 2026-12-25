@@ -23,10 +23,15 @@ use super::import::icon_entry_dir_windows;
 pub(in crate::icons) fn create_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: CreateIconEntryInput,
+    expected: Option<&str>,
+    receipt: &mut Option<(String, String)>,
 ) -> Result<ImportDroppedPathsResult, imported_files::ImportError> {
     let _guard = lock_icon_library_for_edit()?;
+    let snapshot = match expected {
+        Some(token) => super::delta::guarded_snapshot(app_handle, None, token)?,
+        None => load_icon_library_snapshot(app_handle)?,
+    };
     let mut entry = NormalizedIconEntry::from_create(&input)?;
-    let snapshot = load_icon_library_snapshot(app_handle)?;
     let moving =
         input.move_source_file && !entry.writes_direct_snapshot() && entry.origin == "import";
     let duplicate = if moving {
@@ -81,8 +86,11 @@ pub(in crate::icons) fn create_icon_entry_windows(
             app_handle,
             entry,
             destination_path.as_deref(),
-            &mut created_icon,
             moved.as_ref(),
+            CreateOutput {
+                created_icon: &mut created_icon,
+                receipt: expected.map(|_| receipt),
+            },
         )
     })();
     if let Err(error) = result {
@@ -373,13 +381,22 @@ fn rollback_moved_source(error: String, moved: Option<(PathBuf, PathBuf)>) -> St
     }
 }
 
+struct CreateOutput<'a> {
+    created_icon: &'a mut Option<String>,
+    receipt: Option<&'a mut Option<(String, String)>>,
+}
+
 fn write_created_entry(
     app_handle: &tauri::AppHandle,
     entry: NormalizedIconEntry,
     destination_path: Option<&Path>,
-    created_icon: &mut Option<String>,
     moved: Option<&(PathBuf, PathBuf)>,
+    output: CreateOutput<'_>,
 ) -> Result<(), String> {
+    let CreateOutput {
+        created_icon,
+        receipt,
+    } = output;
     let created_scan = match destination_path {
         Some(path) => scan_managed_shortcut(path)
             .ok_or_else(|| "Created icon entry could not be read".to_string())?,
@@ -406,6 +423,9 @@ fn write_created_entry(
         None if entry.origin == "new" => None,
         None => Some(Record::for_icon(&item, Action::Import)),
     };
+    if let Some(output) = receipt {
+        *output = Some((item.id.clone(), super::delta::fingerprint(&item)?));
+    }
     snapshot.icons.push(item);
     write_icon_snapshot(app_handle, IconSource::Library, &snapshot)?;
     if let Some(event) = event {

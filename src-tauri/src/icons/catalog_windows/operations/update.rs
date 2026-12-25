@@ -29,10 +29,14 @@ pub(in crate::icons) fn update_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: UpdateIconEntryInput,
     scope: &crate::hidden_icons::EditAccess<'_>,
-) -> Result<(), String> {
+    expected: Option<&str>,
+) -> Result<Option<String>, String> {
     let _library = lock_icon_library_for_edit()?;
     scope.check()?;
-    let mut snapshot = load_icon_library_snapshot(app_handle)?;
+    let mut snapshot = match expected {
+        Some(token) => super::delta::guarded_snapshot(app_handle, Some(&input.id), token)?,
+        None => load_icon_library_snapshot(app_handle)?,
+    };
     let item_index = super::edit_index(&snapshot, &input.id, scope.hidden())?;
     let entry = NormalizedIconEntry::from_update(&input)?;
     let original_item = snapshot.icons[item_index].clone();
@@ -71,7 +75,9 @@ pub(in crate::icons) fn update_icon_entry_windows(
             destination_path.as_deref(),
         );
     }
-    Ok(())
+    expected
+        .map(|_| super::delta::fingerprint(&snapshot.icons[item_index]))
+        .transpose()
 }
 
 fn changes_to_duplicate_identity(

@@ -99,6 +99,9 @@ pub enum DragOutKind {
 
 #[derive(Serialize)]
 pub struct IconLibraryDelta {
+    /// Only for full reads. Independent of thumbnail size and the incremental read cache.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub managed_versions: Option<std::collections::BTreeMap<String, String>>,
     pub revision: String,
     pub order: Vec<String>,
     pub changed: Vec<DesktopIcon>,
