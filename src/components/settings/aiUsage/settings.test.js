@@ -18,6 +18,7 @@ import * as messages from './messages.ts'
 import * as format from './format.ts'
 import * as ready from './ready.ts'
 import { createMeter } from '../../ai/runtime/events.ts'
+import { loadAiOrganizeSessions, loadUsageHistory } from '../../../lib/aiOrganizeSessions.ts'
 
 let access
 const storage = ['desktopgo', 'ai', 'usage', 'v1'].join('.')
@@ -116,10 +117,10 @@ function harness(path, name, props, modules = {}) {
   }
 }
 const settle = () => new Promise(resolve => setImmediate(resolve))
-function local(t, readHistory = () => null) {
+function local(t, readHistory = () => null, initialLedger = null) {
   access = ready.createUsageAccess()
   let chain = Promise.resolve()
-  let ledger = null
+  let ledger = initialLedger
   const calls = []
   globalThis.window = { crypto }
   const original = Object.getOwnPropertyDescriptor(navigator, 'locks')
@@ -551,6 +552,267 @@ test('known zero, partially known zero and missing are consistent in each group,
   assert.deepEqual(values(partial, 'Input'), Array(count).fill('0*'))
   assert.deepEqual(values(partial, 'Total tokens'), Array(count).fill('0*'))
   assert.deepEqual(values(partial, 'Model cache write'), Array(count).fill('Unknown'))
+})
+
+test('P0-23: damaged history never closes migration; corrected payload retries through the same access', async t => {
+  let raw
+  const calls = local(t, () => raw)
+  const turn = {
+    id: 'm1',
+    role: 'assistant',
+    content: 'synthetic',
+    usage: { model: 'demo', inputTokens: 12, outputTokens: 15, requests: 1 },
+  }
+  const payload = message => JSON.stringify({ sessions: [{ id: 's1', messages: [message] }] })
+  for (raw of [
+    '{"sessions":[',
+    '{}',
+    'null',
+    '',
+    '[]',
+    '{"sessions":{}}',
+    '{"sessions":[null]}',
+    '{"sessions":[{"id":"s1","messages":{}}]}',
+    payload({ ...turn, usage: 'broken' }),
+    payload({ ...turn, usage: { inputTokens: -1 } }),
+  ]) {
+    await assert.rejects(loadAiOrganizeSessions(), { message: 'Invalid session history' })
+    assert.equal(await access.ready(), false)
+    assert.equal((await access.load({})).ok, false)
+    await assert.rejects(
+      ready.withConnectionUsage(assert.fail, zh, { info: assert.fail, error: assert.fail }, access),
+      ready.UsageInitializationError
+    )
+  }
+  assert.ok(calls.every(([cmd]) => cmd === 'get_layout_payload'))
+  raw = '{}'
+  await assert.rejects(loadAiOrganizeSessions(), { message: 'Invalid session history' })
+  raw = payload(turn)
+  assert.equal(await access.ready(), true)
+  const all = (await access.load({})).value
+  assert.equal(all.totals.totalTokens, 27)
+  assert.equal(all.coverage.totalTokens, 'known')
+  assert.equal(all.coverage.cachedTokens, 'unknown')
+  assert.equal(all.totals.requests, 1)
+  assert.equal(all.unknownDate, true)
+  assert.equal(all.firstKnownAt, null)
+  assert.equal(all.details[0].startedAt, 0)
+  assert.equal((await access.load(usageRange('today'))).value.totals.sessions, 0)
+  assert.match(markup(all, en), /27 Token/)
+  assert.match(markup(all, en), /Undated records/)
+  assert.equal(calls.filter(([cmd]) => cmd === 'set_layout_payload').length, 1)
+  assert.equal((await loadAiOrganizeSessions())[0].messages[0].content, 'synthetic')
+})
+
+test('P0-22: strict migration preserves true zero, partial inputs, missing model, explicit total and unknown counts', async t => {
+  const message = (id, usage) => ({
+    id,
+    role: 'assistant',
+    content: 'private-body',
+    createdAt: 'bad-date',
+    usage,
+  })
+  const messages = [
+    message('zero', {
+      model: 'known',
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      requests: 1,
+    }),
+    message('partial', { model: 'partial', inputTokens: 0, requests: 1 }),
+    message('missing', { model: 'unknown-counts', requests: 1 }),
+    message('output', { outputTokens: 15, requests: 1 }),
+    message('total', { model: 'explicit', totalTokens: 0, requests: 1 }),
+    message('legacy', { model: 'no-requests', totalTokens: 12 }),
+  ]
+  local(t, () => JSON.stringify({ sessions: [{ id: 'legacy', messages }] }))
+  const all = (await access.load({})).value
+  assert.equal(all.totals.requests, 5)
+  assert.equal(all.totals.totalTokens, 27)
+  assert.equal(all.coverage.totalTokens, 'partial')
+  assert.equal(all.groups.find(g => g.by === 'model' && g.key === null).totals.outputTokens, 15)
+  for (const [model, display] of [
+    ['known', '0'],
+    ['partial', '0*'],
+    ['unknown-counts', 'Unknown'],
+    ['explicit', '0'],
+    ['no-requests', '12'],
+  ]) {
+    const result = (await access.load({ model })).value
+    const html = markup(result, en)
+    assert.ok(html.includes(` · ${display} Token · `), model)
+    assert.ok(html.includes(`>${display}</dd>`), model)
+  }
+  const zero = (await access.load({ model: 'known' })).value
+  assert.equal(zero.coverage.cachedTokens, 'known')
+  assert.equal(zero.coverage.cacheWriteTokens, 'unknown')
+})
+
+test('P0-23: legacy archive residual, duplicate turns, private fields, clear and restart', async t => {
+  const turn = {
+    id: 'private-id',
+    role: 'assistant',
+    content: 'private-body',
+    usage: {
+      model: 'C:\\private-path',
+      inputTokens: 2,
+      outputTokens: 5,
+      requests: 1,
+      apiKey: 'private-key',
+    },
+  }
+  const session = {
+    id: 'private-session',
+    title: 'private-title',
+    archivedTokens: 10,
+    archivedMessages: [turn, turn],
+    messages: [
+      turn,
+      {
+        ...turn,
+        id: 'new-message',
+        usage: { model: 'sk-private-key', totalTokens: 2, requests: 1 },
+      },
+    ],
+  }
+  const raw = JSON.stringify({
+    sessions: [
+      session,
+      session,
+      {
+        id: 'old',
+        earlierTurns: [
+          { role: 'user', content: 'private-user' },
+          { role: 'assistant', content: 'private-body' },
+        ],
+        archivedTokens: 11,
+      },
+    ],
+  })
+  const calls = local(t, () => raw)
+  const projected = JSON.stringify(await loadUsageHistory())
+  assert.doesNotMatch(projected, /private-body|private-title|private-user|apiKey/)
+  const report = (await access.load({})).value
+  assert.equal(report.totals.totalTokens, 23)
+  assert.equal(report.totals.requests, 2)
+  assert.equal(report.unknownDate, true)
+  const writes = () => calls.filter(([cmd]) => cmd === 'set_layout_payload')
+  assert.equal(writes().length, 1)
+  assert.doesNotMatch(writes()[0][1].payload, /private|new-message|earlierTurns|apiKey|content/)
+  const approval = await usagePort.prepareClear({})
+  assert.ok((await usagePort.clear({}, approval.value.approvalRef)).ok)
+  const reopened = ready.createUsageAccess()
+  assert.equal((await reopened.load({})).value.hasRecords, false)
+  assert.equal(writes().length, 2)
+  assert.ok(writes().every(([, args]) => args.key === storage))
+})
+
+test('absent storage and empty sessions are valid', async t => {
+  let raw = null
+  const calls = local(t, () => raw)
+  for (raw of [null, '{"sessions":[]}', '{"sessions":[{"id":"empty","messages":[]}]}'])
+    assert.deepEqual(await loadUsageHistory(), [])
+  assert.ok(await access.ready())
+  assert.equal((await access.load({})).value.hasRecords, false)
+  assert.equal(calls.filter(([cmd]) => cmd === 'set_layout_payload').length, 1)
+})
+
+test('chat loader independently rejects damaged data after usage initialization, reads once and never writes', async t => {
+  let raw = null
+  const calls = local(t, () => {
+    if (raw === 'ipc') throw Error('private-path')
+    return raw
+  })
+  assert.ok(await access.ready())
+  calls.length = 0
+  for (raw of [
+    'ipc',
+    '',
+    '{"sessions":["private-prompt"',
+    'null',
+    '{}',
+    '[]',
+    '{"sessions":1}',
+    '{"sessions":[{}]}',
+    '{"sessions":[{"messages":[null]}]}',
+    '{"sessions":[{"messages":[{"role":"user","content":12}]}]}',
+    '{"sessions":[{"messages":[{"role":"other","content":"private-prompt"}]}]}',
+  ]) {
+    const before = calls.length
+    await assert.rejects(loadAiOrganizeSessions(), { message: 'Invalid session history' })
+    assert.equal(calls.length, before + 1)
+  }
+  for (raw of [
+    null,
+    '{"sessions":[]}',
+    '{"sessions":[{"id":"draft","messages":[],"snapshots":[]}]}',
+  ]) {
+    const before = calls.length
+    assert.deepEqual(await loadAiOrganizeSessions(), [])
+    assert.equal(calls.length, before + 1)
+  }
+  raw = JSON.stringify({
+    sessions: [
+      {
+        id: 'old',
+        earlierTurns: [
+          { role: 'user', content: 'legacy question' },
+          { role: 'assistant', content: 'legacy answer' },
+        ],
+        messages: [{ role: 'user', content: 'new' }],
+        archivedTokens: 5,
+      },
+      { id: 'draft', messages: [], snapshots: [] },
+    ],
+  })
+  const before = calls.length
+  const sessions = await loadAiOrganizeSessions()
+  assert.equal(calls.length, before + 1)
+  assert.equal(sessions.length, 1)
+  assert.equal(sessions[0].archivedMessages[1].content, 'legacy answer')
+  assert.equal(sessions[0].messages[0].content, 'new')
+  assert.equal(sessions[0].archivedTokens, 5)
+  raw = JSON.stringify({ sessions: [{ id: 'legacy-rollup', archivedTokens: 17 }] })
+  assert.equal((await loadAiOrganizeSessions())[0].archivedTokens, 17)
+  assert.ok(calls.every(([cmd, args]) => cmd === 'get_layout_payload' && args.key !== storage))
+})
+
+test('v1 imported ledger loads unchanged without reading normalized or damaged sessions', async t => {
+  const row = {
+    kind: 'history',
+    id: 'h',
+    taskId: 'h',
+    sessionRef: 'us:' + 'b'.repeat(64),
+    taskType: 'history',
+    startedAt: 0,
+    occurredAt: 0,
+    model: null,
+    status: 'completed',
+    requests: 0,
+    reported: {},
+    total: 35,
+  }
+  const calls = local(
+    t,
+    assert.fail,
+    JSON.stringify({
+      version: 1,
+      revision: 3,
+      updatedAt: 1,
+      imported: true,
+      rows: { h: row },
+      cleared: {},
+      budget: {},
+      notified: {},
+    })
+  )
+  const all = (await access.load({})).value
+  assert.equal(all.totals.totalTokens, 35)
+  assert.equal(all.coverage.totalTokens, 'known')
+  assert.equal(all.coverage.inputTokens, 'unknown')
+  assert.match(markup(all, en), /35 Token/)
+  assert.ok(calls.every(([cmd, args]) => cmd === 'get_layout_payload' && args.key === storage))
 })
 
 test('AI-01: cold and warm settings entry revalidate scope, never forward values', async () => {

@@ -443,7 +443,13 @@ const normalizeSession = (value: unknown): AiOrganizeSession | null => {
   const archive = readArchive(value)
   const overflow = messages.slice(0, -MAX_AI_ORGANIZE_MESSAGES)
   archive.push(...overflow.map(archiveMessage))
-  if (!archive.length && messages.length === 0 && snapshots.length === 0) return null
+  if (
+    !archive.length &&
+    !messages.length &&
+    !snapshots.length &&
+    !(asNumber(value.archivedTokens, 0) > 0)
+  )
+    return null
 
   const createdAt = asNumber(value.createdAt, now)
   const title = asString(
@@ -481,16 +487,185 @@ const normalizeSessions = (value: unknown): AiOrganizeSession[] => {
     .slice(0, MAX_AI_ORGANIZE_SESSIONS)
 }
 
-export const loadAiOrganizeSessions = async (): Promise<AiOrganizeSession[]> => {
-  const raw = await invoke<string | null>('get_layout_payload', {
-    key: AI_ORGANIZE_SESSIONS_KEY,
-  })
-  if (!raw) return []
+// Usage migration must not use the chat normalizer: it synthesizes dates,
+// IDs and zeros for legacy data. This projection is
+// deliberately read-only and never copies prompts, titles, paths or tool data.
+type HistoricalUsage = Partial<
+  Pick<
+    AgentUsage,
+    | 'model'
+    | 'requests'
+    | 'inputTokens'
+    | 'outputTokens'
+    | 'cachedTokens'
+    | 'cacheWriteTokens'
+    | 'totalTokens'
+  >
+>
+type HistoricalTurn = Pick<AiOrganizeMessage, 'id' | 'role' | 'status'> & {
+  createdAt?: number
+  usage?: HistoricalUsage
+}
+export interface UsageHistorySession {
+  id: string
+  messages: readonly HistoricalTurn[]
+  archivedMessages?: readonly HistoricalTurn[]
+  archivedTokens?: number
+}
 
+function invalidHistory(): never {
+  throw new Error('Invalid session history')
+}
+function historyCount(value: unknown) {
+  if (value == null) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) invalidHistory()
+  return value
+}
+const historicalCounters = [
+  'requests',
+  'inputTokens',
+  'outputTokens',
+  'cachedTokens',
+  'cacheWriteTokens',
+  'totalTokens',
+] as const
+function historyTurns(raw: unknown, legacy = false): HistoricalTurn[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) invalidHistory()
+  const turns: HistoricalTurn[] = []
+  for (const [index, message] of raw.entries()) {
+    if (!isRecord(message) || (message.role !== 'user' && message.role !== 'assistant'))
+      invalidHistory()
+    if (message.role !== 'assistant' || message.usage == null) continue
+    const source = message.usage
+    if (!isRecord(source) || Array.isArray(source)) invalidHistory()
+    const usage: HistoricalUsage = {}
+    for (const field of historicalCounters) {
+      const value = historyCount(source[field])
+      if (value !== undefined) usage[field] = value
+    }
+    if (!Object.keys(usage).length) continue
+    if (typeof source.model === 'string') usage.model = source.model
+    // Only the pre-ID archive format has a stable positional identity.
+    const id = legacy && message.id === undefined ? `archive-${index}` : message.id
+    if (typeof id !== 'string' || !id.trim()) invalidHistory()
+    const { status, createdAt } = message
+    turns.push({
+      id,
+      role: 'assistant',
+      usage,
+      createdAt:
+        typeof createdAt === 'number' &&
+        Number.isSafeInteger(createdAt) &&
+        createdAt > 0 &&
+        createdAt <= 253402300799999
+          ? createdAt
+          : undefined,
+      status:
+        status === 'failed' ||
+        status === 'running' ||
+        status === 'interrupted' ||
+        status === 'success'
+          ? status
+          : undefined,
+    })
+  }
+  return turns
+}
+
+// A missing KV row is the only non-JSON representation of a new library.
+// Never include JSON parser excerpts, IPC details or session fields in an error.
+async function readSessionRecords(): Promise<Record<string, unknown>[]> {
   try {
-    return normalizeSessions(JSON.parse(raw))
+    const raw = await invoke<string | null>('get_layout_payload', { key: AI_ORGANIZE_SESSIONS_KEY })
+    if (raw === null) return []
+    if (typeof raw !== 'string') invalidHistory()
+    const data: unknown = JSON.parse(raw)
+    if (!isRecord(data) || !Array.isArray(data.sessions)) invalidHistory()
+    for (const session of data.sessions) {
+      if (!isRecord(session) || Array.isArray(session)) invalidHistory()
+      const lists = [
+        session.messages,
+        session.archivedMessages,
+        session.earlierTurns,
+        session.snapshots,
+      ]
+      if (
+        lists.every(list => list === undefined) &&
+        historyCount(session.archivedTokens) === undefined
+      )
+        invalidHistory()
+      for (const list of lists) {
+        if (
+          list !== undefined &&
+          (!Array.isArray(list) || list.some(item => !isRecord(item) || Array.isArray(item)))
+        )
+          invalidHistory()
+      }
+    }
+    return data.sessions
   } catch {
-    return []
+    return invalidHistory()
+  }
+}
+
+export async function loadUsageHistory(): Promise<UsageHistorySession[]> {
+  const sessions: UsageHistorySession[] = []
+  for (const session of await readSessionRecords()) {
+    const messages = historyTurns(session.messages)
+    const archivedMessages =
+      session.archivedMessages === undefined
+        ? historyTurns(session.earlierTurns, true)
+        : historyTurns(session.archivedMessages)
+    const archivedTokens = historyCount(session.archivedTokens)
+    if (!messages.length && !archivedMessages.length && !archivedTokens) continue
+    if (typeof session.id !== 'string' || !session.id.trim()) invalidHistory()
+    sessions.push({ id: session.id, messages, archivedMessages, archivedTokens })
+  }
+  return sessions
+}
+
+export const loadAiOrganizeSessions = async (): Promise<AiOrganizeSession[]> => {
+  const sessions = await readSessionRecords()
+  try {
+    // Do not let the normalizer's per-item filtering turn damaged history into
+    // an apparently writable empty library. Empty drafts may still be dropped.
+    for (const session of sessions) {
+      historyCount(session.archivedTokens)
+      for (const list of [session.messages, session.archivedMessages, session.earlierTurns]) {
+        if (!Array.isArray(list)) continue
+        for (const message of list) {
+          if (
+            (message.role !== 'user' && message.role !== 'assistant') ||
+            typeof message.content !== 'string'
+          )
+            invalidHistory()
+          if (message.usage != null) {
+            if (!isRecord(message.usage) || Array.isArray(message.usage)) invalidHistory()
+            for (const field of historicalCounters) historyCount(message.usage[field])
+          }
+        }
+      }
+      if (
+        session.archivedMessages === undefined &&
+        Array.isArray(session.earlierTurns) &&
+        readArchive(session).length !== session.earlierTurns.length
+      )
+        invalidHistory()
+    }
+    const result = normalizeSessions({ sessions })
+    if (
+      !result.length &&
+      sessions.some(session =>
+        [session.messages, session.archivedMessages, session.earlierTurns].some(
+          list => Array.isArray(list) && list.length
+        )
+      )
+    )
+      invalidHistory()
+    return result
+  } catch {
+    return invalidHistory()
   }
 }
 

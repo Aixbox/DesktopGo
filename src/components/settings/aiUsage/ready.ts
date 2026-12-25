@@ -1,4 +1,4 @@
-import { loadAiOrganizeSessions } from '../../../lib/aiOrganizeSessions'
+import { loadUsageHistory } from '../../../lib/aiOrganizeSessions'
 import { usagePort } from '../../../lib/aiUsage/index'
 import type { UsageFilter, UsagePort } from '../../ai/contracts'
 import type { runPi } from '../../ai/piRuntime'
@@ -7,7 +7,7 @@ import type { Text } from './messages'
 
 // One barrier per WebView. W07 owns the cross-window lock and the durable import flag.
 // Failed attempts release the barrier, but never open the gate to a live write.
-export function createUsageAccess(port = usagePort, read = loadAiOrganizeSessions) {
+export function createUsageAccess(port = usagePort, read = loadUsageHistory) {
   let pending: Promise<boolean> | undefined
   function ready(): Promise<boolean> {
     pending ??= port.importHistory(read).then(
