@@ -15,6 +15,7 @@ import type { AgentUsage } from './agentContext'
 import type { LayoutDraft } from './draftLayout'
 
 interface Params {
+  canWrite: () => boolean
   runAssistant?: import('./conversation/run').RunAssistant
   open: boolean
   frequent: string[]
@@ -48,6 +49,7 @@ function title(phase: AiOrganizePhase, error: string | null, active: string) {
 export function useAiOrganizeExecution(params: Params) {
   const {
     open,
+    canWrite,
     runAssistant,
     frequent,
     phase,
@@ -109,7 +111,7 @@ export function useAiOrganizeExecution(params: Params) {
       resume?: AiOrganizeSnapshot,
       selection?: import('./conversation/scope').Selection
     ) => {
-      if (activeRef.current || !instruction.trim()) return false
+      if (activeRef.current || !instruction.trim() || canWrite?.() === false) return false
       const session =
         branch ??
         sessionsRef.current.find(s => s.id === activeSessionIdRef.current) ??
@@ -219,6 +221,7 @@ export function useAiOrganizeExecution(params: Params) {
     },
     [
       sessionsRef,
+      canWrite,
       runAssistant,
       frequent,
       activeSessionIdRef,
@@ -236,7 +239,8 @@ export function useAiOrganizeExecution(params: Params) {
   const regenerateMessage = useCallback(
     async (message: AiOrganizeMessage) => {
       const session = sessionsRef.current.find(s => s.id === activeSessionIdRef.current)
-      if (!session || phase === 'applying' || activeRef.current) return false
+      if (!session || phase === 'applying' || activeRef.current || canWrite?.() === false)
+        return false
       const index = session.messages.findIndex(m => m.id === message.id)
       const prompt = session.messages[index - 1]
       if (prompt?.role !== 'user') return false
@@ -256,7 +260,7 @@ export function useAiOrganizeExecution(params: Params) {
           : prompt.content
       return run(instruction, message.edit ?? false, branch, base)
     },
-    [sessionsRef, activeSessionIdRef, phase, run]
+    [sessionsRef, activeSessionIdRef, phase, run, canWrite]
   )
 
   return {
