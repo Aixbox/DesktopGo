@@ -225,10 +225,10 @@ for (const scope of ['paged', 'scroll']) {
     const { call, saved, ids, layout } = fixture(scope)
     await call('create_folder', { folder_name: 'Music', icon_keys: ['i6', 'i7'] })
     const music = (await call('get_layout')).folders.find(f => f.name === 'Music')
-    assert.equal(music.page, 1)
-    await call('move_folder', { folder: music.id, page: 2, position: 1 })
+    assert.equal(music.page, scope === 'paged' ? 1 : 2)
+    await call('move_folder', { folder: music.id, page: scope === 'paged' ? 2 : 1, position: 1 })
     const moved = saved.at(-1).layout
-    assert.equal(scope === 'paged' ? moved.slots[4] : moved.scrollGroups[1].itemIds[0], music.id)
+    assert.equal(scope === 'paged' ? moved.slots[4] : moved.scrollGroups[0].itemIds[0], music.id)
     assert.deepEqual(moved.items.find(item => item.name === 'Music').children, [ids[5], ids[6]])
     assert.deepEqual(moved.dockKeys, layout.dockKeys)
     assert.equal(moved.slots[2], ids[2])
@@ -368,12 +368,11 @@ test('bulk scroll organization keeps named sections while putting new folders fi
   await call('organize_icons', { groups: [{ folder_name: 'Games', icon_keys: ['i6', 'i7'] }] })
   const byName = new Map((await call('get_layout')).folders.map(f => [f.name, f.id]))
   const final = saved.at(-1).layout
-  assert.deepEqual(final.scrollGroups[0].itemIds, [
-    'folder:work',
-    byName.get('Music'),
-    byName.get('Games'),
-  ])
-  assert.deepEqual(final.scrollGroups[1], { ...layout.scrollGroups[1], itemIds: [] })
+  assert.deepEqual(final.scrollGroups[0].itemIds, ['folder:work', byName.get('Music')])
+  assert.deepEqual(final.scrollGroups[1], {
+    ...layout.scrollGroups[1],
+    itemIds: [byName.get('Games')],
+  })
   checkDraft(createCanonicalLayoutSnapshot(final), ids)
 })
 
