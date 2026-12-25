@@ -15,6 +15,7 @@ import type { AgentUsage } from './agentContext'
 import type { LayoutDraft } from './draftLayout'
 
 interface Params {
+  runAssistant?: import('./conversation/run').RunAssistant
   open: boolean
   frequent: string[]
   phase: AiOrganizePhase
@@ -47,6 +48,7 @@ function title(phase: AiOrganizePhase, error: string | null, active: string) {
 export function useAiOrganizeExecution(params: Params) {
   const {
     open,
+    runAssistant,
     frequent,
     phase,
     error,
@@ -104,7 +106,8 @@ export function useAiOrganizeExecution(params: Params) {
       instruction: string,
       edit = false,
       branch?: AiOrganizeSession,
-      resume?: AiOrganizeSnapshot
+      resume?: AiOrganizeSnapshot,
+      selection?: import('./conversation/scope').Selection
     ) => {
       if (activeRef.current || !instruction.trim()) return false
       const session =
@@ -152,7 +155,7 @@ export function useAiOrganizeExecution(params: Params) {
         signal.throwIfAborted()
         if (!isAiConfigReady(config))
           throw new Error(translate('AI 配置不完整，请先到设置页填写接口地址、密钥和模型。'))
-        const result = await runPi(
+        const result = await (runAssistant ?? runPi)(
           {
             config,
             frequent,
@@ -166,7 +169,8 @@ export function useAiOrganizeExecution(params: Params) {
             draft: toLayoutDraft(base),
             checkpoint,
           },
-          task.controller
+          task.controller,
+          selection
         )
         content = result.content
         contextMessages = result.contextMessages
@@ -215,6 +219,7 @@ export function useAiOrganizeExecution(params: Params) {
     },
     [
       sessionsRef,
+      runAssistant,
       frequent,
       activeSessionIdRef,
       activeSnapshotIdRef,

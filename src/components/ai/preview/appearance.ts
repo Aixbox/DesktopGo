@@ -1,9 +1,6 @@
-import {
-  applyAppearance,
-  getSavedAppearance,
-  type AppearanceSettings,
-} from '../../../lib/appearance'
-import { applyTheme } from '../../../lib/theme'
+import { applyAppearance, type AppearanceSettings } from '../../../lib/appearance'
+import { peekSetting } from '../../../lib/settingsStore'
+import { previewTheme } from '../../../lib/theme'
 import { WINDOW_SIZE_CONFIG, type WindowMode } from '../../../types'
 import type { Content } from './protocol'
 
@@ -32,16 +29,43 @@ export async function readAppearance({ settings: { target }, image }: Content) {
     )
   )
     return
-  const base = await getSavedAppearance()
+  // Never initialize, migrate or repair preferences while measuring a speculative draft.
+  const [
+    accentColor,
+    folderMaterial,
+    selectedForegroundTone,
+    backgroundImage,
+    backgroundBlur,
+    backgroundOverlay,
+    labelTone,
+  ] = await Promise.all([
+    target.themeAccentColor ?? peekSetting('themeAccentColor'),
+    target.folderMaterial ?? peekSetting('folderMaterial'),
+    target.selectedForegroundTone ?? peekSetting('selectedForegroundTone'),
+    target.launchpadBackgroundImage ? (image ?? '') : peekSetting('launchpadBackgroundImage'),
+    target.launchpadBackgroundBlur ?? peekSetting('launchpadBackgroundBlur'),
+    target.launchpadBackgroundOverlay ?? peekSetting('launchpadBackgroundOverlay'),
+    target.launchpadLabelTone ?? peekSetting('launchpadLabelTone'),
+  ])
+  if (
+    accentColor == null ||
+    folderMaterial == null ||
+    selectedForegroundTone == null ||
+    backgroundImage == null ||
+    backgroundBlur == null ||
+    backgroundOverlay == null ||
+    labelTone == null
+  )
+    throw new Error('missing')
   return {
-    accentColor: target.themeAccentColor ?? base.accentColor,
-    folderMaterial: target.folderMaterial ?? base.folderMaterial,
-    selectedForegroundTone: target.selectedForegroundTone ?? base.selectedForegroundTone,
-    backgroundImage: target.launchpadBackgroundImage ? (image ?? '') : base.backgroundImage,
-    backgroundBlur: target.launchpadBackgroundBlur ?? base.backgroundBlur,
-    backgroundOverlay: target.launchpadBackgroundOverlay ?? base.backgroundOverlay,
-    labelTone: target.launchpadLabelTone ?? base.labelTone,
-  }
+    accentColor,
+    folderMaterial,
+    selectedForegroundTone,
+    backgroundImage,
+    backgroundBlur,
+    backgroundOverlay,
+    labelTone,
+  } satisfies AppearanceSettings
 }
 
 /** Restore only values we changed and still own; unrelated writes in a second
@@ -49,19 +73,17 @@ export async function readAppearance({ settings: { target }, image }: Content) {
 export function paintPreview(content: Content, appearance?: AppearanceSettings) {
   const root = document.documentElement
   const snapshot = () => new Map(Array.from(root.style, k => [k, root.style.getPropertyValue(k)]))
-  const before = snapshot(),
-    dark = root.classList.contains('dark')
+  const before = snapshot()
   const attrs = ['data-folder-material', 'data-launchpad-background']
   const values = attrs.map(k => root.getAttribute(k))
   const { target } = content.settings
-  if (target.themeMode) applyTheme(target.themeMode)
+  const restoreTheme = target.themeMode ? previewTheme(target.themeMode) : undefined
   if (appearance) applyAppearance(appearance)
   if (target.iconOpacity !== undefined)
     root.style.setProperty('--launchpad-icon-opacity', String(target.iconOpacity / 100))
   if (target.iconCornerRadius !== undefined)
     root.style.setProperty('--launchpad-icon-corner-radius', `${target.iconCornerRadius}%`)
   const after = snapshot(),
-    nextDark = root.classList.contains('dark'),
     next = attrs.map(k => root.getAttribute(k))
   return () => {
     for (const k of new Set([...before.keys(), ...after.keys()])) {
@@ -69,8 +91,7 @@ export function paintPreview(content: Content, appearance?: AppearanceSettings) 
         continue
       root.style.setProperty(k, before.get(k) ?? '')
     }
-    if (dark !== nextDark && root.classList.contains('dark') === nextDark)
-      root.classList.toggle('dark', dark)
+    restoreTheme?.()
     attrs.forEach((k, i) => {
       const v = values[i]
       if (v === next[i] || root.getAttribute(k) !== next[i]) return

@@ -113,7 +113,7 @@ export default function AiOrganizeWindow() {
           />
         ) : (
           <WindowTitlebar frame={frame}>
-            <span className="min-w-0 flex-1 truncate text-sm">{translate('AI 智能整理')}</span>
+            <span className="min-w-0 flex-1 truncate text-sm">{translate('AI 助手')}</span>
           </WindowTitlebar>
         )}
       </div>

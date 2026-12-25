@@ -13,7 +13,12 @@ import { useReducedMotion } from 'framer-motion'
 import { Bot } from 'lucide-react'
 import { WindowTitlebar } from '../ui/WindowTitlebar'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
-import { translate } from '@/lib/i18n'
+import { translate, useI18n } from '@/lib/i18n'
+import { Assistant } from './conversation/Assistant'
+import { useConversation } from './conversation/useConversation'
+import { textFor } from './conversation/messages'
+import { runner } from './conversation/run'
+import { openUsageSettings } from '../settings/aiUsage/navigation'
 import { useToast } from '@/components/ui/toast'
 import type { PersistedLayout } from '../icon-grid/model'
 import { arrangeCardLayout, compactCardLayout, draftGroups, editCardLayout } from './draftLayout'
@@ -88,6 +93,13 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     const [groups, setGroups] = useState<EditableGroup[]>([])
     const [sessions, setSessions] = useState<AiOrganizeSession[]>([])
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+    const conversation = useConversation(activeSessionId, open)
+    const english = useI18n().language === 'en'
+    const text = textFor(english)
+    const runAssistant = useMemo(
+      () => runner(conversation, english, toast),
+      [conversation, english, toast]
+    )
     const [activeSnapshotId, setActiveSnapshotId] = useState<string | null>(null)
     const [editingSnapshotId, setEditingSnapshotId] = useState<string | null>(null)
     const [composerValue, setComposerValue] = useState('')
@@ -212,7 +224,24 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         if (isBusy) return
         const session = sessionsRef.current.find(item => item.id === sessionId)
         if (!session) return
-        if (!window.confirm(translate('确定删除这个会话吗？'))) return
+        const active = activeSessionIdRef.current
+        const current = () =>
+          activeSessionIdRef.current === active &&
+          sessionsRef.current.find(item => item.id === sessionId) === session
+        setSelecting(true)
+        try {
+          const removed = await conversation.clear(
+            sessionId,
+            `${session.title}\n${text('删除会话将一并清除方案及撤销凭据，确定继续吗？')}`,
+            current
+          )
+          if (!removed || !current()) return
+        } catch (e) {
+          conversation.error(e)
+          return
+        } finally {
+          setSelecting(false)
+        }
 
         const nextSessions = sessionsRef.current.filter(item => item.id !== sessionId)
         sessionsRef.current = nextSessions
@@ -236,7 +265,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         setPhase('idle')
         setError(null)
       },
-      [activateSnapshot, isBusy]
+      [activateSnapshot, isBusy, conversation, text]
     )
 
     const handleSelectSnapshot = useCallback(
@@ -393,6 +422,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       statusTitle,
       stopRun,
     } = useAiOrganizeExecution({
+      runAssistant,
       open,
       frequent,
       phase,
@@ -412,7 +442,11 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       drain: drainQueuedPrompts,
       clear: clearQueuedPrompts,
     } = useQueuedPrompts(
-      useCallback((item: QueuedPrompt) => run(item.prompt, Boolean(item.command)), [run])
+      useCallback(
+        (item: QueuedPrompt) =>
+          run(item.prompt, Boolean(item.command), undefined, undefined, item.scope),
+        [run]
+      )
     )
     useEffect(() => {
       clearQueuedPrompts()
@@ -558,6 +592,10 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           setInspector(text === '/usage' ? 'usage' : 'memory')
           return true
         }
+        if (text === '/usage settings' && activeSession) {
+          void openUsageSettings(activeSession.id).catch(conversation.error)
+          return true
+        }
         if (!['/retry', '/compact', '/clear'].includes(text)) return false
         if (isBusy) {
           toast.info(translate('请等待当前任务结束。'))
@@ -584,6 +622,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
         activeSession,
         commitSession,
         drainQueuedPrompts,
+        conversation,
         handleNewSession,
         isBusy,
         regenerateMessage,
@@ -601,9 +640,11 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
           setComposerValue('')
           return
         }
+        if (!command && !conversation.accepts(normalizedPrompt)) return
         if (
           !enqueuePrompt({
             id: createAiOrganizeId('queued-prompt'),
+            scope: conversation.get().selection,
             prompt: normalizedPrompt || getEditPrompt(),
             command: command ?? undefined,
             label,
@@ -618,6 +659,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       },
       [
         composerCommand,
+        conversation,
         enqueuePrompt,
         phase,
         selecting,
@@ -737,13 +779,13 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
     return (
       <div className="relative h-full w-full">
         <section
-          aria-label={translate('AI 智能整理')}
+          aria-label={text('AI 助手')}
           className="flex h-full w-full flex-col overflow-hidden"
         >
           <WindowTitlebar frame={frame}>
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Bot aria-hidden="true" className="accent-foreground size-5 shrink-0" />
-              <h1 className="shrink-0 text-sm font-medium">{translate('AI 智能整理')}</h1>
+              <h1 className="shrink-0 text-sm font-medium">{text('AI 助手')}</h1>
               <span className="truncate text-xs text-muted-foreground" title={statusTitle}>
                 {statusTitle}
               </span>
@@ -901,6 +943,14 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
               <div className="relative shrink-0 pb-3 pt-1">
                 <AiScrollToBottomButton show={showScrollToBottom} onClick={scrollToBottom} />
                 {phase === 'loading' && <AiTaskStatus reply={reply} elapsedMs={elapsedMs} />}
+                <Assistant
+                  controller={conversation}
+                  composer={composerValue}
+                  setComposer={setComposerValue}
+                  home={!activeSession?.messages.length}
+                  legacy={!!activeSnapshotId}
+                  provider={aiConfig?.provider}
+                />
                 <AiOrganizeComposer
                   phase={phase}
                   sessionsLoaded={sessionsLoaded && !selecting}

@@ -356,7 +356,13 @@ test('CSS preview restores theme and opacity without replacing a newer external 
     './appearance.ts',
     {
       '../../../lib/appearance': {},
-      '../../../lib/theme': { applyTheme: m => root.classList.toggle('dark', m === 'dark') },
+      '../../../lib/theme': {
+        previewTheme: m => {
+          root.classList.toggle('dark', m === 'dark')
+          return () => root.classList.toggle('dark', false)
+        },
+      },
+      '../../../lib/settingsStore': {},
       '../../../types': { WINDOW_SIZE_CONFIG: { large: { width: 1600, height: 900 } } },
     },
     { document: { documentElement: root }, window: { innerWidth: 800, innerHeight: 450 } }
