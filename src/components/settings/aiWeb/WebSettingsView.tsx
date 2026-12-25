@@ -5,7 +5,8 @@ import {
   type Policy,
   type WebSettings,
 } from '../../ai/web/settings'
-import { usagePort } from '../../../lib/aiUsage'
+import { useToast } from '../../ui/toast'
+import { UsageInitializationError, withConnectionUsage } from '../aiUsage/ready'
 import { action, card, control, type Label, type Text } from '../aiUsage/messages'
 
 const modes = { off: '关闭', ask: '每次询问', 'public-auto': '允许自动查询公开应用' } as const
@@ -21,6 +22,7 @@ const example = 'DBeaver 软件用途'
 type Info = Awaited<ReturnType<WebSettings['status']>>
 
 export function WebSettingsView({ t }: { t: Text }) {
+  const toast = useToast()
   const [web] = useState(() => createWebSettings())
   const [info, setInfo] = useState<Info>()
   const [refresh, setRefresh] = useState(0)
@@ -68,14 +70,16 @@ export function WebSettingsView({ t }: { t: Text }) {
     setTesting(true)
     setNotice(undefined)
     try {
-      const ok = await web.testConnection(
-        { version, keywords: example },
-        controller.signal,
-        usagePort
+      const ok = await withConnectionUsage(
+        sink => web.testConnection({ version, keywords: example }, controller.signal, sink),
+        t,
+        toast
       )
       setNotice(ok && !controller.signal.aborted ? '连接成功' : '连接失败或已停止')
-    } catch {
-      setNotice('连接失败或已停止')
+    } catch (error) {
+      setNotice(
+        error instanceof UsageInitializationError ? '用量初始化失败，请重试。' : '连接失败或已停止'
+      )
     } finally {
       pending.current = null
       setTesting(false)

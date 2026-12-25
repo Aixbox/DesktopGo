@@ -34,6 +34,7 @@ import { SettingCard } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
 import { WebSettingsView } from './aiWeb/WebSettingsView'
 import { UsageView } from './aiUsage/UsageView'
+import { testModelConnection } from './aiUsage/ready'
 import { action, settingsText } from './aiUsage/messages'
 import type { SettingsTarget } from './aiUsage/navigation'
 
@@ -114,7 +115,7 @@ export function AiSettingsPage({
 }
 
 export function AiSettingsPanel() {
-  useI18n()
+  const locale = useI18n()
   const toast = useToast()
   const [config, setConfig] = useState<AiConfig>(DEFAULT_AI_CONFIG)
   const [loading, setLoading] = useState(true)
@@ -182,12 +183,13 @@ export function AiSettingsPanel() {
     setTesting(true)
     try {
       const { runPi } = await import('../ai/piRuntime')
-      await runPi({
-        requestId: createAiOrganizeId('ai-test'),
+      await testModelConnection(
+        runPi,
+        createAiOrganizeId('ai-test'),
         config,
-        test: true,
-        messages: [{ role: 'user', content: '请简短回复：连接成功' }],
-      })
+        settingsText(locale.language === 'en'),
+        toast
+      )
       toast.success(translate('连接成功，AI 配置可用。'), {
         key: 'settings-ai',
         title: translate('AI 助手'),

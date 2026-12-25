@@ -3,6 +3,7 @@ import { usagePort, type UsageRange } from '../../../lib/aiUsage'
 import { action, card, control, type Label, type Text } from './messages'
 
 import { reminderMessage, rangeLabel } from './format'
+import { usageAccess } from './ready'
 
 export function Budget({ t }: { t: Text }) {
   const [tokens, setTokens] = useState('')
@@ -114,12 +115,26 @@ export function ClearUsage({
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<Label>()
   const locked = useRef(false)
-  useEffect(() => () => usagePort.cancelClear(), [])
+  const active = useRef(false)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      usagePort.cancelClear()
+    }
+  }, [])
   async function prepare(scope: UsageRange) {
     if (locked.current) return
     locked.current = true
     setBusy(true)
     setMessage(undefined)
+    if (!(await usageAccess.ready())) {
+      setMessage('用量初始化失败，请重试。')
+      locked.current = false
+      setBusy(false)
+      return
+    }
+    if (!active.current) return
     const result = await usagePort.prepareClear(scope)
     if (result.ok) setPending({ ...result.value, range: scope })
     else setMessage('操作失败，请刷新后重试。')

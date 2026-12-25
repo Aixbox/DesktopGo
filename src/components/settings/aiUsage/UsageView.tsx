@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  usagePort,
-  usageRange,
-  type LocalUsageReport,
-  type UsagePeriod,
-} from '../../../lib/aiUsage'
+import { usageAccess } from './ready'
+import { usageRange, type LocalUsageReport, type UsagePeriod } from '../../../lib/aiUsage'
 import type { UsageFilter } from '../../ai/contracts'
 import { action, card, control, type Text } from './messages'
 import { Report } from './Report'
@@ -43,7 +39,7 @@ export function UsageView({ initial, t }: { initial?: UsageFilter; t: Text }) {
   const [groups, setGroups] = useState<LocalUsageReport['groups']>([])
   useEffect(() => {
     let live = true
-    void usagePort.load({}).then(all => {
+    void usageAccess.load({}).then(all => {
       if (live) setGroups(all.ok ? all.value.groups : [])
     })
     return () => {
@@ -53,7 +49,7 @@ export function UsageView({ initial, t }: { initial?: UsageFilter; t: Text }) {
   useEffect(() => {
     if (!valid) return
     let live = true
-    void usagePort.load(query.filter).then(data => {
+    void usageAccess.load(query.filter).then(data => {
       if (live) setResult({ query, report: data.ok ? data.value : null })
     })
     return () => {
@@ -149,7 +145,7 @@ export function UsageView({ initial, t }: { initial?: UsageFilter; t: Text }) {
       ) : (
         <Report report={result.report} t={t} />
       )}
-      <Budget t={t} />
+      {result?.report && <Budget t={t} />}
       {valid && result?.query === query && result.report?.hasRecords && (
         <ClearUsage
           range={query.range}

@@ -1,4 +1,7 @@
 export const aiSettingsEnglish = {
+  '用量初始化失败，请重试。': 'Usage initialization failed. Please retry.',
+  '部分用量未能保存。': 'Some usage records could not be saved.',
+  '无法读取用量提醒。': 'Could not retrieve usage reminders.',
   '向 AI 助手提问': 'Ask AI Assistant',
   设置分类或设置项: 'Settings category or item',
   本类全部设置: 'All settings in this category',
