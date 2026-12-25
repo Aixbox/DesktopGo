@@ -10,7 +10,9 @@ import {
 } from '../contracts/index'
 import { createPlanCoordinator } from './index'
 import { desktopJournal, ensure, retain, transaction, unwrap, type PlanRecord } from './journal'
-import { equal } from './layout'
+import { checkLayout, checkUndoLayout, equal } from './layout'
+import { confirmed, confirmationLifetime } from './confirmation'
+import { readLayoutStrict } from '../../icon-grid/services/layoutStore'
 import { layoutSummary, summaryMessages } from './summary'
 import type { OrganizeSnapshot } from '../organizePlan'
 
@@ -149,8 +151,88 @@ export async function executeLayout(
   live: () => Promise<OrganizeSnapshot>,
   visible?: () => PersistedLayout
 ) {
+  const identity = { planId: ref.planId, revision: ref.revision }
+  const deadline = Date.now() + confirmationLifetime
+  // Snapshot before asking. No journal lock, transaction or business write may
+  // span the user interaction. Compare the whole row again inside resolve.
+  const original = structuredClone(
+    (await desktopJournal.read()).records.find(r => r.plan.planId === identity.planId)
+  )
+  if (!original || original.plan.state === 'undone') throw new Error('Unknown or expired plan')
+  const { plan, preview } = original
+  ensure(
+    preview &&
+      plan.version === 1 &&
+      plan.revision === identity.revision &&
+      preview.planId === identity.planId &&
+      preview.revision === identity.revision,
+    'conflict'
+  )
+  ensure(
+    plan.context.source === source &&
+      plan.context.callerId === `desktopgo:${source}` &&
+      plan.context.taskId === identity.planId,
+    'denied'
+  )
+  const diff = plan.diffs[0]
+  ensure(
+    plan.diffs.length === 1 &&
+      diff.kind === 'action' &&
+      diff.capabilityId === capability.id &&
+      plan.confirmations.length === 1 &&
+      equal(plan.confirmations[0], {
+        ...identity,
+        diffIds: [diff.id],
+        targetIds: diff.targetIds,
+        risk: capability.risk,
+      }),
+    'denied'
+  )
+  if (!undo && plan.state === 'applied') return plan
+  ensure(undo ? plan.state === 'applied' && plan.undoRef : plan.state === 'preview', 'conflict')
+  const expiresAt = undo ? deadline : Math.min(deadline, original.updatedAt + 900_000)
+  ensure(Date.now() < expiresAt, 'expired')
+  const snapshot = structuredClone(await live())
+  const changed = () => new Error(message('布局或图标已变更，请重新获取图标并预览。'))
+  if (snapshot.scope !== preview.mode || (!undo && snapshot.version !== plan.context.baseline))
+    throw changed()
+  const after = original.receipts.find(r => r.layout)?.layout
+  if (undo) {
+    ensure(after, 'missing')
+    await checkUndoLayout(preview, after)
+  } else {
+    await checkLayout(preview)
+    checkDraft(
+      preview.draft,
+      snapshot.icons.map(i => i.key)
+    )
+    if (source === 'chat' && !equal(visible?.(), preview.draft)) throw changed()
+  }
+  const layout = await readLayoutStrict(preview.mode)
+  const summary = layoutSummary(snapshot, preview.original, preview.draft)
+  ensure(summary, 'invalid')
+  const details = `${message('变更前')}\n${undo ? summary.after : summary.before}\n\n${message('变更后')}\n${undo ? summary.before : summary.after}`
+  const prompt =
+    source === 'cli'
+      ? message(
+          undo
+            ? 'DesktopGo CLI 请求撤销以下布局，是否允许？'
+            : 'DesktopGo CLI 请求应用以下布局，是否允许？'
+        )
+      : message('确认撤销这次布局修改？')
+  const callId = crypto.randomUUID()
+  const approval =
+    (source === 'chat' && !undo) || (await confirmed(`${prompt}\n${details}`, expiresAt))
+  if (!approval) throw new Error(message('已取消应用。'))
+  const direction = undo ? 'undo' : 'submit'
+  const unchanged = async () =>
+    equal(await live(), snapshot) &&
+    equal(await readLayoutStrict(preview.mode), layout) &&
+    (source !== 'chat' || undo || equal(visible?.(), preview.draft))
+  if (!(await unchanged())) throw changed()
+  ensure(Date.now() < expiresAt, 'expired')
   let consumed = false
-  let details = ''
+  let revalidated = false
   const coordinator = createPlanCoordinator({
     authority: {
       now: Date.now,
@@ -160,85 +242,49 @@ export async function executeLayout(
           callerId: context.callerId,
           scope: context.scope,
           version: 1,
-          expiresAt: Number.MAX_SAFE_INTEGER,
+          expiresAt,
         })
       },
       consume: check => {
         if (
-          !details ||
+          !approval ||
+          !revalidated ||
           consumed ||
-          !check.confirmation ||
+          Date.now() >= expiresAt ||
+          check.callId !== callId ||
+          !equal(check.context, plan.context) ||
+          !equal(check.args, { direction, ...identity, diff, crossMode: false }) ||
           !equal(check.confirmation, plan.confirmations[0])
         )
           return refuse('denied')
         consumed = true
-        if (
-          source === 'chat' &&
-          undo &&
-          !window.confirm(`${message('确认撤销这次布局修改？')}\n${details}`)
-        )
-          return refuse('cancelled')
-        if (source === 'cli') {
-          const prompt = message(
-            undo
-              ? 'DesktopGo CLI 请求撤销以下布局，是否允许？'
-              : 'DesktopGo CLI 请求应用以下布局，是否允许？'
-          )
-          if (!window.confirm(`${prompt}\n${details}`)) return refuse('cancelled')
-        }
         return success(null)
       },
     },
-    async resolve(row, diff, direction) {
+    async resolve(row, candidate, operation, request) {
       if (
-        !row.preview ||
-        !equal(row.plan, plan) ||
-        diff.kind !== 'action' ||
-        diff.capabilityId !== capability.id
+        operation !== direction ||
+        request.callId !== callId ||
+        !equal(row, original) ||
+        !equal(candidate, diff) ||
+        !equal(request.context, plan.context)
       )
         return refuse('denied')
-      if (direction === 'submit' && Date.now() - row.updatedAt >= 900_000) return refuse('expired')
-      const snapshot = await live()
-      if (
-        snapshot.scope !== row.preview.mode ||
-        (!undo && snapshot.version !== plan.context.baseline)
-      )
-        return refuse('conflict')
-      // Regenerate even for journals written before readable summaries existed.
-      const summary = layoutSummary(snapshot, row.preview.original, row.preview.draft)
-      if (!summary) return refuse('invalid')
-      details = `${message('变更前')}\n${undo ? summary.after : summary.before}\n\n${message('变更后')}\n${undo ? summary.before : summary.after}`
-      if (source === 'chat' && !undo && !equal(visible?.(), row.preview.draft))
-        return refuse('conflict')
-      if (!undo)
-        checkDraft(
-          row.preview.draft,
-          snapshot.icons.map(i => i.key)
-        )
+      if (!(await unchanged())) return refuse('cancelled')
+      revalidated = true
       return success({ capability, targetIds: diff.targetIds })
     },
   })
-  const result = await coordinator.get(ref)
-  if (!result.ok || result.value.state === 'undone') throw new Error('Unknown or expired plan')
-  const plan = result.value
-  ensure(
-    plan.context.source === source &&
-      plan.context.callerId === `desktopgo:${source}` &&
-      plan.context.taskId === ref.planId,
-    'denied'
-  )
-  const diff = plan.diffs[0]
-  ensure(diff.kind === 'action' && plan.diffs.length === 1)
   const response = await coordinator.confirm(
-    ref,
+    identity,
     {
       context: plan.context,
-      callId: crypto.randomUUID(),
+      callId,
       confirmation: null,
       signal: new AbortController().signal,
     },
     plan.confirmations,
-    undo ? 'undo' : 'submit'
+    direction
   )
   if (!response.ok) {
     if (response.reason === 'cancelled') throw new Error(message('已取消应用。'))

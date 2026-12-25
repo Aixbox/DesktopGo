@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "confirmed-actions",
+  "description": "Allow DesktopGo action approval dialogs in trusted application windows",
+  "windows": ["main", "ai", "settings"],
+  "permissions": ["dialog:allow-confirm"]
+}
