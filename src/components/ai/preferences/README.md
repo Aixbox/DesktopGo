@@ -1,0 +1,7 @@
+# MEM-01 接线（B2 / C1 / D1）
+
+- B2：在 `ai` 窗口记忆页挂载 `PreferenceEditor`（`./PreferenceEditor`），与旧 `MemoryEditor` 的自由文本规则和历史并列；旧清空按钮只清除旧规则、整理记录和撤销记录，不能解除结构化保护，集成时应相应改名。`preferenceMessages`、`preferenceCoverage` 由 `./index` 导出。旧规则是建议，不能从自然语言猜测授权；需要硬保护请在本机选择对应对象和“禁止助手更改”。
+- 将 `registerPreferenceCapabilities(registry,{current,review})` 注册到 W01，销毁时调用返回的注销函数。目标 ID 为 `preferences.${topic}`。`current(request,id,target)` 复核当前调用者、任务、授权、目标和有效期，返回 `Result<null>`；`review(draft,request)` 只向同任务、仍有效的本地页面传 `proposal={draft}`，撤权、关闭、停止、换任务立即清除。L0 `preferences.query` 只读一个主题；L1 `preferences.plan` 只产生建议，没有批准参数或执行票据。建议模式传 `busy` 禁用变更。模型、自动任务、场景、CLI 不得直接调用 `changePreference`；本人在 AI 窗口独立发起操作后仍需通过原生前后差异对话框，SQLite 版本比较写入。仅保留一次本机撤销，`discard` 可永久清除。
+- C1 / D1：`readPreferencePolicy()` 在 main/ai/settings 只读脱敏策略。`resolvePreference(policy,'grouping',taskChoice)` 取本次有效选择（如 `sidebar`）；任务意图仅来自可信本轮，不持久化。优先级为保护、本次要求、明确偏好、推断；偏好不是授权。模型不能指定影响范围。
+- 规划时将策略 `revision` 绑定到基线；按实际前后差异生成每个对象的所有 `PreferenceImpact`，如 Dock 成员变化同时标注 `['layout','dock','icons']`，侧栏组成员标注 `['layout','grouping','sidebar','icons']`，主题变更标注 `['settings','theme']`。`protectScope(policy,scope,impacts)` 只收窄现有范围，未分类目标拒绝。W02 `host.resolve`、`Authority.current` 和应用、补偿、撤销写入点重新校验，调用 `await checkPreferenceWrite(revision,impacts)`，非 ok 必须中止并重新规划；它不是授权，也不能替代写入器的原子基线校验。不要缓存、从历史或对话恢复已删除的策略。
+- 新规则不含自由形式执行指令。来源为用户明确设置或本人确认的推断；编辑推断后变为明确规则。备注、原始运行记录、旧规则、撤销内容不得从策略接口外发。专属验证 `pnpm test src/components/ai/preferences/preferences.test.js` 和 `cargo test --manifest-path src-tauri/Cargo.toml agent::memory`。
