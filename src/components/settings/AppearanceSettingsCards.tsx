@@ -33,6 +33,7 @@ import {
 import { THEME_MODE_SYNC_EVENT, applyTheme, saveTheme } from '@/lib/theme'
 import type { ThemeMode } from '@/types'
 import { getSetting, setSetting } from '@/lib/settingsStore'
+import { subscribeAppearance } from '../ai/effects/sync'
 import { DEFAULT_FOLDER_MATERIAL, type FolderMaterial } from '@/lib/folderMaterialPolicy'
 import { translate } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
@@ -113,6 +114,35 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
 
   /** appearance 的同步镜像：跨事件读取最新值，避免闭包旧值导致切换判断失真。 */
   const appearanceRef = useRef(appearance)
+  const editingAppearance = useRef(true)
+  useEffect(() => {
+    editingAppearance.current =
+      !!cropSource ||
+      isProcessingBackground ||
+      savingPreset ||
+      isSavingFolderMaterial ||
+      (!original && !loadFailed)
+  }, [
+    cropSource,
+    isProcessingBackground,
+    savingPreset,
+    isSavingFolderMaterial,
+    original,
+    loadFailed,
+  ])
+  useEffect(
+    () =>
+      subscribeAppearance(
+        appearanceRef,
+        setAppearance,
+        setAutoExtractThemeColor,
+        () =>
+          editingAppearance.current ||
+          tuningCommitTimerRef.current !== null ||
+          folderMaterialSaveRef.current
+      ),
+    []
+  )
 
   const toneOptions: SegmentedControlOption<ForegroundTone>[] = [
     { label: translate('白色'), value: 'white' },

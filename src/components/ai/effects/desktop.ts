@@ -3,6 +3,8 @@ import { emit } from '@tauri-apps/api/event'
 import { getDesktopTileEnabled, setDesktopTileEnabled } from '../../../lib/desktopTile'
 import { peekSetting, replaceSetting, type SettingValueMap } from '../../../lib/settingsStore'
 import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '../../../lib/windowPersistent'
+import { LANGUAGE_CHANGED_EVENT } from '../../../lib/i18n/language'
+import { notifySettings } from './sync'
 import { WINDOW_SIZE_CONFIG } from '../../../types/index'
 import { success, type SettingKey, type PublicSettings } from '../contracts/index'
 import { publicValue, describeSetting, settingKeys, type SettingsSnapshot } from '../settings/index'
@@ -28,6 +30,9 @@ export interface DesktopConsumers {
     version: Pick<SettingsSnapshot, 'baseline' | 'revision'>
     /** Local, original bytes only; never selectable by the model. */
     original: LocalWallpaper
+    reload(): Promise<ReturnType<ReturnType<typeof createWallpaperBindings>['snapshot']>>
+    matches(image: string, source: string): boolean
+    canRestore(target: Partial<PublicSettings>): boolean
   }
 }
 type Pair = [{ saved: string; active: string | null }, { saved: string; active: string | null }]
@@ -36,6 +41,7 @@ const commands: Partial<Record<SettingKey, string>> = {
   fileDialogSearchEnabled: 'get_file_dialog_search_enabled',
   windowPersistent: 'get_window_persistent_enabled',
   windowMode: 'get_live_window_mode',
+  hideOnIconDragOut: 'get_drag_out_hide_policy',
 }
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const isWallpaper = (key: SettingKey) => wallpaper.some(k => k === key)
@@ -62,7 +68,7 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
             states[key] = { saved, effective: active }
         }
     }
-    const wall = keys.some(isWallpaper) ? ui.wallpaper?.bindings.snapshot() : null
+    const wall = keys.some(isWallpaper) ? await ui.wallpaper?.reload() : null
     await Promise.all(
       keys.map(async k => {
         if (!settingKeys.includes(k) || isShortcut(k) || describeSetting(k).preview === 'none')
@@ -111,18 +117,44 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
     if (!ctx) throw new Error('unavailable')
     const target = Object.fromEntries(changes.map(c => [c.key, c.after.saved]))
     const previous = await Promise.all(wallpaper.map(k => peekSetting(k)))
-    if (previous[0] === null || previous[1] === null) throw new Error('missing')
+    if (previous[0] === null || previous[1] === null || !ctx.matches(previous[0], previous[1]))
+      throw new StaleEffect()
     const consume = async (local: LocalWallpaper) => {
       const values = [local.image, local.source]
-      for (const [i, k] of wallpaper.entries())
-        if (previous[i] !== values[i]) {
-          guard()
-          await replaceSetting(k, previous[i]!, values[i], guard)
+      const touched: number[] = []
+      const verify = () => {
+        guard()
+        if (!restoring && ctx.bindings.previewImage(ctx.version, target) !== local.image)
+          throw new StaleEffect()
+      }
+      try {
+        for (const [i, k] of wallpaper.entries())
+          if (previous[i] !== values[i]) {
+            verify()
+            touched.push(i)
+            await replaceSetting(k, previous[i]!, values[i], verify)
+          }
+      } catch (error) {
+        // A half-written pair may no longer be projectable by W04. Restore each
+        // touched raw field locally only while it still equals our candidate.
+        for (const i of touched.reverse()) {
+          const k = wallpaper[i]
+          try {
+            if ((await peekSetting(k)) === values[i])
+              await replaceSetting(k, values[i], previous[i]!, guard)
+          } catch {
+            // Continue with the other field. The executor re-reads both before
+            // deciding whether the user needs to repair the original pair.
+          }
         }
+        throw error
+      }
       return success(null)
     }
-    if (restoring) await consume(ctx.original)
-    else if (!(await ctx.bindings.withResolved(ctx.version, target, consume)).ok)
+    if (restoring) {
+      if (!ctx.canRestore(target)) throw new StaleEffect()
+      await consume(ctx.original)
+    } else if (!(await ctx.bindings.withResolved(ctx.version, target, consume)).ok)
       throw new Error('denied')
   }
   const write: EffectsPort['write'] = async (changes, guard, restoring) => {
@@ -178,7 +210,7 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
       // divergent saved preference without making a second service transition.
       if (writesPreference) {
         const cached = await peekSetting(key)
-        if (cached !== after.saved || key === 'launchOnStartup') {
+        if (cached !== after.saved) {
           if (cached === null || (cached !== before.saved && cached !== enabled))
             throw new Error('conflict')
           guard()
@@ -186,8 +218,10 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
         }
       }
     }
+    if (key === 'language') await emit(LANGUAGE_CHANGED_EVENT, { language: after.saved })
     if (keys.some(k => ['theme', 'wallpaper'].includes(describeSetting(k).category)))
       await emit(MAIN_WINDOW_APPEARANCE_SYNC_EVENT, {})
+    notifySettings(keys)
     await ui.refresh(keys)
   }
   return { read, write }

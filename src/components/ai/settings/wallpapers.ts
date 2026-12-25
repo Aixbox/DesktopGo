@@ -37,6 +37,8 @@ export interface LocalWallpaperState extends Version {
   effective?: LocalWallpaper
   /** Recompute from trusted grants and available local assets, not model input or saved state. */
   authorized: readonly LocalWallpaper[]
+  /** Retain the original token for rollback only. This does not grant selection. */
+  rollback?: LocalWallpaper
 }
 type Pair = Pick<PublicSettings, 'launchpadBackgroundSource' | 'launchpadBackgroundImage'>
 function validLocal({ source, image }: LocalWallpaper) {
@@ -104,6 +106,7 @@ export function createWallpaperBindings(read: () => LocalWallpaperState | null) 
       grants.set(ref.resourceId, { source: local.source, image: local.image })
       wallpapers.push(ref)
     }
+    if (state.rollback) reference(state.rollback)
     known = next
     return {
       grants,
@@ -116,7 +119,37 @@ export function createWallpaperBindings(read: () => LocalWallpaperState | null) 
       },
     }
   }
+  // The local preview and the final write must use exactly the same grants.
+  function resolve(expected: Version, target: Partial<Pair>): Result<LocalWallpaper> {
+    const live = project()
+    if (!live) return refuse('unavailable')
+    const { baseline, revision, saved, wallpapers } = live.publicState
+    if (expected.baseline !== baseline || expected.revision !== revision) return refuse('conflict')
+    if (!('launchpadBackgroundSource' in target || 'launchpadBackgroundImage' in target))
+      return refuse('missing')
+    const { launchpadBackgroundSource: source, launchpadBackgroundImage: image } = {
+      ...saved,
+      ...target,
+    }
+    if (!publicWallpaperSource(source) || !image) return refuse('invalid')
+    const id = image.resourceId
+    if (id === null && source === '') return success({ source, image: '' })
+    if (id === source && builtin(source)) return success({ source, image: builtin(source)!.src })
+    const local =
+      id && wallpapers.some(ref => ref.resourceId === id && ref.source === source)
+        ? live.grants.get(id)
+        : undefined
+    return local ? success(local) : refuse('denied')
+  }
   return {
+    forget() {
+      known.clear()
+    },
+    previewImage(expected: Version, target: Partial<Pair>) {
+      const resolved = resolve(expected, target)
+      if (!resolved.ok) throw new Error(resolved.reason)
+      return resolved.value.image
+    },
     snapshot() {
       try {
         return project()?.publicState ?? null
@@ -136,26 +169,9 @@ export function createWallpaperBindings(read: () => LocalWallpaperState | null) 
       consume: (local: LocalWallpaper) => Promise<Result<null>>
     ): Promise<Result<null>> {
       try {
-        const live = project()
-        if (!live) return refuse('unavailable')
-        const { baseline, revision, saved, wallpapers } = live.publicState
-        if (expected.baseline !== baseline || expected.revision !== revision)
-          return refuse('conflict')
-        if (!('launchpadBackgroundSource' in target || 'launchpadBackgroundImage' in target))
-          return refuse('missing')
-        const { launchpadBackgroundSource: source, launchpadBackgroundImage: image } = {
-          ...saved,
-          ...target,
-        }
-        if (!publicWallpaperSource(source) || !image) return refuse('invalid')
-        const id = image.resourceId
-        let local: LocalWallpaper | undefined
-        if (id === null && source === '') local = { source, image: '' }
-        else if (id === source && builtin(source)) local = { source, image: builtin(source)!.src }
-        else if (id && wallpapers.some(ref => ref.resourceId === id && ref.source === source))
-          local = live.grants.get(id)
-        if (!local) return refuse('denied')
-        const result = await consume(local)
+        const local = resolve(expected, target)
+        if (!local.ok) return refuse(local.reason)
+        const result = await consume(local.value)
         return result.ok ? success(null) : refuse(result.reason)
       } catch {
         return refuse('failed')

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { translate } from '@/lib/i18n'
 import { pickImportedFilesDirectory } from '@/lib/importedFilesDirectory'
 import { getSetting, setSetting } from '@/lib/settingsStore'
+import { subscribeSettings } from '../ai/effects/sync'
 import { Button } from '@/components/ui/button'
 import { SettingCard, ToggleRow } from '@/components/ui/setting-components'
 
@@ -14,6 +15,13 @@ export function ImportedFilesSettings() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    if (!loaded || busy) return
+    return subscribeSettings(['hideOnIconDragOut'], async (_, current) => {
+      const enabled = await invoke<boolean | null>('get_drag_out_hide_policy')
+      if (current() && typeof enabled === 'boolean') setHideOnDragOut(enabled)
+    })
+  }, [loaded, busy])
 
   useEffect(() => {
     let cancelled = false

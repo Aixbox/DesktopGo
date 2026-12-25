@@ -11,7 +11,9 @@ import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { translate } from '@/lib/i18n'
 import { loadOnboarding, readOnboardingState, type OnboardingState } from '@/lib/onboarding'
-import { getSetting } from '@/lib/settingsStore'
+import { getSetting, onSettingChange, peekSetting } from '@/lib/settingsStore'
+import { mountPolicies, openFocusPolicy } from '../ai/effects/policies'
+import { subscribeSettings } from '../ai/effects/sync'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
 import { getDesktopTileEnabled } from '@/lib/desktopTile'
 import { applyTheme, getSavedTheme } from '@/lib/theme'
@@ -241,9 +243,41 @@ export function useLaunchpadWindowController({
     }
   }, [initialized, hasIcons, gridReady])
 
+  useEffect(() => {
+    if (!initialized || typeof document === 'undefined') return
+    const owner = mountPolicies()
+    const stopMode = subscribeSettings(
+      ['windowMode'],
+      async (_, current) => {
+        const mode = await peekSetting('windowMode')
+        if (mode && current() && mode !== useIconStore.getState().windowMode)
+          useIconStore.setState({ windowMode: mode })
+      },
+      () => false
+    )
+    const stops = (['launchpadOpenFocusTarget', 'autoExtractThemeColor'] as const).map(
+      async key => {
+        let changed = false
+        const stop = await onSettingChange(key, value => {
+          changed = true
+          owner.accept(key, value)
+        })
+        const initial = await peekSetting(key).catch(() => null)
+        if (!changed && initial !== null) owner.accept(key, initial)
+        return stop
+      }
+    )
+    for (const stop of stops) void stop.catch(() => {})
+    return () => {
+      owner.dispose()
+      stopMode?.()
+      for (const stop of stops) void stop.then(dispose => dispose()).catch(() => {})
+    }
+  }, [initialized])
+
   const applyLaunchpadOpenFocus = useCallback(async () => {
     try {
-      const target = await getSetting('launchpadOpenFocusTarget')
+      const target = openFocusPolicy() ?? (await getSetting('launchpadOpenFocusTarget'))
       window.requestAnimationFrame(() => {
         if (!launchpadSurfaceRef.current) return
         if (document.querySelector('[role="dialog"][aria-modal="true"]')) return

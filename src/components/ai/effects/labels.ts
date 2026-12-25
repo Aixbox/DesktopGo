@@ -1,3 +1,35 @@
+import type { SettingKey } from '../contracts/index'
+
+/** Optional W08/B2 detail under the effective status, not a claim of execution. */
+export const consumerTiming = {
+  launchpadOpenFocusTarget: {
+    zh: '下次打开启动台时使用；不会立即抢占焦点。',
+    en: 'Used next time Launchpad opens. Focus is not changed now.',
+  },
+  hideOnIconDragOut: {
+    zh: '下次从启动台拖出图标时使用；不会启动拖动。',
+    en: 'Used on the next icon drag out. No drag is started.',
+  },
+  iconManagerViewMode: {
+    zh: '图标管理面板打开时读取；当前无法核实视图，请在面板中更改。',
+    en: 'Read when Icon Manager opens. Change the view there; its state cannot be verified here.',
+  },
+  autoExtractThemeColor: {
+    zh: '更换壁纸时使用；没有可提取的颜色时保留当前主题色。',
+    en: 'Used when changing wallpaper. If extraction is unavailable the accent is preserved.',
+  },
+  selectedForegroundTone: {
+    zh: '仅在设置了主题色时生效。',
+    en: 'Requires an active accent color.',
+  },
+  launchpadBackgroundBlur: { zh: '仅在显示壁纸时生效。', en: 'Requires a displayed wallpaper.' },
+  launchpadBackgroundOverlay: { zh: '仅在显示壁纸时生效。', en: 'Requires a displayed wallpaper.' },
+  showHiddenIconsEntry: {
+    zh: '仅更改入口，不授权查看隐藏内容。',
+    en: 'Changes the entry only. Does not grant access to hidden content.',
+  },
+} satisfies Partial<Record<SettingKey, { zh: string; en: string }>>
+
 export const recoveryLabels = {
   zh: {
     warning: '快捷键未能全部生效，请检查当前绑定。',

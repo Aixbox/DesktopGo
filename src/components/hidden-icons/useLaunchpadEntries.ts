@@ -3,6 +3,7 @@ import { getSetting, onSettingChange, type SettingValueMap } from '@/lib/setting
 import { translate } from '@/lib/i18n'
 import { withHiddenEntry } from '@/lib/hiddenIcons'
 import { useToast } from '../ui/toast'
+import { publishEntries } from '../ai/effects/policies'
 import type { DesktopIcon, AppLanguage } from '@/types'
 
 type EntrySetting = 'showHiddenIconsEntry' | 'hiddenIconsEntryAppearance' | 'drawerModeEnabled'
@@ -46,7 +47,11 @@ export function useDrawerMode() {
 
 export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage) {
   const { value: enabled, pending } = useHiddenEntryVisibility()
-  const { value: drawerModeEnabled = false } = useDrawerMode()
+  const { value: drawerModeEnabled } = useDrawerMode()
+  useEffect(
+    () => publishEntries({ drawerModeEnabled, showHiddenIconsEntry: enabled }),
+    [drawerModeEnabled, enabled]
+  )
   const { value: appearance, pending: loadingAppearance } = useEntrySetting(
     'hiddenIconsEntryAppearance'
   )
@@ -59,7 +64,7 @@ export function useLaunchpadEntries(icons: DesktopIcon[], language: AppLanguage)
   )
   return {
     entries,
-    drawerModeEnabled,
+    drawerModeEnabled: drawerModeEnabled ?? false,
     appearance: appearance ?? {},
     pending: pending || (!!enabled && loadingAppearance),
   }

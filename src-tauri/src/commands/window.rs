@@ -319,6 +319,24 @@ pub fn get_window_persistent_enabled(state: tauri::State<'_, MainWindowState>) -
     crate::window_style::main_window_persistent_enabled(state.inner())
 }
 
+// Resolve the same policy that the next native drag will consume. Never
+// interpret the drag handler's fail-closed default as an observed preference.
+#[tauri::command]
+pub fn get_drag_out_hide_policy(app: tauri::AppHandle) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        let store = crate::storage_profile::settings_store(&app).ok()?;
+        let expected = store.get("hideOnIconDragOut")?.as_bool()?;
+        let live = crate::imported_files::hide_on_icon_drag_out(&app);
+        (expected == live && store.get("hideOnIconDragOut")?.as_bool()? == live).then_some(live)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        None
+    }
+}
+
 // Only report a mode when the real client size unambiguously matches it.
 #[tauri::command]
 pub fn get_live_window_mode(app: tauri::AppHandle) -> Option<&'static str> {
