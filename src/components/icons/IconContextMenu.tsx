@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { Copy, EyeOff, FolderCog, FolderOpen, Minus, Pencil, Play, Trash2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { shouldOpenCustomIconContextMenu } from '@/lib/iconContextMenu'
+import { requestManualDeletion, type DeletePolicy } from './manualDeletion'
 import { getSetting, setSetting } from '@/lib/settingsStore'
 import { askAssistant } from '../ai/preview/entry'
 import { useIconStore } from '@/stores/iconStore'
@@ -113,7 +114,6 @@ function IconMenuActions({
   const {
     iconContextMenuMode,
     invalidIcons,
-    deleteIcon,
     hideIcon,
     launchApp,
     requestIconEdit,
@@ -129,13 +129,19 @@ function IconMenuActions({
   const dragOutEnabled = useIconDragOutEnabled()
 
   // 菜单打开时读取文件操作设置，刷新删除文案。
-  const [deleteSourceApplies, setDeleteSourceApplies] = useState<boolean | null>(null)
+  const [displayed, setDisplayed] = useState<DeletePolicy | null>(null)
+  const deleteSourceApplies =
+    displayed &&
+    (displayed[0] || (displayed[1] && icon.origin === 'new')) &&
+    icon.item_type !== 'website' &&
+    icon.item_type !== 'special' &&
+    !!icon.path
 
   useEffect(() => {
     let disposed = false
     void Promise.all([getSetting('deleteIconSourceFile'), getSetting('deleteNewFileSource')])
       .then(([all, newOnly]) => {
-        if (!disposed) setDeleteSourceApplies(all || (newOnly && icon.origin === 'new'))
+        if (!disposed) setDisplayed([all, newOnly])
       })
       .catch(e => console.error('Failed to load file action settings:', e))
     return () => {
@@ -161,14 +167,8 @@ function IconMenuActions({
   }
 
   const handleDelete = () => {
-    if (deleteSourceApplies === null) return
-    const confirmed = window.confirm(
-      deleteSourceApplies
-        ? translate('确定要删除“{name}”吗？其源文件将被移入回收站。', { name: icon.name })
-        : translate('确定要删除“{name}”吗？此操作无法撤销。', { name: icon.name })
-    )
-    if (!confirmed) return
-    void deleteIcon(icon)
+    if (!displayed) return
+    void requestManualDeletion({ icon, displayed }, message => toast.error(message))
   }
 
   const handleOpen = () => {

@@ -52,6 +52,8 @@ import { useLayoutLibraryController } from '@/components/layout-library/useLayou
 import { useSearch } from '@/lib/search/useSearch'
 import { ContextMenu, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { useIconStore } from '@/stores/iconStore'
+import { useToast } from './ui/toast'
+import { invalidateManualDeletion, requestManualDeletion } from './icons/manualDeletion'
 import { HiddenIconLayer } from './hidden-icons/HiddenIconLayer'
 import { useLaunchpadEntries } from './hidden-icons/useLaunchpadEntries'
 
@@ -91,7 +93,6 @@ export function Launchpad() {
     enterSelectionMode,
     clearSelection,
     hideSelectedIcons,
-    deleteSelectedIcons,
     setSelectedIconKeys,
     customNames,
     clearCustomName,
@@ -270,6 +271,11 @@ export function Launchpad() {
   const dismissAiPreview = plan.view?.dismiss ?? legacy.dismiss
   const displayedMode = aiPreview?.scope ?? launchpadGridViewMode
   const layoutLocked = isLayoutLibraryOpen || Boolean(aiPreview)
+  const toast = useToast()
+  useLayoutEffect(() => {
+    invalidateManualDeletion()
+    return invalidateManualDeletion
+  }, [layoutLocked])
   useLayoutEffect(() => {
     let cancelled = false
     queueMicrotask(() => {
@@ -649,14 +655,10 @@ export function Launchpad() {
   }
 
   const handleDeleteSelected = () => {
-    if (selectedIconKeys.length === 0) return
-    const confirmed = window.confirm(
-      translate('确定要删除已选中的 {count} 个图标吗？此操作无法撤销。', {
-        count: selectedIconKeys.length,
-      })
+    if (layoutLocked || !selectedIconKeys.length) return
+    void requestManualDeletion({ selected: selectedIconKeys, icons }, message =>
+      toast.error(message)
     )
-    if (!confirmed) return
-    void deleteSelectedIcons()
   }
 
   if (onboarding) {

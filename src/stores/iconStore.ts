@@ -96,8 +96,6 @@ interface IconStore {
   clearSelection: () => void
   hideSelectedIcons: () => Promise<void>
   hideIcon: (icon: DesktopIcon) => Promise<void>
-  deleteIcon: (icon: DesktopIcon) => Promise<void>
-  deleteSelectedIcons: () => Promise<void>
   showShellContextMenu: (icon: DesktopIcon, revealLabel?: string) => Promise<void>
   applyWindowMode: (mode: WindowMode, preservePosition?: boolean) => Promise<void>
   hydrateSettings: () => Promise<void>
@@ -377,38 +375,6 @@ export const useIconStore = create<IconStore>((set, get) => ({
       await get().fetchIcons()
     } catch (e) {
       console.error('Failed to hide icon:', e)
-    }
-  },
-
-  deleteIcon: async (icon: DesktopIcon) => {
-    try {
-      await invoke<number>('delete_icons', { targets: [{ id: icon.id }] })
-      set(state => ({
-        selectedIconKeys: state.selectedIconKeys.filter(key => key !== buildIconSelectionKey(icon)),
-      }))
-      await get().fetchIcons()
-    } catch (e) {
-      console.error('Failed to delete icon:', e)
-    }
-  },
-
-  deleteSelectedIcons: async () => {
-    const { selectedIconKeys, icons } = get()
-    if (selectedIconKeys.length === 0) return
-
-    const selectedKeySet = new Set(selectedIconKeys)
-    const targets: IconMutationTarget[] = icons
-      .filter(icon => selectedKeySet.has(buildIconSelectionKey(icon)))
-      .map(icon => ({ id: icon.id }))
-
-    if (targets.length === 0) return
-
-    try {
-      await invoke<number>('delete_icons', { targets })
-      set({ selectionMode: false, selectedIconKeys: [] })
-      await get().fetchIcons()
-    } catch (e) {
-      console.error('Failed to delete icons:', e)
     }
   },
 

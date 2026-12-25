@@ -46,6 +46,7 @@ function setup() {
     },
     '@/lib/settingsStore': { getSetting: () => assert.fail('must not read move settings') },
     '../ai/preview/entry': {},
+    './manualDeletion': {},
     '@/stores/iconStore': { useIconStore, buildIconSelectionKey: icon => icon.id },
     '@tauri-apps/plugin-opener': {
       revealItemInDir: async path => {

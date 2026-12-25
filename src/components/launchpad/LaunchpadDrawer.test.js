@@ -16,7 +16,15 @@ const readStyles = name =>
   postcss.parse(readFileSync(new URL('../../styles/' + name + '.css', import.meta.url), 'utf8'))
 const drawerStyles = readStyles('globals')
 
-function renderDrawer(icons = []) {
+const readerModule = {}
+runInNewContext(
+  ts.transpileModule(readFileSync(new URL('../ai/preview/store.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText,
+  { exports: readerModule, require: () => ({ createContext: () => null }) }
+)
+
+function renderDrawer(icons = [], overlay = null) {
   const events = []
   const effects = []
   const store = {
@@ -25,6 +33,7 @@ function renderDrawer(icons = []) {
     iconSize: 'medium',
     launchApp: async path => events.push(['launch', path]),
   }
+  const read = readerModule.previewReader(overlay)
   const modules = {
     react: {
       lazy: () => 'Icon',
@@ -41,7 +50,7 @@ function renderDrawer(icons = []) {
     '@/components/ui/button': { Button: 'button' },
     '@/components/ui/toast': { useToast: () => ({}) },
     '@/lib/i18n': { translate: text => text, useI18n: () => ({ language: 'zh' }) },
-    '@/stores/iconStore': { useIconStore: selector => selector(store) },
+    '../ai/preview/store': { useIconStore: selector => selector(read(store)) },
     '@/types': { ICON_SIZE_CONFIG: { medium: { columnWidth: 76 } } },
     '../icon-grid/views/folderVisualPolicy': visualPolicy,
     './drawerIndex': { buildDrawerIndex, getAdjacentPopulatedDrawerGroup },
@@ -66,6 +75,35 @@ function renderDrawer(icons = []) {
   const byType = type => nodes.filter(node => node.type === type).map(node => node.props)
   return { events, effects, byType, nodes }
 }
+
+test('preview drawer blocks keyboard activation and drag-out at the source, normal activation returns after exit', async () => {
+  const icons = [{ id: 'synthetic', name: 'Synthetic', path: 'synthetic', drag_out_kind: 'file' }]
+  const preview = renderDrawer(icons, { iconSize: 'medium' })
+  const [dialog] = preview.byType('dialog')
+  const [tile] = preview.byType('Icon')
+  assert.equal(tile.icon.drag_out_kind, null)
+  assert.equal(tile.disableContextMenu, true)
+  let prevented = 0
+  const event = {
+    key: 'Enter',
+    stopPropagation() {},
+    preventDefault() {
+      prevented++
+    },
+  }
+  dialog.onDragStartCapture(event)
+  dialog.onContextMenuCapture(event)
+  assert.equal(prevented, 2)
+  dialog.onKeyDown(event)
+  tile.onActivate(tile.icon)
+  await Promise.resolve()
+  assert.deepEqual(preview.events, ['close'])
+  const live = renderDrawer(icons)
+  const [normal] = live.byType('Icon')
+  assert.equal(normal.icon.drag_out_kind, 'file')
+  normal.onActivate(normal.icon)
+  assert.deepEqual(live.events, ['close', ['launch', 'synthetic']])
+})
 
 test('empty drawer exposes a modal, an empty state and disabled index; cancel and close dismiss it', () => {
   const { events, byType, nodes } = renderDrawer()
