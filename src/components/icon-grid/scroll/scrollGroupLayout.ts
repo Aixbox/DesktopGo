@@ -493,19 +493,33 @@ export const moveScrollGroupItem = (
 export const createScrollGroup = (
   name: string,
   icon: ScrollGroupIcon,
-  existingGroups: ScrollGroupMeta[]
+  existingGroups: ScrollGroupMeta[],
+  reservedId?: string
 ): ScrollGroupMeta => {
   const usedIds = new Set(existingGroups.map(group => group.id))
   const randomId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    reservedId ??
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? `scroll-group-${crypto.randomUUID()}`
-      : `scroll-group-${Date.now()}-${existingGroups.length + 1}`
+      : `scroll-group-${Date.now()}-${existingGroups.length + 1}`)
   return {
     id: createUniqueGroupId(randomId, existingGroups.length, usedIds),
     name,
     icon,
     itemIds: [],
   }
+}
+
+// Resolve against final survivors, not a transient neighbour also scheduled for removal.
+export function scrollGroupDestination(
+  groups: ScrollGroupMeta[],
+  removed: ReadonlySet<string>,
+  id: string
+) {
+  const index = groups.findIndex(group => group.id === id)
+  if (index < 0 || !removed.has(id)) return undefined
+  for (let i = index - 1; i >= 0; i--) if (!removed.has(groups[i].id)) return groups[i]
+  return groups.slice(index + 1).find(group => !removed.has(group.id))
 }
 
 export const deleteScrollGroup = (
@@ -515,13 +529,11 @@ export const deleteScrollGroup = (
   if (groups.length <= 1) return groups
   const removedIndex = groups.findIndex(group => group.id === groupId)
   if (removedIndex < 0) return groups
-  const targetIndex = removedIndex > 0 ? removedIndex - 1 : 1
+  const target = scrollGroupDestination(groups, new Set([groupId]), groupId)!
   const removedItemIds = groups[removedIndex].itemIds
   return groups
     .filter(group => group.id !== groupId)
     .map(group =>
-      group.id === groups[targetIndex].id
-        ? { ...group, itemIds: [...group.itemIds, ...removedItemIds] }
-        : group
+      group.id === target.id ? { ...group, itemIds: [...group.itemIds, ...removedItemIds] } : group
     )
 }
