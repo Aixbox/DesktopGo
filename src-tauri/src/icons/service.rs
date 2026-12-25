@@ -124,8 +124,8 @@ pub fn delete_icons(
     app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
     preserve_source_files: bool,
-    hidden: bool,
-    expected: Option<String>,
+    grant: &crate::hidden_icons::EditAccess<'_>,
+    guard: super::deletion::Guard,
 ) -> Result<usize, String> {
     #[cfg(windows)]
     {
@@ -133,13 +133,13 @@ pub fn delete_icons(
             &app_handle,
             &targets,
             preserve_source_files,
-            hidden,
-            expected.as_deref(),
+            grant,
+            guard,
         )
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, targets, preserve_source_files, hidden, expected);
+        let _ = (app_handle, targets, preserve_source_files, grant, guard);
         Err("Not supported on this platform".to_string())
     }
 }

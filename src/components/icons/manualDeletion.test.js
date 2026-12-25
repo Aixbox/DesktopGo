@@ -64,8 +64,13 @@ function harness() {
     },
   }
   const invoke = async (command, args) => {
+    if (command === 'get_icons') {
+      state.receipt = structuredClone(args.manualSnapshot)
+      return { managed_versions: { '': 'a'.repeat(64) } }
+    }
     assert.equal(command, 'delete_icons')
     writes.push(structuredClone(args))
+    if (state.failure) throw new Error('deletion-incomplete')
     return args.targets.length
   }
   const useIconStore = Object.assign(() => store.getState(), store)
@@ -122,7 +127,7 @@ for (const answer of [false, null, undefined, 1, 'true', new Error('dialog faile
     assert.equal(h.listeners.size, 0)
   })
 
-test('mixed selection requires every source approval before any write; keep-only targets have a separate IPC flag', async () => {
+test('mixed selection requires every source approval before any write; one locked IPC binds the original per-row policy', async () => {
   const h = harness()
   h.store.setState({ selectedIconKeys: ['alpha', 'beta', 'gamma'] })
   const run = h.multi()
@@ -144,9 +149,27 @@ test('mixed selection requires every source approval before any write; keep-only
   last.resolve(true)
   await run
   assert.deepEqual(h.writes, [
-    { targets: [{ id: 'alpha' }], preserveSourceFiles: true },
-    { targets: [{ id: 'beta' }, { id: 'gamma' }], preserveSourceFiles: false },
+    {
+      targets: h.icons.map(({ id }) => ({ id })),
+      preserveSourceFiles: false,
+      expectedBatch: 'a'.repeat(64),
+      manualBatch: h.state.receipt,
+    },
   ])
+  assert.deepEqual(h.state.receipt, {
+    mode: 'launchpad',
+    hidden: false,
+    policy: [false, true],
+    items: h.icons.map(({ id, name, path, target_path, item_type, origin }, i) => ({
+      id,
+      name,
+      path,
+      targetPath: target_path,
+      itemType: item_type,
+      origin,
+      preserveSourceFiles: i === 0,
+    })),
+  })
   assert.equal(h.state.refresh, 1)
   assert.deepEqual([...h.store.getState().selectedIconKeys], [])
 })
@@ -241,5 +264,23 @@ test('actual menu can unmount and lose focus before delayed native confirmation;
   h.store.setState({ icons: structuredClone(h.icons) })
   q.resolve(true)
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(h.writes, [{ targets: [{ id: 'alpha' }], preserveSourceFiles: true }])
+  assert.deepEqual(h.writes, [
+    {
+      targets: [{ id: 'alpha' }],
+      preserveSourceFiles: true,
+      expectedBatch: 'a'.repeat(64),
+      manualBatch: h.state.receipt,
+    },
+  ])
+})
+
+test('uncertain native result refreshes once, reports failure and never retries', async () => {
+  const h = harness()
+  h.state.failure = true
+  const run = h.one()
+  ;(await h.question()).resolve(true)
+  await run
+  assert.equal(h.writes.length, 1)
+  assert.equal(h.state.refresh, 1)
+  assert.match(h.errors[0], /部分更改可能已生效/)
 })

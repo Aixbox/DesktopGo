@@ -14,6 +14,7 @@ pub(in crate::icons) use create::{create_icon_entries_windows, create_icon_entry
 pub(in crate::icons) use delta::icon_delta;
 pub(crate) use drag_out::drag_out_icon;
 pub(in crate::icons) use import::import_dropped_paths_windows;
+pub(crate) use mutation::manual_snapshot;
 pub(in crate::icons) use mutation::{
     delete_icons_windows, hide_icons_windows, scan_invalid_icons_windows, unhide_icons_windows,
     validate_icon_path_for_launch_windows,
