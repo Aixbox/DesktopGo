@@ -1,4 +1,5 @@
 import type { PublicSettings, SettingKey } from '../contracts/index'
+import { publicWallpaperSource, matchesWallpaperSource } from './wallpapers'
 import { SETTINGS_SEARCH_CATALOG } from '../../settings/settingsSearchCatalog'
 import { BUILTIN_WALLPAPERS } from '../../../lib/builtinWallpapers'
 import { normalizeThemeAccentColor } from '../../../lib/appearancePolicy'
@@ -19,6 +20,7 @@ export interface WallpaperRef {
 }
 export interface SettingsSnapshot {
   baseline: string
+  /** Host settings version, not W02's changing PlanRef.revision. */
   revision: number
   saved: Readonly<Partial<PublicSettings>>
   effective?: Readonly<Partial<PublicSettings>>
@@ -31,12 +33,6 @@ const builtinRefs = BUILTIN_WALLPAPERS.map(({ id }) => ({
   resourceId: `builtin:${id}`,
   source: `builtin:${id}`,
 }))
-const sourceValid = (s: unknown) =>
-  typeof s === 'string' &&
-  (s === '' ||
-    s === 'custom' ||
-    /^bing:(?:OHR\.)?[\w-]{1,128}$/.test(s) ||
-    builtinRefs.some(r => r.source === s))
 const handleValid = (s: unknown) =>
   typeof s === 'string' &&
   !/^[a-z]:/i.test(s) &&
@@ -44,12 +40,8 @@ const handleValid = (s: unknown) =>
 export function wallpaperChoices(snapshot: SettingsSnapshot): WallpaperRef[] {
   const refs = new Map<string, WallpaperRef>(builtinRefs.map(r => [r.resourceId, r]))
   for (const { resourceId, source, accentColor } of snapshot.wallpapers ?? []) {
-    if (!handleValid(resourceId) || !sourceValid(source) || !source) continue
-    if (
-      (resourceId.startsWith('builtin:') || source.startsWith('builtin:')) &&
-      source !== resourceId
-    )
-      continue
+    if (!handleValid(resourceId) || !publicWallpaperSource(source) || !source) continue
+    if (!matchesWallpaperSource(resourceId, source)) continue
     refs.set(resourceId, {
       resourceId,
       source,
@@ -139,7 +131,7 @@ export function publicValue(key: SettingKey, value: unknown): PublicSettings[Set
     const builtin = BUILTIN_WALLPAPERS.find(b => b.src === value)
     return builtin ? { resourceId: `builtin:${builtin.id}` } : null
   }
-  if (rule === 'source') return sourceValid(value) ? (value as string) : null
+  if (rule === 'source') return publicWallpaperSource(value) ? value : null
   if (rule === 'color')
     return typeof value === 'string' ? (value === '' ? '' : normalizeThemeAccentColor(value)) : null
   if (rule === 'shortcut') return shortcutIdentity(key, value) ? (value as string).trim() : null

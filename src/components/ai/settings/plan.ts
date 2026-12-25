@@ -14,6 +14,7 @@ import {
 import {
   AI_CONTRACT_VERSION,
   success,
+  type PlanRef,
   type PublicSettings,
   type Refusal,
   type SettingDiff,
@@ -102,7 +103,8 @@ function reject(reason: Refusal, code: keyof typeof messages, key?: SettingKey) 
   }
 }
 
-/** Local W10 input only. Do not return unchanged grid values to a model or CLI. */
+/** Local W10 input only. Here draft.revision is the settings revision from planSettings.
+ * For W02 LayoutPipeline.measure use createPlanGridReader instead. */
 export function targetGrid(snapshot: SettingsSnapshot, draft: SettingsDraft) {
   if (snapshot.baseline !== draft.baseline || snapshot.revision !== draft.revision)
     return { ok: false as const, reason: 'conflict' as const }
@@ -116,6 +118,36 @@ export function targetGrid(snapshot: SettingsSnapshot, draft: SettingsDraft) {
     Object.assign(settings, { [k]: value })
   }
   return success({ settings, unobserved, remeasure: gridKeys.filter(k => has(draft.target, k)) })
+}
+
+/**
+ * Bind once when W02 starts the plan from the original W04 settings snapshot. W02 builds
+ * a new SettingsDraft carrying the plan revision on each edit. Supply its measure(draft,ref)
+ * arguments and the independently tracked live PlanRef. Check again after awaiting W10;
+ * discard stale measurements. Never take a new settings version from a later plan edit.
+ */
+export function createPlanGridReader(
+  original: Pick<SettingsSnapshot, 'baseline' | 'revision'>,
+  planId: string
+) {
+  const { baseline, revision } = original
+  return (snapshot: SettingsSnapshot, draft: SettingsDraft, ref: PlanRef, current: PlanRef) => {
+    if (
+      !planId ||
+      !baseline ||
+      !Number.isSafeInteger(revision) ||
+      revision < 1 ||
+      draft.baseline !== baseline ||
+      ref.planId !== planId ||
+      current.planId !== planId ||
+      !Number.isSafeInteger(ref.revision) ||
+      ref.revision < 1 ||
+      draft.revision !== ref.revision ||
+      current.revision !== ref.revision
+    )
+      return { ok: false as const, reason: 'conflict' as const }
+    return targetGrid(snapshot, { ...draft, revision })
+  }
 }
 
 /** Resolve possible reads and linked writes before consulting the host snapshot. */

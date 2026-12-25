@@ -7,6 +7,11 @@ import { planSettings, settingTargets, settingsPlanSchema } from './plan'
 export * from './catalog'
 export * from './query'
 export * from './plan'
+export {
+  createWallpaperBindings,
+  type LocalWallpaper,
+  type LocalWallpaperState,
+} from './wallpapers'
 
 const querySchema = obj({
   query: opt(str({ maxLength: 160 })),
