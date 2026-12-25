@@ -1,11 +1,11 @@
 //! Only enumerate DesktopGo-owned trees. A custom import location is not a tree
 //! we own: collect individual source entries, never shortcut targets or siblings.
-use super::{archive, database, model::*};
+use super::{archive, database, model::*, references};
 use crate::{icons::IconSnapshot, imported_files::relative_to};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -84,7 +84,31 @@ fn moved_sources(root: &Roots) -> Result<HashMap<String, PathBuf>> {
     Ok(moved)
 }
 
-fn additional_imports(root: &Roots) -> Result<Vec<PathBuf>> {
+type Missing = BTreeMap<&'static str, BTreeSet<String>>;
+
+// An omitted but existing file (e.g. a filtered backup) is not a broken
+// reference. Only record confirmed absences, checked again in the second scan.
+fn missing_managed(root: &Roots, items: &Inventory, value: &str) -> Result<bool> {
+    let path = Path::new(value);
+    if !path.is_absolute() {
+        return Ok(false);
+    }
+    let Some(rel) = references::managed_name(path, &root.local, &root.imports) else {
+        return Ok(false);
+    };
+    if items.contains_key(&rel) {
+        return Ok(false);
+    }
+    validate_name(&rel, false)?;
+    safe(path)?;
+    Ok(!path.try_exists()?)
+}
+
+fn additional_imports(
+    root: &Roots,
+    items: &Inventory,
+    missing: &mut Missing,
+) -> Result<Vec<PathBuf>> {
     let settings: Value = json(&root.profile_path(SETTINGS)?)?;
     let configured = settings["importedFilesDirectory"]
         .as_str()
@@ -109,6 +133,11 @@ fn additional_imports(root: &Roots) -> Result<Vec<PathBuf>> {
         }
         let snapshot: IconSnapshot = json(&path)?;
         for icon in snapshot.icons {
+            for value in [&icon.path, &icon.target_path, &icon.drag_out_source] {
+                if missing_managed(root, items, value)? {
+                    missing.entry(catalog).or_default().insert(value.clone());
+                }
+            }
             let id = format!("{:x}", Sha256::digest(icon.id.as_bytes()));
             let fallback = icon.drag_out_source.is_empty()
                 && relative_to(
@@ -143,13 +172,18 @@ fn additional_imports(root: &Roots) -> Result<Vec<PathBuf>> {
                 if fallback && !history && path.is_dir() {
                     continue;
                 }
-                if !path.try_exists()? {
-                    return Err(Error::Missing);
+                if path.try_exists()? {
+                    paths.push(path.to_owned());
+                } else {
+                    missing.entry(catalog).or_default().insert(source.clone());
                 }
-                paths.push(path.to_owned());
             }
         }
     }
+    Ok(distinct_roots(paths))
+}
+
+fn distinct_roots(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths.sort();
     paths.dedup();
     let mut result: Vec<PathBuf> = Vec::new();
@@ -158,10 +192,10 @@ fn additional_imports(root: &Roots) -> Result<Vec<PathBuf>> {
             result.push(path)
         }
     }
-    Ok(result)
+    result
 }
 
-fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>)> {
+fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>, Missing)> {
     safe(&root.roaming)?;
     let mut items = Inventory::new();
     for entry in fs::read_dir(&root.roaming)? {
@@ -187,7 +221,8 @@ fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>)> {
     if root.imports.try_exists()? {
         collect(&mut items, &root.imports, "Imported/0")?;
     }
-    for path in additional_imports(root)? {
+    let mut missing = Missing::new();
+    for path in additional_imports(root, &items, &mut missing)? {
         let parent = path.parent().ok_or(Error::UnsafePath)?;
         let name = path
             .file_name()
@@ -203,71 +238,30 @@ fn scan(root: &Roots) -> Result<(Inventory, Vec<PathBuf>)> {
             return Err(Error::ManagedBackup);
         }
     }
-    Ok((items, imports))
+    Ok((items, imports, missing))
 }
 
-// A managed wrapper may disappear along with an uninstalled program. Recreate
-// only the wrapper in the staged copy; the external target stays a reference.
-#[cfg(windows)]
-fn rebuild_missing_shortcuts(root: &Roots, stage: &Path, files: &mut Vec<Item>) -> Result<()> {
-    const ENTRIES: &str = "Local/icon-library-entries";
-    let source = root.local.join("icon-library-entries");
-    let directory = stage.join(ENTRIES);
-    for catalog in CATALOGS {
-        let path = stage.join(catalog);
-        if !path.try_exists()? {
-            continue;
+// Keep absence information inside the checksummed staging copy only. Never
+// trust a marker left in a live profile or manufacture a filesystem object.
+fn record_missing(stage: &Path, files: &mut [Item], missing: &Missing) -> Result<()> {
+    for file in files
+        .iter_mut()
+        .filter(|f| CATALOGS.contains(&f.path.as_str()))
+    {
+        let path = stage.join(&file.path);
+        let mut snapshot: Value = json(&path)?;
+        if snapshot.get(references::MISSING).is_some() {
+            return Err(Error::Invalid);
         }
-        for icon in json::<IconSnapshot>(&path)?.icons {
-            if icon.item_type != "shortcut" || !icon.drag_out_source.is_empty() {
-                continue;
-            }
-            let Some(relative) = relative_to(Path::new(&icon.path), &source) else {
-                continue;
-            };
-            if relative.file_name() != Some(relative.as_os_str())
-                || !relative
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk"))
-            {
-                continue;
-            }
-            let name = relative.to_str().ok_or(Error::UnsafePath)?;
-            component(name)?;
-            let dest = directory.join(name);
-            safe(&dest)?;
-            let target = Path::new(&icon.target_path);
-            if dest.try_exists()?
-                || crate::imported_files::validate_local_path(target).is_err()
-                || relative_to(target, &root.local).is_some()
-                || relative_to(target, &root.imports).is_some()
-            {
-                continue;
-            }
-            if files.len() >= MAX_ENTRIES {
+        if let Some(paths) = missing.get(file.path.as_str()) {
+            snapshot[references::MISSING] = serde_json::to_value(paths)?;
+            let bytes = serde_json::to_vec(&snapshot)?;
+            file.size = bytes.len() as u64;
+            if file.size > MAX_JSON {
                 return Err(Error::Limit);
             }
-            if !directory.try_exists()? {
-                fs::create_dir(&directory)?;
-                files.push(Item {
-                    path: ENTRIES.into(),
-                    size: 0,
-                    sha256: None,
-                });
-            }
-            crate::icons::create_shortcut_windows(
-                &dest,
-                &icon.target_path,
-                &icon.launch_arguments,
-                &icon.working_directory,
-            )
-            .map_err(|_| Error::Io)?;
-            let size = dest.metadata()?.len();
-            files.push(Item {
-                path: format!("{ENTRIES}/{name}"),
-                size,
-                sha256: Some(digest(&dest, size)?),
-            });
+            fs::write(path, &bytes)?;
+            file.sha256 = Some(format!("{:x}", Sha256::digest(bytes)));
         }
     }
     Ok(())
@@ -276,7 +270,7 @@ fn rebuild_missing_shortcuts(root: &Roots, stage: &Path, files: &mut Vec<Item>) 
 pub(super) fn capture(root: &Roots, stage: &Path) -> Result<Manifest> {
     let db = database::read(&root.profile_path(DB)?)?;
     let before = database::version(&db)?;
-    let (items, imports) = scan(root)?;
+    let (items, imports, missing) = scan(root)?;
     let size = items.values().try_fold(0u64, |n, (_, _, size, _)| {
         n.checked_add(*size)
             .filter(|n| *n <= MAX_BYTES)
@@ -313,10 +307,10 @@ pub(super) fn capture(root: &Roots, stage: &Path) -> Result<Manifest> {
             sha256,
         });
     }
-    #[cfg(windows)]
-    rebuild_missing_shortcuts(root, stage, &mut files)?;
-    let (after, roots) = scan(root)?;
-    if before != database::version(&db)? || items != after || roots != imports {
+    record_missing(stage, &mut files, &missing)?;
+    let (after, roots, absent) = scan(root)?;
+    if before != database::version(&db)? || items != after || roots != imports || missing != absent
+    {
         return Err(Error::Changed);
     }
     let manifest = Manifest {
