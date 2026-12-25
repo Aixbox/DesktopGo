@@ -14,6 +14,12 @@ const dispose = listenPiUsage(usagePort.record)
 - 需要展示持久化失败或即时提醒时，用同一个异步包装器接收上述事件：`const saved = await usagePort.record(event)`，失败只提示，不重发请求；成功后在终态调用 `await usagePort.takeReminders()`，将成功结果中的每条通知交本机 UI。每月每种阈值只领取一次；不改变授权或中止任务。无通知接收方时不要领取。
 - `importHistory` 只读一次启动前快照。第一次实时写入或清除也会关闭导入窗口，防止已计量的轮次通过历史再次加入。旧记录按助手轮次时间归档，保留已知请求数及 `/usage` 的旧归档差额，不推测各次调用、服务商、费用或缺失时间。无日期部分仅计入全部时间；未知日期分组键为 `null`，明细时间 `0` 不应渲染成 1970 年。
 
+## W01 / W06 关联与筛选 ID
+
+- 同一 `sessionRef`、`taskId` 的所有记录按 W01 `task` 的 `taskType` 筛选、分组并展示明细，跨日也适用。W06 的 `organize` 等用途不另立任务。未收到任务事件时依次回退到同任务的最早模型、工具或检索事件，后续收到任务即按新归属查询。
+- W06 固定接收方 `Exa (api.exa.ai)` 的计量 ID 为 `exa`。费用表用 `{kind:'search', provider:'exa', ...}`，查询用 `load({provider:'exa'})`，界面展示名不可当筛选值。未知地址记 `unknown`，不估价。模型费用和筛选仍用 W01 的服务商 ID，如 `openai`；按模型 ID 可关联相应工具和检索，不会把检索费用计作模型费用。
+- 独立联网连接测试沿用 W06 的 `taskType:'connection-test'` 和独立 `sessionRef/taskId/queryId`，筛选 `{taskType:'connection-test',provider:'exa'}`；W01 模型连接测试使用 `taskType:'connection'`。两者不混计，不要用同一 ID 重放多次测试。
+
 ## 设置界面（只在本机）
 
 - `usagePort.load()` 默认最近七天，`load({})` 全部。`usageRange('today'|'7d'|'30d'|'month'|'all')` 或自定义本地日期闭区间，合并 `UsageFilter`。会话导航优先传 `await usageSessionRef(session.id)`；本机查询也接受原始 ID，结果只返回匿名引用。日分组按每次发起时间计，跨日活跃任务、会话不应跨组求和。任务状态以任务终态为准；检索用其自身服务商，模型筛选按工具关联的请求匹配。

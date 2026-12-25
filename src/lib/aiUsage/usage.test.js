@@ -311,6 +311,112 @@ test('P0-22: verified price windows, input/cache split, separate currencies and 
   )
 })
 
+test('W01/W06: task ownership survives late delivery and midnight; Exa and model costs stay separate', async t => {
+  const db = setup(t)
+  const prices = [
+    {
+      kind: 'search',
+      provider: 'exa',
+      currency: 'USD',
+      source: 'fixture',
+      validFrom: start,
+      validUntil: tomorrow + 1,
+      perRequest: 0.03,
+    },
+    {
+      kind: 'model',
+      provider: 'openai',
+      model: 'm1',
+      currency: 'USD',
+      source: 'fixture',
+      validFrom: start,
+      validUntil: tomorrow + 1,
+      perMillion: { inputTokens: 1, outputTokens: 1, cachedTokens: 1, cacheWriteTokens: 1 },
+    },
+  ]
+  const port = db.open(prices)
+  const report = async filter => value(await port.load(filter))
+  const task = { ...F4.events[0], taskType: 'layout', occurredAt: tomorrow + 100 }
+  const model = { ...F4.events[1], taskType: 'layout', provider: 'openai' }
+  const tool = { ...F4.events[3], taskType: 'layout', occurredAt: tomorrow }
+  const search = {
+    ...F4.events[4],
+    taskType: 'organize',
+    provider: 'Exa (api.exa.ai)',
+    startedAt: tomorrow,
+    occurredAt: tomorrow,
+  }
+  const secondDay = { from: '2026-01-02', to: '2026-01-02' }
+  await send(port, [search])
+  assert.equal((await report({ taskType: 'organize' })).totals.searches, 1)
+  await send(port, [tool, model])
+  const fallback = await report({ ...secondDay, taskType: 'layout' })
+  assert.equal(fallback.totals.searches, 1)
+  assert.equal(fallback.details[0].taskType, 'layout')
+  await send(port, [task, search, { ...task, status: 'running', occurredAt: start }])
+  const all = await report({})
+  assert.deepEqual(
+    all.groups
+      .filter(g => g.by === 'taskType')
+      .map(g => [g.key, g.totals.tasks, g.totals.searches]),
+    [['layout', 1, 1]]
+  )
+  assert.equal(all.details.length, 1)
+  assert.equal(all.details[0].durationMs, task.occurredAt - start)
+  assert.equal((await report({ taskType: 'organize' })).totals.searches, 0)
+  const layout = await report({ ...secondDay, taskType: 'layout', provider: 'exa', model: 'm1' })
+  assert.equal(layout.details[0].taskType, 'layout')
+  assert.equal(layout.totals.requests, 0)
+  assert.equal(layout.totals.searches, 1)
+  assert.deepEqual(
+    layout.totals.costs.map(c => [c.kind, c.estimate]),
+    [['search', 0.03]]
+  )
+  const chat = await report({ provider: 'openai' })
+  assert.equal(chat.totals.searches, 0)
+  assert.deepEqual(
+    chat.totals.costs.map(c => [c.kind, c.estimate]),
+    [['model', 0.00072]]
+  )
+  assert.doesNotMatch(db.get(storage), /api\.exa\.ai/)
+})
+
+test('W06: authoritative task overrides search-only purpose; standalone connection tests retain their IDs', async t => {
+  const db = setup(t),
+    port = db.open()
+  const search = { ...F4.events[4], provider: 'Exa (api.exa.ai)', toolCallId: null }
+  const connection = {
+    ...search,
+    taskType: 'connection-test',
+    taskId: 'test',
+    queryId: 'test',
+    sessionRef: 'test',
+    eventId: 'test',
+  }
+  await send(port, [connection, search])
+  await send(port, [{ ...F4.events[0], taskType: 'layout' }])
+  const restored = db.restart()
+  const layout = value(await restored.load({ taskType: 'layout' }))
+  assert.equal(layout.totals.searches, 1)
+  assert.equal(layout.details[0].taskType, 'layout')
+  const result = value(await restored.load({ taskType: 'connection-test', provider: 'exa' }))
+  assert.equal(result.details[0].taskType, 'connection-test')
+  assert.equal(result.totals.tasks, 1)
+  assert.equal(result.totals.requests, 0)
+  assert.equal(result.totals.searches, 1)
+  for (const provider of [
+    'Exa (private.example)',
+    'private.example',
+    'https://private.example',
+    'private prompt',
+  ]) {
+    await send(port, [{ ...connection, provider, queryId: provider }])
+  }
+  assert.equal(value(await port.load({ provider: 'unknown' })).totals.searches, 4)
+  assert.equal(value(await port.load({ provider: 'exa' })).totals.searches, 2)
+  assert.doesNotMatch(db.get(storage), /private/)
+})
+
 test('P0-23: strict projection, invalid events, corrupt ledger fails closed', async t => {
   const db = setup(t),
     port = db.open()

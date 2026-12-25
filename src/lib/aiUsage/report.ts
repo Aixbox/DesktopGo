@@ -61,6 +61,7 @@ function rate(value: number) {
 }
 function estimate(row: Row, prices: readonly UsagePrice[]) {
   if (row.kind !== 'model' && row.kind !== 'search') return null
+  if (row.kind === 'search' && row.provider === 'unknown') return null
   const matches = prices.filter(
     p =>
       p.kind === row.kind &&
@@ -174,6 +175,26 @@ function partition<T>(rows: Row[], key: (row: Row) => T) {
   return result
 }
 
+// W06 describes a search purpose (e.g. organize), not the enclosing W01 task.
+// Resolve before filtering so a previous day's task also classifies today's events.
+// Until the task arrives, prefer the earliest model, then tool, then search.
+function taskTypes(rows: Row[]) {
+  const priority = { task: 0, history: 0, model: 1, tool: 2, search: 3 }
+  const owners = new Map<string, Row>()
+  for (const row of rows) {
+    const current = owners.get(row.taskId)
+    if (current) {
+      const order =
+        priority[row.kind] - priority[current.kind] ||
+        row.startedAt - current.startedAt ||
+        row.id.localeCompare(current.id)
+      if (order >= 0) continue
+    }
+    owners.set(row.taskId, row)
+  }
+  return (row: Row) => owners.get(row.taskId)?.taskType ?? row.taskType
+}
+
 export function usageReport(
   all: Row[],
   filter: UsageFilter,
@@ -182,6 +203,7 @@ export function usageReport(
   now: number
 ) {
   const byId = new Map(all.map(r => [r.id, r]))
+  const taskTypeFor = taskTypes(all)
   function origin(row: Row) {
     const tool = row.kind === 'search' && row.tool ? byId.get(row.tool) : row
     const model = tool?.kind === 'tool' && tool.request ? byId.get(tool.request) : tool
@@ -198,7 +220,7 @@ export function usageReport(
     row =>
       within(row, filter) &&
       (!filter.sessionRef || filter.sessionRef === row.sessionRef) &&
-      (!filter.taskType || filter.taskType === row.taskType) &&
+      (!filter.taskType || filter.taskType === taskTypeFor(row)) &&
       (!filter.provider || filter.provider === provider(row)) &&
       (!filter.model || filter.model === model(row))
   )
@@ -213,7 +235,7 @@ export function usageReport(
   groups.sort((a, b) => (a.key ?? '').localeCompare(b.key ?? ''))
   group('provider', provider)
   group('model', model)
-  group('taskType', r => r.taskType)
+  group('taskType', taskTypeFor)
   group('session', r => r.sessionRef)
   const details = [...partition(selected, r => r.taskId)]
     .flatMap(([taskId, rows]) => {
@@ -222,7 +244,8 @@ export function usageReport(
       const task = byId.get(taskId)
       const last =
         task?.kind === 'task' ? task : rows.reduce((a, b) => (a.occurredAt > b.occurredAt ? a : b))
-      const { sessionRef, taskType, status } = last
+      const { sessionRef, status } = last
+      const taskType = taskTypeFor(last)
       const startedAt = rows.reduce((t, r) => Math.min(t, r.startedAt), last.startedAt)
       const durationMs = Math.max(0, (status === 'running' ? now : last.occurredAt) - startedAt)
       return [{ taskId, sessionRef, taskType, status, startedAt, durationMs, ...summary }]

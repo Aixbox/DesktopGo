@@ -45,6 +45,14 @@ function identifier(value: unknown, model = false) {
   return pattern.test(value) && !value.includes('..') ? value : null
 }
 
+// W06 passes the trusted receiver label, not an ID. Never derive a provider
+// from an arbitrary hostname or URL supplied in that field.
+function searchProvider(value: string) {
+  if (value === 'Exa (api.exa.ai)') return 'exa'
+  const id = identifier(value)
+  return id && /^[a-zA-Z0-9_-]+$/.test(id) ? id : 'unknown'
+}
+
 async function digest(namespace: string, value: string) {
   if (typeof value !== 'string' || !value.trim() || value.length > 1024)
     throw new Error('invalid id')
@@ -111,7 +119,7 @@ export async function normalize(event: UsageEvent): Promise<Row> {
         ...base,
         kind: 'search',
         id: await digest(`search/${taskId}`, event.queryId),
-        provider: identifier(event.provider) ?? 'unknown',
+        provider: searchProvider(event.provider),
         disposition: event.disposition,
         tool: event.toolCallId ? await digest('tool', event.toolCallId) : null,
       }
