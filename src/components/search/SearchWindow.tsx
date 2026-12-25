@@ -177,6 +177,7 @@ function SearchSession({ session, dismiss }: { session: number; dismiss: () => v
         <Search aria-hidden="true" className="size-5 shrink-0" />
         <Input
           ref={input}
+          autoFocus
           aria-label={t('搜索应用和文件')}
           placeholder={t('搜索文件、文件夹和应用...')}
           autoComplete="off"

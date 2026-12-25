@@ -3,10 +3,7 @@
 use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
-use super::{
-    activate_webview_window, build_window_bootstrap_script, clamp_to_work_area,
-    window_size_with_shadow,
-};
+use super::{build_window_bootstrap_script, clamp_to_work_area, window_size_with_shadow};
 use crate::window_geometry::{center_position_in_layout, resolve_display_layout};
 use crate::DisplayLayout;
 
@@ -273,18 +270,27 @@ pub(crate) fn show_search_window(
     }
     place(&window, Placement::Show)?;
     #[cfg(windows)]
-    activation::watch(&window, session.unwrap_or_default())?;
+    let hwnd = activation::watch(&window, session.unwrap_or_default())?;
     window.show().map_err(|error| error.to_string())?;
     super::yield_launchpad_focus_to_search(&window.state::<crate::MainWindowState>());
-    activate_webview_window(&window)?;
     #[cfg(windows)]
-    pending_focus::verify(window.hwnd().map_err(|error| error.to_string())?);
-    // Focus the WebView2 child, without invoking tao's native window focus fallback.
+    if pending_focus::begin(hwnd) {
+        focus_webview(&window)?;
+    }
+    #[cfg(not(windows))]
+    {
+        super::activate_webview_window(&window)?;
+        focus_webview(&window)?;
+    }
+    Ok(true)
+}
+
+// Move focus into the WebView, not tao's top-level set_focus (which can send Alt).
+fn focus_webview(window: &WebviewWindow) -> Result<(), String> {
     window
         .as_ref()
         .set_focus()
-        .map_err(|error| error.to_string())?;
-    Ok(true)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -320,7 +326,7 @@ mod activation {
         static OWNER: RefCell<Option<AppHandle>> = const { RefCell::new(None) };
     }
 
-    pub(super) fn watch(window: &WebviewWindow, session: u32) -> Result<(), String> {
+    pub(super) fn watch(window: &WebviewWindow, session: u32) -> Result<HWND, String> {
         let hwnd = window.hwnd().map_err(|error| error.to_string())?;
         pending_focus::stop(hwnd);
         // The same procedure and ID update the existing subclass on a shortcut reopen.
@@ -328,7 +334,7 @@ mod activation {
             return Err("Failed to watch search window activation".into());
         }
         OWNER.replace(Some(window.app_handle().clone()));
-        Ok(())
+        Ok(hwnd)
     }
 
     unsafe extern "system" fn on_message(
@@ -341,7 +347,16 @@ mod activation {
     ) -> LRESULT {
         let deactivated = match message {
             WM_ACTIVATE if wparam.0 as u16 as u32 == WA_INACTIVE => true,
-            WM_TIMER if wparam.0 == pending_focus::TIMER => pending_focus::tick(hwnd),
+            WM_TIMER if wparam.0 == pending_focus::TIMER => pending_focus::tick(hwnd, || {
+                if let Some(window) = OWNER
+                    .with_borrow(Clone::clone)
+                    .and_then(|app| app.get_webview_window(LABEL))
+                {
+                    if let Err(error) = focus_webview(&window) {
+                        log::warn!("Failed to focus search WebView: {error}");
+                    }
+                }
+            }),
             WM_SHOWWINDOW if wparam.0 == 0 => {
                 pending_focus::stop(hwnd);
                 false
@@ -376,11 +391,8 @@ mod activation {
             // Owned popups belong to search, but must retain their keyboard focus.
             return Ok(unsafe { GetAncestor(active, GA_ROOTOWNER) } == hwnd);
         }
-        if restore_input {
-            window
-                .as_ref()
-                .set_focus()
-                .map_err(|error| error.to_string())?;
+        if restore_input && unsafe { GetForegroundWindow() } == hwnd {
+            focus_webview(window)?;
         }
         Ok(true)
     }
