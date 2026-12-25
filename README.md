@@ -115,6 +115,18 @@ desktopgo-cli --help
 desktopgo-cli capabilities list --cursor 0 --limit 100
 desktopgo-cli icons list --cursor 0 --limit 100
 desktopgo-cli layout get
+# 在同一个 PowerShell 进程中调用已开放的能力；公开查询不弹写入确认。
+$call = '{"apiVersion":1,"action":"query","id":"settings.query","version":1,"args":{"query":"iconSize"}}'
+$call | desktopgo-cli capabilities call --file -
+# 示例：生成设置草稿，确认要应用时再提交。若当前已为 small，请换成 medium。
+$draft = '{"apiVersion":1,"action":"preview","id":"settings.plan","version":1,"args":{"changes":[{"op":"set","key":"iconSize","value":"small"}]}}' | desktopgo-cli capabilities call --file - | ConvertFrom-Json
+if ($draft.planId) {
+  $request = @{apiVersion=1; action='submit'; planId=$draft.planId; revision=$draft.revision}
+  $request | ConvertTo-Json -Compress | desktopgo-cli capabilities call --file -
+  # 同一方案可把 action 换为 result、undo 或（仅待应用时）cancel。
+}
+# 使本进程旧方案句柄失效（包括撤销入口）：
+# '{"apiVersion":1,"action":"revoke"}' | desktopgo-cli capabilities call --file -
 ```
 
 列表中的 `nextCursor` 不为空时继续翻页。使用同一 `version` 下的真实 `key` 创建 UTF-8 文件 `plan.json`，每个图标只能出现一次，每个文件夹至少两个图标。`folder_size` 可省略或指定 `1x1`、`1x2`、`2x1`、`2x2`。
@@ -137,9 +149,9 @@ desktopgo-cli layout result --plan-id $preview.planId
 desktopgo-cli layout restore --plan-id $preview.planId
 ```
 
-`--file -` 从标准输入读取 JSON。成功时结果写入标准输出，失败时错误写入标准错误并返回非零退出码。预览不会写入布局。应用时会将所选图标从原位置移入新文件夹并重新排布。待应用方案有效期 15 分钟。切换视图、修改图标或布局后，过期的操作会被拒绝，请重新读取并预览。
+`--file -` 从标准输入读取 JSON。`capabilities call` 使用 `apiVersion: 1`、能力 `id/version/args`；`list/query/validate/preview/result/cancel/revoke` 仅绑定本机调用方和限时可撤销会话，不弹写入确认，`submit/undo` 和正式 `apply/restore` 仍须本人在 DesktopGo 界面逐项确认。成功时结果写入标准输出，失败时错误写入标准错误并返回非零退出码。预览只生成 W02 草稿，不写入布局。应用时会将所选图标从原位置移入新文件夹并重新排布。待应用方案有效期 15 分钟。切换视图、修改图标或布局后，过期的操作会被拒绝，请重新读取并预览。
 
-成功响应包含 `apiVersion: 1`。能力列表按页返回操作、风险和预览/恢复支持。`layout result` 可查询 CLI 方案的状态、审批时间和方向，不返回布局或授权凭证。应用和恢复分别要求本机确认，外部调用方不能自行批准。要取消尚未应用的方案，运行 `desktopgo-cli access revoke --plan-id $preview.planId`；即使确认框已打开，撤回成功后再点击允许也不会写入布局。已应用的方案请用 `layout restore`。
+成功响应包含 `apiVersion: 1`。能力列表按页返回真实已注册操作、风险、参数约束、依赖和预览/恢复支持；缺少本机宿主条件时返回 `unavailableReason` 与 `gap`。`layout result` 仅查询脱敏状态和结果，不返回布局、审批细节或授权凭证。应用和恢复分别要求本机确认，外部调用方不能自行批准。要取消尚未应用的方案，运行 `desktopgo-cli access revoke --plan-id $preview.planId`；即使确认框已打开，撤回成功后再点击允许也不会写入布局。已应用的方案请用 `layout restore`。
 
 ### 🔎 全局搜索
 
