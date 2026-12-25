@@ -26,6 +26,10 @@ enum WorkerCommand {
         query: SearchQuery,
         response: Sender<Result<SearchResponse, String>>,
     },
+    Private {
+        query: SearchQuery,
+        response: Sender<Result<SearchResponse, String>>,
+    },
     CompleteSnapshot {
         query: SearchQuery,
         response: Sender<Result<SearchResponse, String>>,
@@ -131,7 +135,15 @@ impl IpcWorker {
                         continue;
                     }
                     query::cancel_active_request(&self.app_handle, &mut self.active);
-                    self.start_search(search_query, response);
+                    self.start_search(search_query, response, false);
+                }
+                WorkerCommand::Private { query, response } => {
+                    // Foreground search always wins, including probes and range loads.
+                    if self.active.is_some() {
+                        let _ = response.send(Err("EverythingBusy".into()));
+                        continue;
+                    }
+                    self.start_search(query, response, true);
                 }
                 WorkerCommand::CompleteSnapshot {
                     query: search_query,
@@ -171,19 +183,25 @@ impl IpcWorker {
         &mut self,
         search_query: SearchQuery,
         response: Sender<Result<SearchResponse, String>>,
+        private: bool,
     ) {
-        if self.reuse_cached_first_page(&search_query, &response) {
+        if !private && self.reuse_cached_first_page(&search_query, &response) {
             return;
         }
 
+        // A snapshot is just an address into the single SDK buffer. Never let
+        // ordinary paging read private rows via a stale SDK range descriptor.
         self.result_snapshot = None;
 
         match query::start_search(
             &self.api,
             self.reply_hwnd,
-            search_query,
             &self.app_handle,
-            response.clone(),
+            query::SearchRequest {
+                query: search_query,
+                response: response.clone(),
+                private,
+            },
         ) {
             Ok(request) => self.active = Some(request),
             Err(error) => {
@@ -240,7 +258,7 @@ impl IpcWorker {
             // Overwriting `active` would drop the pending request's sender and
             // strand its caller on a disconnected channel.
             query::cancel_active_request(&self.app_handle, &mut self.active);
-            self.start_search(search_query.clone(), response.clone());
+            self.start_search(search_query.clone(), response.clone(), false);
             return;
         }
 
@@ -425,6 +443,18 @@ pub(super) fn search(
         }
         Err(RecvTimeoutError::Disconnected) => Err("Everything IPC worker stopped".to_string()),
     }
+}
+
+pub(super) fn private_page(query: SearchQuery) -> Result<SearchResponse, String> {
+    let sender = WORKER_SENDER
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .ok_or("EverythingUnavailable")?;
+    let (response, rx) = mpsc::channel();
+    sender.send(WorkerCommand::Private { query, response })?;
+    rx.recv_timeout(Duration::from_secs(32))
+        .map_err(|_| "EverythingUnavailable")?
 }
 
 pub(super) fn complete_snapshot(

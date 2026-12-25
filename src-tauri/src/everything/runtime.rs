@@ -174,6 +174,35 @@ pub fn get_search_runtime_status() -> Result<SearchRuntimeStatus, String> {
     Ok(guard.snapshot())
 }
 
+/// No startup, persisted defaults, keyword logging, SDK snapshot or history.
+pub fn search_local_page(query: SearchQuery) -> Result<SearchPage, String> {
+    if query.keyword.trim().is_empty()
+        || query.keyword.chars().count() > MAX_KEYWORD_LEN
+        || query.keyword.chars().any(char::is_control)
+        || !(1..=200).contains(&query.limit)
+        || query.offset > 100_000
+    {
+        return Err("InvalidQuery".into());
+    }
+    let state = get_search_runtime_status()?.state;
+    if state != SearchRuntimeState::InstalledReady {
+        return Err("EverythingUnavailable".into());
+    }
+    let (offset, limit) = (query.offset, query.limit);
+    let start = Instant::now();
+    let response = ipc::private_page(query).map_err(|_| "EverythingUnavailable")?;
+    Ok(SearchPage {
+        has_more: offset.saturating_add(limit) < response.total_results,
+        items: response.items,
+        offset,
+        limit,
+        total_results: response.total_results,
+        provider: SearchProvider::Installed,
+        runtime_state: state,
+        took_ms: start.elapsed().as_millis() as u64,
+    })
+}
+
 pub fn search_files(
     app_handle: &tauri::AppHandle,
     mut query: SearchQuery,

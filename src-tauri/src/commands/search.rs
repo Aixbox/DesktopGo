@@ -47,6 +47,393 @@ pub async fn search_files(
         .map_err(|error| format!("Failed to join search_files task: {}", error))?
 }
 
+#[derive(Serialize)]
+pub struct LocalPage {
+    page: SearchPage,
+    identities: Vec<String>,
+    version: String,
+    challenge: Option<String>,
+}
+
+// Reject devices, remote paths, ADS, spoofed names, and shell/URL syntax before
+// touching the filesystem. Only the trusted in-app result view receives paths.
+fn local_name(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && &bytes[1..3] == b":\\"
+        && !path.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{fffd}')
+        })
+        && path[3..].split('\\').all(|part| {
+            let stem = part
+                .split('.')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_uppercase();
+            !part.is_empty()
+                && !part.ends_with([' ', '.'])
+                && !part.contains([':', '/', '"', '*', '?', '<', '>', '|'])
+                && !matches!(
+                    stem.as_str(),
+                    "NUL" | "AUX" | "CON" | "PRN" | "CONIN$" | "CONOUT$"
+                )
+                && !(stem.chars().count() == 4
+                    && (stem.starts_with("COM") || stem.starts_with("LPT")))
+        })
+}
+
+#[cfg(windows)]
+fn local_identity(hit: &everything::SearchHit) -> Option<String> {
+    use std::{
+        fs::OpenOptions,
+        os::windows::{
+            fs::{MetadataExt, OpenOptionsExt},
+            io::AsRawHandle,
+        },
+        path::Path,
+    };
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{
+                GetDriveTypeW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            },
+        },
+    };
+    if !local_name(&hit.path) || hit.is_file == hit.is_folder {
+        return None;
+    }
+    let root: Vec<_> = hit.path[..3].encode_utf16().chain([0]).collect();
+    const DRIVE_FIXED: u32 = 3;
+    if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+        return None;
+    }
+    let path = Path::new(&hit.path);
+    // Inspect top down; never follow a junction to a network share or hidden tree.
+    const BLOCKED: u32 = 0x2 | 0x4 | 0x400 | 0x1000; // hidden/system/reparse/offline
+    for component in path
+        .ancestors()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .skip(1)
+    {
+        if component.symlink_metadata().ok()?.file_attributes() & BLOCKED != 0 {
+            return None;
+        }
+    }
+    let file = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .ok()?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
+    if info.dwFileAttributes & BLOCKED != 0 || (info.dwFileAttributes & 0x10 != 0) != hit.is_folder
+    {
+        return None;
+    }
+    Some(format!(
+        "{}:{}:{}:{}:{}:{}:{}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        info.ftCreationTime.dwHighDateTime,
+        info.ftCreationTime.dwLowDateTime,
+        info.ftLastWriteTime.dwHighDateTime,
+        info.ftLastWriteTime.dwLowDateTime
+    ))
+}
+
+#[cfg(not(windows))]
+fn local_identity(_: &everything::SearchHit) -> Option<String> {
+    None
+}
+
+fn read_local(query: SearchQuery) -> Result<LocalPage, String> {
+    use sha2::{Digest, Sha256};
+    let mut page = everything::search_local_page(query)?;
+    let mut identities = Vec::new();
+    page.items.retain(|hit| {
+        if let Some(id) = local_identity(hit) {
+            identities.push(id);
+            return true;
+        }
+        false
+    });
+    let mut hash = Sha256::new();
+    hash.update(page.total_results.to_le_bytes());
+    for (hit, id) in page.items.iter().zip(&identities) {
+        hash.update(hit.path.as_bytes());
+        hash.update([0, hit.is_folder as u8]);
+        hash.update(id);
+        hash.update(hit.run_count.to_le_bytes());
+    }
+    Ok(LocalPage {
+        page,
+        identities,
+        version: format!("{:x}", hash.finalize()),
+        challenge: None,
+    })
+}
+
+fn trusted(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let url = window.url().map_err(|_| "denied")?;
+    let origin = url.origin().ascii_serialization();
+    if !matches!(window.label(), "main" | "ai")
+        || !(matches!(
+            origin.as_str(),
+            "http://tauri.localhost" | "https://tauri.localhost"
+        ) || (cfg!(debug_assertions) && origin == "http://localhost:1420"))
+    {
+        return Err("denied".into());
+    }
+    Ok(())
+}
+
+fn visible(window: &tauri::WebviewWindow) -> Result<(), String> {
+    trusted(window)?;
+    if !window.is_visible().unwrap_or(false) || !window.is_focused().unwrap_or(false) {
+        return Err("denied".into());
+    }
+    Ok(())
+}
+
+fn launchable(hit: &everything::SearchHit) -> bool {
+    if !local_name(&hit.path) || hit.is_folder == hit.is_file {
+        return false;
+    }
+    hit.is_folder
+        || matches!(
+            hit.path
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
+            "exe"
+                | "txt"
+                | "pdf"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "bmp"
+                | "webp"
+                | "mp3"
+                | "mp4"
+                | "docx"
+                | "xlsx"
+                | "pptx"
+        )
+}
+
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+// One challenge per trusted window. Never store queries, paths or result rows.
+struct Ticket {
+    nonce: String,
+    version: String,
+    approved_index: Option<usize>,
+    expires: Instant,
+}
+static TICKETS: LazyLock<Mutex<HashMap<String, Ticket>>> = LazyLock::new(Default::default);
+
+fn window_id(window: &tauri::WebviewWindow) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        Ok(format!(
+            "{}:{:?}",
+            window.label(),
+            window.hwnd().map_err(|_| "denied")?
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Err("unavailable".into())
+    }
+}
+
+fn issue(
+    window: &tauri::WebviewWindow,
+    version: String,
+    approved_index: Option<usize>,
+) -> Result<String, String> {
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let owner = window_id(window)?;
+    let mut tickets = TICKETS.lock().map_err(|_| "failed")?;
+    tickets.retain(|_, t| Instant::now() < t.expires);
+    tickets.insert(
+        owner,
+        Ticket {
+            nonce: nonce.clone(),
+            version,
+            approved_index,
+            expires: Instant::now() + Duration::from_secs(10),
+        },
+    );
+    Ok(nonce)
+}
+
+fn consume(
+    tickets: &mut HashMap<String, Ticket>,
+    owner: &str,
+    nonce: &str,
+    index: usize,
+) -> Result<Ticket, String> {
+    if tickets.get(owner).is_none_or(|t| t.nonce != nonce) {
+        return Err("denied".into());
+    }
+    let ticket = tickets.remove(owner).ok_or("denied")?;
+    if Instant::now() >= ticket.expires {
+        return Err("expired".into());
+    }
+    if ticket.approved_index.is_some_and(|i| i != index) {
+        return Err("conflict".into());
+    }
+    Ok(ticket)
+}
+
+#[tauri::command]
+pub async fn search_local_page(
+    window: tauri::WebviewWindow,
+    query: SearchQuery,
+    for_approval: Option<bool>,
+) -> Result<LocalPage, String> {
+    trusted(&window)?;
+    let mut result = tauri::async_runtime::spawn_blocking(move || read_local(query))
+        .await
+        .map_err(|_| "failed")??;
+    if for_approval == Some(true) {
+        visible(&window)?;
+        result.challenge = Some(issue(&window, result.version.clone(), None)?);
+    }
+    Ok(result)
+}
+
+// Phase one consumes the challenge and asks the person. Phase two only runs
+// after the host has checked the live grant again, and consumes the native vote.
+#[tauri::command]
+pub async fn open_local_result(
+    window: tauri::WebviewWindow,
+    query: SearchQuery,
+    index: usize,
+    nonce: String,
+    cancel: Option<bool>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    trusted(&window)?;
+    let owner = window_id(&window)?;
+    {
+        let mut tickets = TICKETS.lock().map_err(|_| "failed")?;
+        if tickets.get(&owner).is_none_or(|t| t.nonce != nonce) {
+            return Err("denied".into());
+        }
+        if cancel == Some(true) {
+            tickets.remove(&owner);
+            return Ok(None);
+        }
+    }
+    visible(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // Allow the host to revoke while IPC is outstanding. Atomically consume
+        // only once, even if the query failed or two submissions raced.
+        let current = read_local(query);
+        let ticket = consume(&mut *TICKETS.lock().map_err(|_| "failed")?, &owner, &nonce, index)?;
+        let current = current?;
+        let hit = current.page.items.get(index).ok_or("conflict")?;
+        if current.version != ticket.version || !launchable(hit) {
+            return Err("conflict".into());
+        }
+        visible(&window)?;
+        if ticket.approved_index.is_some() {
+            if local_identity(hit).as_ref() != current.identities.get(index) {
+                return Err("conflict".into());
+            }
+            tauri_plugin_opener::open_path(&hit.path, None::<&str>).map_err(|_| "failed")?;
+            return Ok(None);
+        }
+        let started = Instant::now();
+        let target = if hit.is_folder { "文件夹 / Folder" } else { "文件或应用 / File or app" };
+        let text = format!(
+            "{target}\n{}\n\n仅打开这一次？可能运行程序，无法撤销。\nOpen once? This can run a program and cannot be undone.",
+            hit.path
+        );
+        let approved = window.dialog().message(text)
+            .parent(&window).title("DesktopGo · L3").buttons(MessageDialogButtons::YesNo).blocking_show();
+        if !approved { return Err("denied".into()); }
+        if started.elapsed() >= Duration::from_secs(90) { return Err("expired".into()); }
+        trusted(&window)?;
+        if window_id(&window)? != owner { return Err("expired".into()); }
+        issue(&window, ticket.version, Some(index)).map(Some)
+    }).await.map_err(|_| "failed")?
+}
+
+#[tauri::command]
+pub async fn commit_search_preferences(
+    window: tauri::WebviewWindow,
+    app_handle: tauri::AppHandle,
+    changes: Vec<crate::layout_db::SearchPreferenceChange>,
+) -> Result<(), String> {
+    trusted(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut conn = crate::layout_db::open_db(&app_handle).map_err(|_| "failed")?;
+        crate::layout_db::commit_search_preferences(&mut conn, changes)
+    })
+    .await
+    .map_err(|_| "failed")?
+}
+
+#[test]
+fn search_local_result_vote_is_single_use_window_target_and_time_bound() {
+    let mut tickets = HashMap::new();
+    let vote = || Ticket {
+        nonce: "test".into(),
+        version: "v1".into(),
+        approved_index: Some(3),
+        expires: Instant::now() + Duration::from_secs(1),
+    };
+    tickets.insert("ai".into(), vote());
+    assert!(consume(&mut tickets, "main", "test", 3).is_err());
+    assert!(consume(&mut tickets, "ai", "test", 2).is_err());
+    assert!(consume(&mut tickets, "ai", "test", 3).is_err());
+    tickets.insert(
+        "ai".into(),
+        Ticket {
+            expires: Instant::now(),
+            ..vote()
+        },
+    );
+    assert!(consume(&mut tickets, "ai", "test", 3).is_err());
+    tickets.insert("ai".into(), vote());
+    assert!(consume(&mut tickets, "ai", "test", 3).is_ok());
+    assert!(consume(&mut tickets, "ai", "test", 3).is_err());
+}
+
+#[test]
+fn search_local_page_rejects_non_local_and_ambiguous_names() {
+    assert!(local_name(r"C:\Apps\工具.exe"));
+    for path in [
+        r"\\host\share",
+        r"C:\x\..\tool",
+        r"C:\nul.txt",
+        r"C:\app.exe:stream",
+        "C:\\app\u{202e}exe",
+        "https://host",
+    ] {
+        assert!(!local_name(path));
+    }
+}
+
 #[tauri::command]
 pub async fn get_complete_search_snapshot(
     app_handle: tauri::AppHandle,

@@ -54,13 +54,14 @@ fn reply_id_kind_tag(reply_id: u32) -> u32 {
 pub(super) enum SearchRequestKind {
     Count,
     Range,
+    Private,
 }
 
 impl SearchRequestKind {
     fn kind_tag(self) -> u32 {
         match self {
             Self::Count => REPLY_ID_KIND_COUNT,
-            Self::Range => REPLY_ID_KIND_RANGE,
+            Self::Range | Self::Private => REPLY_ID_KIND_RANGE,
         }
     }
 
@@ -68,6 +69,7 @@ impl SearchRequestKind {
         match self {
             Self::Count => "count",
             Self::Range => "range",
+            Self::Private => "private",
         }
     }
 }
@@ -319,6 +321,10 @@ fn finish_search_request(
             limit: query.limit,
         },
     );
+    if request_kind == SearchRequestKind::Private {
+        let _ = response.send(result);
+        return;
+    }
     if let Ok(response_payload) = result.as_ref() {
         *caches.snapshot = Some(SearchResultSnapshot::new(
             &query,
@@ -446,14 +452,25 @@ pub(super) fn start_probe(
     })
 }
 
+pub(super) struct SearchRequest {
+    pub(super) query: SearchQuery,
+    pub(super) response: Sender<Result<SearchResponse, String>>,
+    pub(super) private: bool,
+}
+
 pub(super) fn start_search(
     api: &EverythingApi,
     reply_hwnd: HWND,
-    query: SearchQuery,
     app_handle: &tauri::AppHandle,
-    response: Sender<Result<SearchResponse, String>>,
+    SearchRequest {
+        query,
+        response,
+        private,
+    }: SearchRequest,
 ) -> Result<ActiveRequest, String> {
-    let request_kind = if query.offset == 0 {
+    let request_kind = if private {
+        SearchRequestKind::Private
+    } else if query.offset == 0 {
         SearchRequestKind::Count
     } else {
         SearchRequestKind::Range
@@ -473,7 +490,11 @@ pub(super) fn start_search(
         );
         (api.set_sort)(sort_to_sdk_value(query.sort));
         (api.set_offset)(query.offset);
-        (api.set_max)(query.limit.max(SNAPSHOT_RESULT_LIMIT));
+        (api.set_max)(if private {
+            query.limit
+        } else {
+            query.limit.max(SNAPSHOT_RESULT_LIMIT)
+        });
     }
 
     let reply_id = next_reply_id(request_kind.kind_tag());

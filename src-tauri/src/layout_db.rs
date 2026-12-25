@@ -175,6 +175,121 @@ fn stale_organize_requests_cannot_replace_newer_layouts() {
     assert!(write_if_current(&mut connection, "scroll", "{}", 2).is_err());
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SearchPreferenceChange {
+    key: String,
+    expected: serde_json::Value,
+    value: serde_json::Value,
+}
+
+fn valid_search_value(key: &str, value: &serde_json::Value) -> bool {
+    match key {
+        "liveOnType" | "autoSelectFirst" | "openOnEnter" | "openOnDoubleClick" | "matchPath"
+        | "matchCase" | "regex" | "matchWholeWord" | "rememberLastFilter" => value.is_boolean(),
+        "debounceMs" => value.as_u64().is_some_and(|n| (50..=500).contains(&n)),
+        "maxResultsPerPage" => value.as_u64().is_some_and(|n| (10..=200).contains(&n)),
+        "defaultFilter" => matches!(
+            value.as_str(),
+            Some(
+                "all"
+                    | "files"
+                    | "folders"
+                    | "audio"
+                    | "compressed"
+                    | "documents"
+                    | "executables"
+                    | "pictures"
+                    | "videos"
+            )
+        ),
+        "sortBy" => {
+            value.is_string()
+                && serde_json::from_value::<crate::everything::SearchSort>(value.clone()).is_ok()
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn commit_search_preferences(
+    conn: &mut Connection,
+    changes: Vec<SearchPreferenceChange>,
+) -> Result<(), String> {
+    if changes.is_empty() || changes.len() > 13 {
+        return Err("invalid".into());
+    }
+    let failed = |_| "failed".to_owned();
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(failed)?;
+    let mut seen = HashSet::new();
+    for change in changes {
+        if !valid_search_value(&change.key, &change.value) || !seen.insert(change.key.clone()) {
+            return Err("invalid".into());
+        }
+        let key = format!("search.{}", change.key);
+        let raw: Option<String> = tx
+            .query_row("SELECT value FROM kv_store WHERE key=?1", [&key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(failed)?;
+        let old = raw
+            .map(|s| serde_json::from_str::<serde_json::Value>(&s))
+            .transpose()
+            .map_err(|_| "conflict")?
+            .unwrap_or_default();
+        if old != change.expected {
+            return Err("conflict".into());
+        }
+        tx.execute(UPSERT_KV_SQL, params![key, change.value.to_string()])
+            .map_err(failed)?;
+    }
+    tx.commit().map_err(failed)
+}
+
+#[test]
+fn search_changes_are_scoped_atomic_and_reject_stale_undo() {
+    use serde_json::json;
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(CREATE_KV_TABLE_SQL).unwrap();
+    let update = |key: &str, expected, value| SearchPreferenceChange {
+        key: key.into(),
+        expected,
+        value,
+    };
+    for key in [
+        "autoStartRuntime",
+        "bestMatchFolders",
+        "password",
+        "sortBy",
+        "maxResultsPerPage",
+    ] {
+        assert_eq!(
+            commit_search_preferences(&mut db, vec![update(key, json!(null), json!(true))]),
+            Err("invalid".into())
+        );
+    }
+    let set = || update("matchPath", json!(null), json!(true));
+    assert_eq!(
+        commit_search_preferences(
+            &mut db,
+            vec![set(), update("debounceMs", json!(80), json!(90))]
+        ),
+        Err("conflict".into())
+    );
+    commit_search_preferences(&mut db, vec![set()]).unwrap();
+    assert_eq!(
+        commit_search_preferences(&mut db, vec![set()]),
+        Err("conflict".into())
+    );
+    commit_search_preferences(
+        &mut db,
+        vec![update("matchPath", json!(true), json!(false))],
+    )
+    .unwrap();
+}
+
 pub fn set_layout_payloads(
     app_handle: &tauri::AppHandle,
     entries: &[LayoutPayloadEntry],
