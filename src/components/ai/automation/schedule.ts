@@ -41,7 +41,13 @@ export type Entry = Report & {
   scope: string[]
   ref?: PlanRef
 }
-export type State = { seen: string[]; due: number; history: Entry[]; grant?: Grant }
+export type State = {
+  seen: string[]
+  baseline?: string[]
+  due: number
+  history: Entry[]
+  grant?: Grant
+}
 export const empty = (): State => ({ seen: [], due: 0, history: [] })
 export const blank = (): Report => ({ moves: [], sorted: [], orders: [], invalid: [], unknown: [] })
 export const safeId = (id: string) => typeof id === 'string' && /^[\w:-]{1,256}$/.test(id)
@@ -77,7 +83,8 @@ export function grant(state: State, options: Options, ids: string[], now: number
   return {
     history: state.history,
     due: now + 7 * day,
-    seen: ids.filter(safeId),
+    seen: [],
+    baseline: ids.filter(safeId),
     grant: {
       ...structuredClone(options),
       token: crypto.randomUUID(),
@@ -92,7 +99,7 @@ export interface SchedulerPorts {
   now(): number
   read(): State
   save(state: State): void
-  inventory(): Promise<string[]>
+  inventory(g: Grant, known: Set<string>): Promise<{ added: string[]; baseline: string[] }>
   run(trigger: Trigger, entry: Entry, save: () => void, signal: AbortSignal): Promise<Outcome>
   status(ref: PlanRef): Promise<Outcome>
 }
@@ -115,10 +122,23 @@ export async function tick(p: SchedulerPorts, signal: AbortSignal) {
   const weekly = (g.sort || g.remind) && p.now() >= state.due
   const watch = g.group || g.suggest
   if (!weekly && !watch) return
-  const seen = new Set(state.seen)
-  const added = watch
-    ? [...new Set(await p.inventory())].filter(id => safeId(id) && !seen.has(id))
-    : []
+  const seen = new Set([...state.seen, ...(state.baseline ?? [])])
+  let added: string[] = []
+  if (watch) {
+    let delta
+    try {
+      delta = await p.inventory(g, seen)
+    } catch (error) {
+      if (signal.aborted || !active(g, p.now())) return
+      throw error
+    }
+    if (signal.aborted || !active(g, p.now())) return
+    added = [...new Set(delta.added)].filter(id => safeId(id) && !seen.has(id))
+    if (delta.baseline.length) {
+      state.baseline = [...new Set([...(state.baseline ?? []), ...delta.baseline])]
+      if (!weekly && !added.length) p.save(state)
+    }
+  }
   if ((!weekly && !added.length) || signal.aborted || !active(g, p.now())) return
   state.seen.push(...added)
   if (weekly) state.due = p.now() + 7 * day

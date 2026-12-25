@@ -1,19 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentLanguage } from '../../../lib/i18n/language'
-import { loadVisibleIcons } from '../../../lib/iconLibrary'
-import { readLayoutStrict } from '../../icon-grid/services/layoutStore'
+import { managerData } from './inventory'
 import { Button } from '../../ui/button'
 import { automationMessages } from './messages'
-import {
-  active,
-  defaults,
-  empty,
-  safeId,
-  valid,
-  type Entry,
-  type Options,
-  type Report,
-} from './schedule'
+import { active, defaults, empty, valid, type Entry, type Options, type Report } from './schedule'
 import {
   authorize,
   cancel,
@@ -126,26 +116,32 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
   useEffect(() => {
     let closed = false,
       version = 0
+    let listing: AbortController | undefined
     async function load(initial = false) {
+      listing?.abort()
+      const controller = new AbortController()
+      listing = controller
       const seq = ++version
       try {
         const next = read()
         setState(next)
         setNow(Date.now())
         if (initial && next.grant) setOptions(next.grant)
-        const [layout, icons] = await Promise.all([
-          readLayoutStrict('scroll'),
-          loadVisibleIcons(48),
-        ])
+        const data = await managerData(next, controller.signal, () => {
+          const grant = read().grant
+          return active(grant, Date.now()) && grant.token === next.grant?.token
+        })
         if (closed || seq !== version) return
-        const list = layout?.scrollGroups?.filter(g => safeId(g.id)) ?? []
-        setGroups(list.map(g => g.id))
-        setNames(new Map([...list, ...icons.filter(i => !i.hiddenEntry)].map(i => [i.id, i.name])))
+        setGroups(data.groups.map(g => g.id))
+        setNames(data.names)
       } catch {
-        if (!closed) setError(true)
+        if (!closed && !controller.signal.aborted) setError(true)
       }
     }
-    const abort = () => tasks.forEach(task => task.abort())
+    const abort = () => {
+      listing?.abort()
+      tasks.forEach(task => task.abort())
+    }
     const off = observe(kind => {
       if (kind === 'stop') {
         abort()
@@ -190,7 +186,7 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
     setOptions({ ...options, ...patch })
     setPreview(undefined)
   }
-  const name = (id: string) => names.get(id) ?? '—'
+  const name = (id: string) => names.get(id) ?? id
   const details = (report: Report, entry?: Entry) => (
     <div className="space-y-1 break-words text-xs">
       {report.moves.map(m => (
@@ -364,6 +360,8 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
               perform(async signal => {
                 const result = await dryRun(options, signal)
                 if (result.blocked) throw Error('protected')
+                if (signal.aborted) return
+                setNames(previous => new Map([...previous, ...result.names]))
                 setPreview(result.report)
               })
             }
@@ -398,7 +396,7 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
           variant="outline"
           disabled={disabled}
           onClick={() => {
-            if (window.confirm(t.discard)) perform(clear)
+            perform(signal => clear(state, signal, () => window.confirm(t.discard)))
           }}
         >
           {t.clear}

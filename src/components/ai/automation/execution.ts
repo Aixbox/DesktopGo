@@ -2,7 +2,9 @@ import { refuse, success, type ChangePlan, type PlanRef } from '../contracts/ind
 import { createPlanCoordinator, type ActionDiff, type PlanHost } from '../plans/index'
 import { equal } from '../plans/layout'
 import { checkPreferenceWrite } from '../preferences/index'
-import { action, caller, impacts, plan as rebuild, session, snapshot, type Change } from './planner'
+import { caller, plan as rebuild, session, snapshot, type Change } from './planner'
+import { action, impacts } from './inventory'
+import { approved as ownerApproved, type Confirm } from './approval'
 import type { Entry, Outcome, Trigger } from './schedule'
 
 const capability = {
@@ -91,7 +93,7 @@ export async function execute(
         !equal(row.preview?.draft, preview.draft)
       )
         return refuse('denied')
-      const fresh = await snapshot(trigger.grant.groups, signal)
+      const fresh = await snapshot(trigger.grant.groups, signal, live)
       if (fresh.baseline !== context.baseline) return refuse('conflict')
       const expected = rebuild(fresh, trigger).change
       if (
@@ -145,7 +147,8 @@ export async function execute(
 export async function undo(
   entry: Entry,
   signal: AbortSignal,
-  confirm: (details: string) => boolean
+  confirm: Confirm,
+  current: () => boolean = () => true
 ): Promise<Outcome> {
   const ref = entry.ref
   if (!ref) return 'failed'
@@ -162,7 +165,9 @@ export async function undo(
       ...entry.sorted,
     ]),
   ]
-  const fresh = await snapshot(groupIds, signal)
+  const expiresAt = Date.now() + 60_000
+  const live = () => !signal.aborted && Date.now() < expiresAt && current()
+  const fresh = await snapshot(groupIds, signal, live)
   if (!ids.every(id => groupIds.includes(id) || fresh.apps.has(id))) return 'protected'
   const label = (id: string) =>
     fresh.apps.get(id) ?? fresh.catalog.categories.find(g => g.id === id)?.name ?? id
@@ -173,14 +178,18 @@ export async function undo(
           `${label(id)}: ${items.map(([key, i]) => `${i + 1}. ${label(key)}`).join(', ')}`
       )
       .join('\n')
-  if (!confirm(`${describe(diff.after)}\n↓\n${describe(diff.before)}`)) return 'cancelled'
-  const expiresAt = Date.now() + 60_000
+  if (
+    !(await ownerApproved(signal, live, () =>
+      confirm(`${describe(diff.after)}\n↓\n${describe(diff.before)}`)
+    ))
+  )
+    return 'cancelled'
   let approved = true
   const plans = createPlanCoordinator({
     authority: {
       now: Date.now,
       current: check =>
-        !signal.aborted && equal(check.context, context) && equal(check.targetIds, ids)
+        live() && equal(check.context, context) && equal(check.targetIds, ids)
           ? success({
               callerId: caller,
               scope: context.scope,
@@ -199,7 +208,7 @@ export async function undo(
         direction !== 'undo' ||
         !equal(row.plan, plan) ||
         !equal(d, diff) ||
-        (await snapshot(groupIds, signal)).baseline !== fresh.baseline
+        (await snapshot(groupIds, signal, live)).baseline !== fresh.baseline
       )
         return refuse('conflict')
       const policy = await checkPreferenceWrite(fresh.policy.revision, impacts(ids))

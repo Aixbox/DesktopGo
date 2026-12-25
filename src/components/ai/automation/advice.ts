@@ -9,6 +9,8 @@ import { createWebSettings, provider } from '../web/settings'
 import { createWebTask, operation } from '../web/task'
 import { caller, classification, snapshot } from './planner'
 import { current, read } from './controller'
+import { approved } from './approval'
+import { equal } from '../plans/layout'
 
 const purposes: Purpose[] = [
   'database',
@@ -27,7 +29,7 @@ export async function advise(
   id: string,
   kind: 'model' | 'web',
   signal: AbortSignal,
-  confirm: (receiver: string, query: string) => boolean,
+  confirm: (receiver: string, query: string) => boolean | Promise<boolean>,
   en: boolean
 ): Promise<Advice> {
   const state = read(),
@@ -40,7 +42,15 @@ export async function advise(
     !state.history.some(e => e.token === g.token && e.unknown.includes(id))
   )
     throw Error('denied')
-  const s = await snapshot(g.groups, signal)
+  const expires = Math.min(g.expires, Date.now() + 120_000)
+  signal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, expires - Date.now()))])
+  const live = () =>
+    !signal.aborted &&
+    Date.now() < expires &&
+    current(g.token) &&
+    equal(read().grant, g) &&
+    read().history.some(e => e.token === g.token && e.unknown.includes(id))
+  const s = await snapshot(g.groups, signal, live)
   const match = classification(s, id)
   const candidate: Candidate = {
     objectId: id,
@@ -67,10 +77,8 @@ export async function advise(
     baseline: s.baseline,
     authorizationVersion: g.issued,
   }
-  const expires = Date.now() + 120_000
-  const live = () => !signal.aborted && Date.now() < expires && current(g.token)
   async function check() {
-    if (!live() || (await snapshot(g!.groups, signal)).baseline !== s.baseline || !live())
+    if (!live() || (await snapshot(g!.groups, signal, live)).baseline !== s.baseline || !live())
       throw Error('conflict')
   }
   if (kind === 'model') {
@@ -78,10 +86,13 @@ export async function advise(
     if (
       !live() ||
       !isAiConfigReady(config) ||
-      !confirm(`${new URL(config.baseUrl).origin} · ${config.model}`, product.name)
+      !(await approved(signal, live, () =>
+        confirm(`${new URL(config.baseUrl).origin} · ${config.model}`, product.name)
+      ))
     )
       return {}
     await check()
+    if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
     const host = createPiHost({
       now: Date.now,
       current: () => refuse('denied'),
@@ -112,13 +123,18 @@ export async function advise(
       ],
     })
     await check()
+    if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
     const purpose = purposeOf(result.content)
     return { group: purpose && target(s.catalog.categories, purpose)?.name }
   }
   const query = keywords(product)
-  if (!live() || !confirm(provider, query)) return {}
+  const settings = createWebSettings()
+  const before = settings.config()
+  if (before.mode === 'off' || !(await approved(signal, live, () => confirm(provider, query))))
+    return {}
   await check()
-  const web = await createWebTask(createWebSettings(), {
+  if (!equal(settings.config(), before)) throw Error('conflict')
+  const web = await createWebTask(settings, {
     context,
     purpose: 'classify',
     noWeb: false,

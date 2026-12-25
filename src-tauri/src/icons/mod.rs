@@ -24,7 +24,7 @@ pub(crate) use catalog_windows::preview::{protocol as preview_protocol, remove_d
 #[cfg(windows)]
 pub(crate) use catalog_windows::shell_entry::icon_file_path;
 #[cfg(windows)]
-pub(crate) use catalog_windows::{library_busy, lock_icon_library_for_edit};
+pub(crate) use catalog_windows::{automation, library_busy, lock_icon_library_for_edit};
 pub(crate) use models::IconSnapshot;
 #[cfg(windows)]
 pub(crate) use platform_windows::create_shortcut_windows;

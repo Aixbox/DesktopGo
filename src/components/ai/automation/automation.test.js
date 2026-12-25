@@ -7,8 +7,11 @@ import { active, day, defaults, empty, grant, tick, valid } from './schedule.ts'
 import { plan, snapshot } from './planner.ts'
 import { execute, status, undo } from './execution.ts'
 import { advise, purposeOf } from './advice.ts'
+import { managerData } from './inventory.ts'
+import { createWebSettings, defaults as limits } from '../web/settings.ts'
 import {
   authorize,
+  dryRun,
   clear,
   observe,
   pause,
@@ -32,7 +35,7 @@ function harness() {
     save: s => {
       state = structuredClone(s)
     },
-    inventory: async () => ids,
+    inventory: async () => ({ added: ids, baseline: [] }),
     run: async trigger => {
       calls.push(trigger)
       return 'applied'
@@ -133,11 +136,57 @@ async function fixture(t) {
     delete globalThis.window
     setLayoutHistoryPaused(false)
   })
-  const commands = []
-  mockIPC((name, { key, payload, expectedRevision, auditIds }) => {
+  const commands = [],
+    probes = []
+  const model = {
+    provider: 'openai',
+    compatibleProtocol: 'chat-completions',
+    model: 'gpt-4o-mini',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'fake-for-tests',
+  }
+  mockIPC((name, { key, payload, expectedRevision, auditIds, scope, channel, request } = {}) => {
     commands.push(name)
     if (name === 'get_layout_payload') return db.get(key) ?? null
-    if (name === 'get_icons') return { changed: rows }
+    assert.notEqual(name, 'get_icons')
+    if (name === 'automation_icons') {
+      if (scope.kind === 'baseline') return rows.map(i => i.id)
+      assert.equal(scope.kind, 'members')
+      probes.push(scope.ids)
+      return rows
+        .filter(i => scope.ids.includes(i.id) && !i.hidden)
+        .map(i => ({
+          id: i.id,
+          name: i.name,
+          application: i.item_type === 'executable',
+          revision: i.id,
+        }))
+    }
+    if (name === 'plugin:store|load') return 1
+    if (name === 'plugin:store|get') return [structuredClone(model), true]
+    if (name === 'pi_stream') {
+      assert.equal(request.body.includes('private'), false)
+      assert.equal(request.body.includes('Blender'), true)
+      channel.onmessage({ kind: 'head', status: 200, mime: 'text/event-stream' })
+      const encoder = new TextEncoder()
+      for (const choice of [
+        { delta: { role: 'assistant', content: 'development' }, finish_reason: null },
+        { delta: {}, finish_reason: 'stop' },
+      ]) {
+        const packet = JSON.stringify({
+          id: 'synthetic',
+          model: model.model,
+          choices: [{ index: 0, ...choice }],
+        })
+        channel.onmessage({ kind: 'data', bytes: encoder.encode(`data: ${packet}\n\n`) })
+      }
+      channel.onmessage({ kind: 'data', bytes: encoder.encode('data: [DONE]\n\n') })
+      channel.onmessage({ kind: 'end' })
+      return
+    }
+    if (name === 'ai_web_status') return { verified: true, keyConfigured: true }
+    if (name === 'ai_web_search') return { sent: true, hits: [] }
+    if (auditIds) probes.push(auditIds)
     if (name === 'ai_memory') return structuredClone(policy)
     if (name === 'get_builtin_icon_categories') return { entries: builtins }
     if (name === 'get_icon_manager_items') return rows.filter(i => auditIds.includes(i.id))
@@ -167,7 +216,9 @@ async function fixture(t) {
     weekly: false,
   }
   const s = await snapshot(options.groups, signal())
-  return { commands, s, trigger, policy, invalid, rows }
+  commands.length = 0
+  probes.length = 0
+  return { commands, s, trigger, policy, invalid, rows, probes, model }
 }
 test('W03 dry-run: local user first, uncertainty and protection stay put, out-of-scope is advisory only', async t => {
   const { s, trigger, commands } = await fixture(t)
@@ -323,13 +374,13 @@ test('production controller serializes two hosts, stops on pause across reload a
   const count = commands.length
   await poll(signal())
   assert.equal(commands.length, count)
-  await resume()
+  await resume(signal())
   assert.equal(read().grant.paused, false)
   await revoke()
   assert.equal(read().grant, undefined)
   await undoEntry(entry, signal(), () => true)
   assert.equal(read().history[0].outcome, 'undone')
-  await clear()
+  await clear(read(), signal(), async () => true)
   assert.deepEqual(read(), empty())
   off()
 })
@@ -341,20 +392,219 @@ test('review shows only the catalog query and rejects a late approval after paus
   rows.push({ ...next, name: 'Blender' })
   await poll(signal())
   assert.deepEqual(read().history[0].unknown, ['new'])
-  await assert.rejects(
-    advise(
+  createWebSettings().configure('ask', limits, '')
+  let shown
+  await advise(
+    'new',
+    'web',
+    signal(),
+    async (receiver, query) => {
+      shown = [receiver, query]
+      pause()
+      return true
+    },
+    false
+  )
+  assert.deepEqual(shown, ['Exa (api.exa.ai)', 'Blender 软件用途'])
+  assert.equal(commands.filter(c => c.startsWith('ai_web')).length, 0)
+})
+
+function dialog() {
+  const ready = Promise.withResolvers(),
+    answer = Promise.withResolvers()
+  return {
+    show: (...args) => {
+      ready.resolve(args)
+      return answer.promise
+    },
+    shown: ready.promise,
+    answer: answer.resolve,
+  }
+}
+
+test('unapproved load, protected, expired and dry run never call the UI reader or inspect other groups', async t => {
+  const { commands, probes, policy } = await fixture(t)
+  browser(t)
+  await managerData(read(), signal(), () => false)
+  assert.deepEqual(commands, ['get_layout_payload'])
+  const own = { ...options, groups: ['inbox'] }
+  const preview = await dryRun(own, signal())
+  assert.equal(preview.names.size, 1)
+  assert.ok(probes.length > 0)
+  assert.ok(probes.every(ids => ids.length === 1 && ids[0] === 'new'))
+  assert.ok(!commands.includes('set_layout_payload'))
+  assert.ok(!commands.includes('get_icons'))
+  probes.length = 0
+  policy.entries.push({ topic: 'icons', choice: 'protect' })
+  await assert.rejects(dryRun(own, signal()), /protected/)
+  await assert.rejects(dryRun(own, AbortSignal.abort()))
+  assert.equal(probes.length, 0)
+  policy.entries = []
+  await authorize(own, signal())
+  const before = commands.length
+  t.mock.method(Date, 'now', () => read().grant.expires + 1)
+  await poll(signal())
+  assert.equal(commands.length, before)
+})
+
+test('out-of-scope additions and later manual moves cause no trigger, probe, seen entry or activity', async t => {
+  const { rows, probes, commands } = await fixture(t)
+  browser(t)
+  const other = rows.shift()
+  await authorize({ ...options, groups: ['inbox'] }, signal())
+  rows.push(other)
+  assert.equal(await poll(signal()), undefined)
+  assert.equal(probes.length, 0)
+  assert.deepEqual(read().seen, [])
+  assert.deepEqual(read().history, [])
+  const layout = await readLayoutStrict('scroll')
+  layout.scrollGroups[0].itemIds.push('zulu')
+  layout.scrollGroups[1].itemIds = ['alpha']
+  await writePersistedLayout(layout, 'scroll', layout.revision, false)
+  assert.equal(await poll(signal()), undefined)
+  assert.equal(probes.length, 0)
+  assert.equal(commands.filter(c => c === 'automation_icons').length, 1)
+})
+
+test('undo and clear require explicit async true and retain approvals only for the same state', async t => {
+  const { rows } = await fixture(t)
+  browser(t)
+  const add = rows.pop()
+  await authorize(options, signal())
+  const clearDialog = dialog(),
+    pending = clear(read(), signal(), clearDialog.show)
+  await clearDialog.shown
+  rows.push(add)
+  await poll(signal())
+  clearDialog.answer(true)
+  await pending
+  const entry = read().history[0]
+  assert.equal(entry.outcome, 'applied')
+  for (const action of [
+    ask => undoEntry(entry, signal(), ask),
+    ask => clear(read(), signal(), ask),
+  ]) {
+    const d = dialog(),
+      run = action(d.show)
+    await d.shown
+    assert.equal(await status(entry.ref), 'applied')
+    d.answer(false)
+    await run
+    await action(async () => {
+      throw Error('IPC unavailable')
+    })
+    await action(async () => 1)
+    assert.deepEqual(read().history, [entry])
+    assert.equal(await status(entry.ref), 'applied')
+  }
+  const c = new AbortController(),
+    d = dialog(),
+    waiting = undoEntry(entry, c.signal, d.show)
+  await d.shown
+  c.abort()
+  await waiting
+  d.answer(true)
+  assert.equal(await status(entry.ref), 'applied')
+  const changed = dialog(),
+    stale = undoEntry(entry, signal(), changed.show)
+  await changed.shown
+  add.name = 'renamed'
+  changed.answer(true)
+  await assert.rejects(stale, /conflict/)
+  add.name = 'new'
+  assert.equal(await status(entry.ref), 'applied')
+  const yes = dialog(),
+    applied = undoEntry(entry, signal(), yes.show)
+  await yes.shown
+  yes.answer(true)
+  await applied
+  assert.equal(await status(entry.ref), 'undone')
+  const approved = dialog(),
+    discard = clear(read(), signal(), approved.show)
+  await approved.shown
+  approved.answer(true)
+  await discard
+  assert.deepEqual(read().history, [])
+})
+
+test('model and search IPC wait for exact true, reject stale objects and changed model destinations', async t => {
+  const { rows, commands, model } = await fixture(t)
+  browser(t)
+  const app = rows.pop()
+  createWebSettings().configure('ask', limits, '')
+  await authorize({ ...options, suggest: true, web: true, model: true }, signal())
+  app.name = 'Blender'
+  rows.push(app)
+  await poll(signal())
+  const sends = () => commands.filter(c => c === 'pi_stream' || c === 'ai_web_search')
+  for (const kind of ['model', 'web']) {
+    const d = dialog(),
+      request = advise('new', kind, signal(), d.show, false)
+    await d.shown
+    assert.deepEqual(sends(), [])
+    d.answer(false)
+    await request
+    await advise(
       'new',
-      'web',
+      kind,
       signal(),
-      (receiver, query) => {
-        assert.match(receiver, /Exa/)
-        assert.equal(query, 'Blender 软件用途')
-        pause()
-        return true
+      async () => {
+        throw Error('IPC rejected')
       },
       false
-    ),
-    /conflict/
-  )
-  assert.equal(commands.filter(c => c.startsWith('ai_web')).length, 0)
+    )
+    const changed = dialog(),
+      stale = advise('new', kind, signal(), changed.show, false)
+    await changed.shown
+    app.name = 'Krita'
+    changed.answer(true)
+    await assert.rejects(stale, /conflict/)
+    app.name = 'Blender'
+    const c = new AbortController(),
+      abort = dialog(),
+      stopped = advise('new', kind, c.signal, abort.show, false)
+    await abort.shown
+    c.abort()
+    abort.answer(true)
+    await stopped
+    assert.deepEqual(sends(), [])
+  }
+  for (const key of ['model', 'baseUrl']) {
+    const d = dialog(),
+      p = advise('new', 'model', signal(), d.show, false)
+    await d.shown
+    const value = model[key]
+    model[key] = key === 'model' ? 'gpt-4o' : 'https://example.invalid/v1'
+    d.answer(true)
+    await assert.rejects(p, /conflict/)
+    model[key] = value
+  }
+  assert.deepEqual(sends(), [])
+  const modelDialog = dialog(),
+    request = advise('new', 'model', signal(), modelDialog.show, false)
+  await modelDialog.shown
+  modelDialog.answer(true)
+  assert.equal((await request).group, 'Development')
+  assert.deepEqual(sends(), ['pi_stream'])
+  const webDialog = dialog(),
+    search = advise('new', 'web', signal(), webDialog.show, false)
+  await webDialog.shown
+  webDialog.answer(true)
+  await search
+  assert.deepEqual(sends(), ['pi_stream', 'ai_web_search'])
+  const late = dialog(),
+    afterExpiry = advise('new', 'model', signal(), late.show, false)
+  await late.shown
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now + 121_000)
+  late.answer(true)
+  await afterExpiry
+  clock.mock.restore()
+  const replaced = dialog(),
+    afterGrant = advise('new', 'web', signal(), replaced.show, false)
+  await replaced.shown
+  await authorize({ ...options, suggest: true, web: true, model: true }, signal())
+  replaced.answer(true)
+  await afterGrant
+  assert.deepEqual(sends(), ['pi_stream', 'ai_web_search'])
 })

@@ -1,8 +1,7 @@
-import { loadVisibleIcons } from '../../../lib/iconLibrary'
+import { action, check, project, protectedPolicy, scope, type Gate } from './inventory'
 import { loadBuiltinIconCategories, loadCategorySnapshot } from '../../../lib/aiIconCategories'
-import { readLayoutStrict } from '../../icon-grid/services/layoutStore'
 import { planGroupChange, type GroupCommand } from '../groups/index'
-import { readPreferencePolicy, protectScope, type PreferencePolicy } from '../preferences/index'
+import type { PreferencePolicy } from '../preferences/index'
 import { scanIconAudit } from '../resources/audit/audit'
 import { localMatch, type Catalog } from '../web/evidence'
 import type { LayoutDraft, OperationContext, PersistedLayout } from '../contracts'
@@ -10,85 +9,55 @@ import { blank, safeId, type Trigger } from './schedule'
 
 export const caller = 'desktopgo:automation'
 export const session = 'desktopgo-automation-v1'
-export const action = 'automation.layout'
-export const impacts = (ids: readonly string[]) =>
-  ids.map(id => ({ id, topics: ['layout', 'grouping', 'sidebar', 'icons'] as const }))
 export interface Snapshot {
   layout: PersistedLayout
   apps: Map<string, string>
-  visible: string[]
+  names: Map<string, string>
   invalid: string[]
   policy: PreferencePolicy
   catalog: Catalog
   baseline: string
 }
-export function protectedPolicy(policy: PreferencePolicy) {
-  return (
-    protectScope(
-      policy,
-      { allowedIds: [action], protectedIds: [], operations: [] },
-      impacts([action])
-    ).protectedIds.length > 0
-  )
-}
-export async function snapshot(groups: readonly string[], signal: AbortSignal): Promise<Snapshot> {
-  const [layout, policy, icons, user, builtins] = await Promise.all([
-    readLayoutStrict('scroll'),
-    readPreferencePolicy(),
-    loadVisibleIcons(48),
+export async function snapshot(
+  groups: readonly string[],
+  signal: AbortSignal,
+  live: Gate = () => true
+): Promise<Snapshot> {
+  const selection = await scope(groups, signal, live)
+  if (!selection) throw Error('protected')
+  const { layout, policy, ids } = selection
+  const [entries, user, builtins] = await Promise.all([
+    project(ids, signal, live),
     loadCategorySnapshot(),
     loadBuiltinIconCategories(),
   ])
-  if (!layout?.scrollGroups || !groups.every(id => layout.scrollGroups?.some(g => g.id === id)))
-    throw Error('conflict')
-  const members = new Set(
-    layout.scrollGroups.filter(g => groups.includes(g.id)).flatMap(g => g.itemIds)
-  )
-  const entries = icons.filter(
-    i =>
-      members.has(i.id) &&
-      safeId(i.id) &&
-      !i.hiddenEntry &&
-      i.item_type !== 'special' &&
-      !layout.dockKeys.includes(i.id)
-  )
-  const visible = protectedPolicy(policy) ? [] : entries.map(i => i.id)
+  check(signal, live)
+  const visible = entries.map(i => i.id)
   const report = await scanIconAudit({ authorizedVisibleIds: visible, signal })
+  check(signal, live)
   if (report.status !== 'ok') throw Error(report.status)
   const invalid = report.findings.filter(f => f.kind === 'invalid').map(f => f.id)
   const excluded = new Set(report.findings.map(f => f.id))
   const apps = new Map(
     entries
-      .filter(
-        i =>
-          visible.includes(i.id) &&
-          !excluded.has(i.id) &&
-          i.name.trim() &&
-          (i.item_type === 'executable' ||
-            (i.item_type === 'shortcut' && /\.exe$/i.test(i.target_path)))
-      )
+      .filter(i => !excluded.has(i.id) && i.name.trim() && i.application)
       .map(i => [i.id, i.name])
   )
   const catalog = {
-    categories: layout.scrollGroups.map(g => ({ id: g.id, name: g.name, destinationId: g.id })),
+    categories: layout.scrollGroups!.map(g => ({ id: g.id, name: g.name, destinationId: g.id })),
     user,
     builtins,
   }
   // Include private identity fields in a local digest only, never in logs or provider requests.
   const bytes = new TextEncoder().encode(
-    JSON.stringify([
-      layout,
-      policy.revision,
-      catalog,
-      entries.map(i => [i.id, i.name, i.item_type, i.target_path, i.launch_arguments]),
-      [...excluded],
-    ])
+    JSON.stringify([layout, policy.revision, catalog, entries, [...excluded]])
   )
   const baseline = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b =>
     b.toString(16).padStart(2, '0')
   ).join('')
-  signal.throwIfAborted()
-  return { layout, apps, visible, invalid, catalog, policy, baseline }
+  check(signal, live)
+  const names = new Map(entries.map(i => [i.id, i.name]))
+  return { layout, apps, names, invalid, catalog, policy, baseline }
 }
 export function classification(s: Snapshot, id: string) {
   return localMatch(

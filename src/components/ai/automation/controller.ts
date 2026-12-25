@@ -1,10 +1,10 @@
-import { readLayoutStrict } from '../../icon-grid/services/layoutStore'
-import { loadVisibleIcons } from '../../../lib/iconLibrary'
+import { initialIds, inventory, scope } from './inventory'
+import { approved, type Confirm } from './approval'
+import { equal } from '../plans/layout'
 import {
   active,
   empty,
   grant,
-  safeId,
   tick,
   type Entry,
   type Options,
@@ -67,59 +67,71 @@ export function revoke() {
 export function authorize(options: Options, signal: AbortSignal) {
   const epoch = localStorage.getItem(cancelKey)
   return exclusive(async () => {
-    const [icons, layout] = await Promise.all([loadVisibleIcons(48), readLayoutStrict('scroll')])
-    if (!options.groups.every(id => layout?.scrollGroups?.some(group => group.id === id)))
-      throw Error('conflict')
+    if (!valid(options)) throw Error('invalid')
+    const live = () => localStorage.getItem(cancelKey) === epoch
+    const watch = options.group || options.suggest
+    if (!watch && !(await scope(options.groups, signal, live))) throw Error('protected')
+    const ids = watch ? await initialIds(options.groups, signal, live) : []
     signal.throwIfAborted()
     if (localStorage.getItem(cancelKey) !== epoch) return
-    const state = grant(
-      read(),
-      options,
-      icons.map(i => i.id),
-      Date.now()
-    )
+    const state = grant(read(), options, ids, Date.now())
     save(state)
   })
 }
-export function resume() {
+export function resume(signal: AbortSignal) {
   const epoch = localStorage.getItem(cancelKey)
   return exclusive(async () => {
     const state = read(),
       g = state.grant
     if (!g || !g.paused || !active({ ...g, paused: false }, Date.now())) throw Error('expired')
     // Never catch up additions that occurred while paused.
-    const icons = await loadVisibleIcons(48)
-    if (epoch !== localStorage.getItem(cancelKey)) return
-    state.seen = [...new Set([...state.seen, ...icons.map(i => i.id).filter(safeId)])]
+    const live = () =>
+      epoch === localStorage.getItem(cancelKey) && Date.now() < g.expires && !signal.aborted
+    if (!g.group && !g.suggest && !(await scope(g.groups, signal, live))) throw Error('protected')
+    const ids = g.group || g.suggest ? await initialIds(g.groups, signal, live) : []
+    if (!live()) return
+    state.baseline = [...new Set([...(state.baseline ?? []), ...ids])]
     g.paused = false
     g.token = crypto.randomUUID()
     save(state)
   })
 }
-export function clear() {
-  cancel()
+function reviewGate(state: State, signal: AbortSignal) {
+  const epoch = localStorage.getItem(cancelKey)
+  const until = Date.now() + 60_000
+  const activeAtStart = active(state.grant, Date.now())
+  return () =>
+    !signal.aborted &&
+    Date.now() < until &&
+    localStorage.getItem(cancelKey) === epoch &&
+    equal(read(), state) &&
+    (!activeAtStart || active(state.grant, Date.now()))
+}
+export async function clear(
+  state: State,
+  signal: AbortSignal,
+  confirm: () => boolean | Promise<boolean>
+) {
+  const live = reviewGate(state, signal)
+  if (!(await approved(signal, live, confirm))) return
   return exclusive(async () => {
-    if (!(await clearPlans()).ok) throw Error('conflict')
+    if (!live() || !(await clearPlans()).ok) throw Error('conflict')
     save({ ...read(), history: [] })
   })
 }
 export async function dryRun(options: Options, signal: AbortSignal) {
-  const s = await snapshot(options.groups, signal)
   const g = grant(empty(), options, [], Date.now()).grant!
-  return plan(s, { grant: g, added: [...s.apps.keys()], weekly: true })
+  const s = await snapshot(options.groups, signal)
+  return { ...plan(s, { grant: g, added: [...s.apps.keys()], weekly: true }), names: s.names }
 }
-export function undoEntry(
-  entry: Entry,
-  signal: AbortSignal,
-  confirm: (details: string) => boolean
-) {
+export function undoEntry(entry: Entry, signal: AbortSignal, confirm: Confirm) {
   return exclusive(async () => {
     const state = read(),
       found = state.history.find(
         e => e.ref?.planId === entry.ref?.planId && e.outcome === 'applied'
       )
-    if (!found) throw Error('conflict')
-    const result = await undo(found, signal, confirm)
+    if (!found || !equal(found, entry)) throw Error('conflict')
+    const result = await undo(found, signal, confirm, reviewGate(state, signal))
     if (result === 'cancelled') return
     if (result === 'undone' || result === 'manual') {
       found.outcome = result
@@ -134,7 +146,10 @@ export function current(token: string) {
   return active(g, Date.now()) && g.token === token
 }
 async function run(trigger: Trigger, entry: Entry, fence: () => void, signal: AbortSignal) {
-  const s = await snapshot(trigger.grant.groups, signal)
+  // A1 checks cancellation at each batch boundary, including grants expiring mid-run.
+  const ttl = Math.max(0, Math.min(120_000, trigger.grant.expires - Date.now()))
+  signal = AbortSignal.any([signal, AbortSignal.timeout(ttl)])
+  const s = await snapshot(trigger.grant.groups, signal, () => current(trigger.grant.token))
   if (!current(trigger.grant.token) || signal.aborted) return 'cancelled'
   const { report, change, blocked } = plan(s, trigger)
   Object.assign(entry, report)
@@ -161,14 +176,7 @@ export async function poll(signal: AbortSignal): Promise<Entry | undefined> {
         save,
         status,
         run,
-        async inventory() {
-          const layout = await readLayoutStrict('scroll')
-          return (
-            layout?.scrollGroups?.flatMap(g =>
-              g.itemIds.filter(id => !id.startsWith('folder:') && !id.startsWith('widget:'))
-            ) ?? []
-          )
-        },
+        inventory: (g, known) => inventory(g.groups, known, signal, () => current(g.token)),
       },
       signal
     )
