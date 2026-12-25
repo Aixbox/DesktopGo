@@ -10,6 +10,7 @@ import {
 } from '../../../lib/appearance'
 import { syncDocumentLanguage } from '../../../lib/i18n/language'
 import { createDesktopSettingsHost } from './wallpaperHost'
+import { renderModule } from '../renderAiTestModule.js'
 import { extendMainConsumers } from './main'
 import { mountPolicies, publishEntries } from './policies'
 import { createSettingsEffects, wallpaper } from './index'
@@ -318,6 +319,49 @@ test('unknown and in-progress consumers fail before persistence; DOM mismatch is
   h.flags.drag = null
   assert.deepEqual((await h.host.observe(['hideOnIconDragOut'])).unavailable, ['hideOnIconDragOut'])
   assert.deepEqual(h.writes, [])
+})
+
+test('committed theme invalidation updates both selection and document; busy editors defer and undo reads the latest value', async t => {
+  const h = setup(t)
+  const editor = { current: { ...currentAppearance(), themeMode: 'light' } }
+  const changes = []
+  const classes = new Set()
+  document.documentElement.classList = { add: k => classes.add(k), remove: k => classes.delete(k) }
+  window.matchMedia = () => ({ matches: true })
+  const { applyTheme } = renderModule('../../lib/theme.ts', {}, { window, document })
+  let busy = false
+  t.after(
+    subscribeAppearance(
+      editor,
+      next => changes.push(next.themeMode),
+      () => assert.fail('unannounced'),
+      () => busy,
+      applyTheme
+    )
+  )
+  const invalidate = mode => {
+    h.saved.themeMode = mode
+    notifySettings(['themeMode'])
+  }
+  invalidate('dark')
+  await wait(240)
+  assert.equal(editor.current.themeMode, 'dark')
+  assert.equal(classes.has('dark'), true)
+  busy = true
+  invalidate('system')
+  await wait(150)
+  assert.deepEqual(changes, ['dark'])
+  invalidate('light')
+  busy = false
+  await wait(240)
+  assert.equal(classes.has('dark'), false)
+  invalidate('system')
+  await wait(240)
+  assert.equal(editor.current.themeMode, 'system')
+  assert.equal(classes.has('dark'), true)
+  assert.deepEqual(changes, ['dark', 'light', 'system'])
+  assert.deepEqual(h.writes, [])
+  assert.ok(h.calls.every(c => ['plugin:store|get', 'plugin:store|load'].includes(c)))
 })
 
 test('open appearance editor only synchronizes announced fields after the draft is no longer busy', async t => {

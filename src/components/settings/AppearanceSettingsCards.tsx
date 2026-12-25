@@ -115,6 +115,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
   /** appearance 的同步镜像：跨事件读取最新值，避免闭包旧值导致切换判断失真。 */
   const appearanceRef = useRef(appearance)
   const editingAppearance = useRef(true)
+  const themeSaves = useRef(0)
   useEffect(() => {
     editingAppearance.current =
       !!cropSource ||
@@ -139,7 +140,9 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
         () =>
           editingAppearance.current ||
           tuningCommitTimerRef.current !== null ||
-          folderMaterialSaveRef.current
+          folderMaterialSaveRef.current ||
+          themeSaves.current > 0,
+        applyTheme
       ),
     []
   )
@@ -232,6 +235,7 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
     const previous = appearanceRef.current.themeMode
     if (previous === themeMode) return
     applyLocally({ ...appearanceRef.current, themeMode })
+    themeSaves.current++
     try {
       await saveTheme(themeMode)
       syncMainWindow()
@@ -240,6 +244,8 @@ export function AppearanceSettingsCards({ onAppearanceChange }: AppearanceSettin
       toast.error(translate('保存设置失败：{error}', { error: String(error) }), {
         key: 'settings-theme-mode',
       })
+    } finally {
+      themeSaves.current--
     }
   }
 
