@@ -252,6 +252,8 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         create_settings_window,
         activate_settings_window,
         get_icons,
+        #[cfg(windows)]
+        icons::automation::automation_icons,
         commands::get_icon_count,
         commands::drag_out_icon,
         commands::icon_drag_out_threshold,
