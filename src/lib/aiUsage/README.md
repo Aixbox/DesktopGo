@@ -5,12 +5,14 @@
 ## 启动与采集（受信任宿主）
 
 ```ts
-const migrated = await usagePort.importHistory(loadAiOrganizeSessions)
-// 处理 !migrated.ok，再允许发起聊天。不要在计量已开始后从累计会话补账。
+const migrated = await usagePort.importHistory(loadUsageHistory)
+// loadUsageHistory 来自 src/lib/aiOrganizeSessions。失败必须阻止首次会话写入和任务启动。
+if (!migrated.ok) return不要在计量已开始后从累计会话补账。
 const dispose = listenPiUsage(usagePort.record)
 ```
 
-- 每个发起请求的窗口订阅一次并在卸载时 `dispose()`。W06 同样直接传 `usagePort.record`，每次检索（含跳过、缓存）用独立 `queryId`，进度和终态沿用原 ID、开始时间、任务和会话。W01/W06 的 `taskType`、`capabilityId`、`provider`、`model` 只传标识，不含用户文本。不要从 `listenPi` 再记账。
+- W08/W11 优先使用 `src/components/settings/aiUsage/ready` 的 `await usageAccess.ready()` 作为首次会话写入和计量前的统一屏障；失败时提示重试。不要以普通会话读取器 `loadAiOrganizeSessions` 替代严格历史投影。设置窗口已通过单次调用接入计量，不再订阅。
+- 其他每个发起请求的窗口订阅一次并在卸载时 `dispose()`。W06 同样直接传 `usagePort.record`，每次检索（含跳过、缓存）用独立 `queryId`，进度和终态沿用原 ID、开始时间、任务和会话。W01/W06 的 `taskType`、`capabilityId`、`provider`、`model` 只传标识，不含用户文本。不要从 `listenPi` 再记账。
 - 需要展示持久化失败或即时提醒时，用同一个异步包装器接收上述事件：`const saved = await usagePort.record(event)`，失败只提示，不重发请求；成功后在终态调用 `await usagePort.takeReminders()`，将成功结果中的每条通知交本机 UI。每月每种阈值只领取一次；不改变授权或中止任务。无通知接收方时不要领取。
 - `importHistory` 只读一次启动前快照。第一次实时写入或清除也会关闭导入窗口，防止已计量的轮次通过历史再次加入。旧记录按助手轮次时间归档，保留已知请求数及 `/usage` 的旧归档差额，不推测各次调用、服务商、费用或缺失时间。无日期部分仅计入全部时间；未知日期分组键为 `null`，明细时间 `0` 不应渲染成 1970 年。
 

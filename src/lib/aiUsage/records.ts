@@ -1,5 +1,5 @@
 import type { TokenCounts, UsageEvent, UsageStatus } from '../../components/ai/contracts'
-import type { AiOrganizeSession } from '../aiOrganizeSessions'
+import type { UsageHistorySession } from '../aiOrganizeSessions'
 
 export const fields = ['inputTokens', 'outputTokens', 'cachedTokens', 'cacheWriteTokens'] as const
 export type Row = {
@@ -23,9 +23,9 @@ export type Row = {
   | {
       kind: 'history'
       model: string | null
-      requests: number
+      requests?: number
       reported: Partial<TokenCounts>
-      total: number
+      total?: number
     }
 )
 
@@ -162,24 +162,34 @@ export function merge(previous: Row, next: Row): Row | null {
 
 // Take one pre-metering snapshot. Old turns have no request IDs, provider, price or
 // per-request timestamps; never fabricate N separate requests or charge for them.
-export async function historyRows(sessions: readonly AiOrganizeSession[]) {
+export async function historyRows(sessions: readonly UsageHistorySession[]) {
   const rows = new Map<string, Row>()
+  // A replayed session or a turn duplicated across archive and live lists must
+  // not make the entire archive appear to be an additional legacy residual.
+  const archives = new Map<string, { total: number; ids: Set<string> }>()
   for (const session of sessions) {
     const sessionRef = await usageSessionRef(session.id)
-    let archived = 0
+    const aggregate = archives.get(sessionRef) ?? { total: 0, ids: new Set<string>() }
+    if (count(session.archivedTokens))
+      aggregate.total = Math.max(aggregate.total, session.archivedTokens)
+    archives.set(sessionRef, aggregate)
     const archive = new Set(session.archivedMessages)
     for (const message of [...archive, ...session.messages]) {
       const usage = message.usage
       if (!usage || message.role !== 'assistant') continue
       const id = await digest(`history/${sessionRef}`, message.id)
+      if (archive.has(message)) aggregate.ids.add(id)
       if (rows.has(id)) continue
       const reported = counts(usage)
+      const { inputTokens, outputTokens } = reported
+      const known = (inputTokens ?? 0) + (outputTokens ?? 0)
       const total = count(usage.totalTokens)
         ? usage.totalTokens
-        : (reported.inputTokens ?? 0) + (reported.outputTokens ?? 0)
-      if (archive.has(message)) archived += total
-      const requests = count(usage.requests) ? usage.requests : 0
-      if (!total && !requests) continue
+        : inputTokens !== undefined && outputTokens !== undefined
+          ? known
+          : undefined
+      const requests = count(usage.requests) ? usage.requests : undefined
+      if (total === undefined && requests === undefined && !Object.keys(reported).length) continue
       const startedAt =
         count(message.createdAt) && message.createdAt <= 253402300799999 ? message.createdAt : 0
       rows.set(id, {
@@ -196,13 +206,22 @@ export async function historyRows(sessions: readonly AiOrganizeSession[]) {
             : message.status === 'interrupted' || message.status === 'running'
               ? 'cancelled'
               : 'completed',
-        model: identifier(usage.model, true),
+        // Do not accept qualified model names from historical data: a relative
+        // path can otherwise masquerade as a provider/model identifier.
+        model: identifier(usage.model),
         requests,
         reported,
         total,
       })
     }
-    const total = count(session.archivedTokens) ? session.archivedTokens - archived : 0
+  }
+  for (const [sessionRef, aggregate] of archives) {
+    let total = aggregate.total
+    for (const id of aggregate.ids) {
+      const row = rows.get(id)
+      if (row?.kind === 'history')
+        total -= row.total ?? (row.reported.inputTokens ?? 0) + (row.reported.outputTokens ?? 0)
+    }
     if (total > 0) {
       const id = await digest('legacy', sessionRef)
       rows.set(id, {
@@ -215,7 +234,6 @@ export async function historyRows(sessions: readonly AiOrganizeSession[]) {
         occurredAt: 0,
         status: 'completed',
         model: null,
-        requests: 0,
         reported: {},
         total,
       })

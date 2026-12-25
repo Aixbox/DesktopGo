@@ -136,10 +136,12 @@ function summarize(rows: Row[], prices: readonly UsagePrice[]) {
     switch (row.kind) {
       case 'model':
       case 'history': {
-        const n = row.kind === 'model' ? 1 : row.requests
+        const n = row.kind === 'model' ? 1 : (row.requests ?? 0)
         totals.requests += n
         samples++
-        if (row.kind === 'model') {
+        // Older ledgers and archive-only rows store an explicit total. New
+        // projections omit it if either input or output could not be recovered.
+        if (row.kind === 'model' || row.total === undefined) {
           if (row.reported.inputTokens === undefined) absent.totalTokens++
           if (row.reported.outputTokens === undefined) absent.totalTokens++
         }
@@ -152,7 +154,7 @@ function summarize(rows: Row[], prices: readonly UsagePrice[]) {
           }
         }
         totals.totalTokens +=
-          row.kind === 'history'
+          row.kind === 'history' && row.total !== undefined
             ? row.total
             : (row.reported.inputTokens ?? 0) + (row.reported.outputTokens ?? 0)
         charge(row, 'model', n)

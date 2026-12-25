@@ -7,7 +7,7 @@ import {
   type UsageFilter,
   type UsagePort,
 } from '../../components/ai/contracts/index'
-import type { AiOrganizeSession } from '../aiOrganizeSessions'
+import type { UsageHistorySession } from '../aiOrganizeSessions'
 import { count, historyRows, merge, normalize, usageSessionRef, type Row } from './records'
 import {
   usageRange,
@@ -201,7 +201,7 @@ export function createUsagePort(
     )
   }
   /** Call from startup before subscribing to live usage. The loader is never called on replay. */
-  function importHistory(read: () => Promise<readonly AiOrganizeSession[]>) {
+  function importHistory(read: () => Promise<readonly UsageHistorySession[]>) {
     return transact(async ledger => {
       if (ledger.imported) return success({ imported: 0 })
       const rows = await historyRows(await read())
