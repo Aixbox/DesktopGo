@@ -13,6 +13,7 @@ import type { LaunchpadEntry } from '../preview/entry'
 import { describeSetting, settingKeys } from '../settings/index'
 import { publicValue } from '../runtime/privacy'
 import { ensure } from '../plans/journal'
+import { pinnedIds } from './inventory'
 
 export type Choice =
   | LaunchpadEntry
@@ -25,8 +26,11 @@ export type Selection = {
   suggest: boolean
   web: boolean
   generation: number
+  destinationId?: string
+  related?: readonly SettingKey[]
 }
 export type Inventory = {
+  identity?: string
   icons: DesktopIcon[]
   layout: PersistedLayout | null
   mode: LaunchpadGridViewMode
@@ -80,7 +84,10 @@ export function resolveScope(
   const { choice, locked, suggest, generation } = selection
   const { layout, icons, mode } = inventory
   const reserved = reserveLayoutIds(choice.kind === 'all' ? 24 : 0)
-  const settings = settingsFor(choice)
+  const settings = [
+    ...settingsFor(choice),
+    ...(choice.kind === 'item' ? (selection.related ?? []) : []),
+  ]
   const groups = layout?.scrollGroups ?? []
   const folders = (layout?.items ?? []).filter(i => i.type === 'folder')
   const ids = new Set(icons.map(icon => icon.id))
@@ -91,14 +98,24 @@ export function resolveScope(
           i.hiddenEntry || i.item_type === 'special' || /[\\/]/.test(i.id) || !publicValue(i.id, [])
       )
       .map(i => i.id),
-    ...(layout?.dockKeys ?? []).filter((id): id is string => !!id),
+    ...pinnedIds(layout),
   ])
-  // Existing folders are indivisible anchors unless the task has a dedicated folder adapter.
-  for (const f of folders) {
-    protectedIds.add(`folder:${f.id}`)
-    f.children.forEach(id => protectedIds.add(id))
-  }
   const selectedIds = 'selectedIds' in choice ? [...choice.selectedIds] : []
+  const explicitFolders = folders.filter(f => selectedIds.includes(`folder:${f.id}`))
+  // Only the explicitly picked unit may move. Its members are part of the local
+  // write set, not loose icons and never separate model-visible targets.
+  for (const f of folders) {
+    const id = `folder:${f.id}`
+    if (
+      explicitFolders.includes(f) &&
+      !protectedIds.has(id) &&
+      !protectedIds.has(f.id) &&
+      !f.children.some(child => protectedIds.has(child) || !ids.has(child))
+    )
+      continue
+    protectedIds.add(id)
+    f.children.forEach(child => protectedIds.add(child))
+  }
   const containerId = 'containerId' in choice ? choice.containerId : null
   const allowed = new Set<string>(settings)
   const operations = ['assistant.selection', 'assistant.ask']
@@ -143,14 +160,38 @@ export function resolveScope(
         'missing'
       )
       selectedIds.forEach(id => allowed.add(id))
-      const owner = groups.find(
-        g => g.id === containerId && selectedIds.every(id => g.itemIds.includes(id))
-      )
-      if (mode === 'scroll' && containerId && choice.kind !== 'folder') ensure(owner, 'conflict')
-      if (owner) {
-        allowed.add(owner.id)
+      for (const folder of explicitFolders) folder.children.forEach(id => allowed.add(id))
+      if (explicitFolders.length === 1 && selectedIds.length === 1) operations.push('folder.rename')
+      if (mode === 'scroll') {
+        const owners = groups.filter(g => selectedIds.some(id => g.itemIds.includes(id)))
+        ensure(
+          selectedIds.every(id => owners.filter(g => g.itemIds.includes(id)).length === 1),
+          'missing'
+        )
+        if (containerId && choice.kind !== 'folder')
+          ensure(
+            owners.some(g => g.id === containerId),
+            'conflict'
+          )
+        owners.forEach(g => allowed.add(g.id))
+        operations.push('group.query', 'layout.arrange')
+        if (selection.destinationId) {
+          const dest = groups.find(g => g.id === selection.destinationId)
+          ensure(dest && !owners.includes(dest), 'conflict')
+          allowed.add(dest.id)
+          operations.push('group.move')
+        }
+      } else {
+        ensure(
+          selectedIds.every(id => layout?.slots?.includes(id)),
+          'missing'
+        )
         operations.push('layout.arrange')
       }
+    }
+    if (mode === 'paged' && !explicitFolders.length) {
+      allowed.add(reserved.reservedFolderId)
+      if (!operations.includes('folder.create')) operations.push('folder.create')
     }
     if (selection.web) operations.push('web.lookup')
   }

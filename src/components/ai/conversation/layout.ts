@@ -15,6 +15,7 @@ import type { ActionDiff, LayoutPipeline } from '../plans'
 import { ensure, unwrap } from '../plans/journal'
 import { equal } from '../plans/layout'
 import type { Inventory } from './scope'
+import { folderRenameDiff } from './scopedLayout'
 
 type Build = Parameters<LayoutPipeline['build']>[0]
 const owner = (groups: ScrollGroupMeta[], id: string) => groups.find(g => g.itemIds.includes(id))
@@ -62,8 +63,12 @@ export function summarize(
     'protected'
   )
   if (!equal(base.items, next.items)) {
-    ensure(hint?.capabilityId === 'folder.create', 'conflict')
-    return [hint]
+    const rename = folderRenameDiff(base, next, context)
+    if (rename) changes.push(rename)
+    else {
+      ensure(hint?.capabilityId === 'folder.create', 'conflict')
+      return [hint]
+    }
   }
   if (!before.length) {
     const old = base.slots ?? [],
@@ -132,7 +137,13 @@ export function summarize(
       add(
         'group.move',
         id,
-        [id, old.id, now.id],
+        [
+          id,
+          old.id,
+          now.id,
+          ...(base.items.filter(i => i.type === 'folder').find(f => `folder:${f.id}` === id)
+            ?.children ?? []),
+        ],
         [old.id, id, old.itemIds.indexOf(id)],
         [now.id, id, now.itemIds.indexOf(id)],
         created(now.id)
@@ -171,6 +182,14 @@ function subset(base: PersistedLayout, draft: PersistedLayout, selected: ActionD
         ensure(target)
         groups.splice(all.indexOf(target), 0, { ...target, itemIds: [] })
         break
+      case 'folder.rename': {
+        const folder = next.items
+          .filter(i => i.type === 'folder')
+          .find(f => `folder:${f.id}` === id)
+        ensure(folder)
+        folder.name = d.after
+        break
+      }
       case 'group.edit':
         ensure(target)
         Object.assign(groups.find(g => g.id === id)!, meta(target))

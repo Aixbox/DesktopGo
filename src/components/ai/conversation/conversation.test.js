@@ -151,7 +151,10 @@ test('W01 discovery loads real W03 and W04 staged tools without legacy snapshot 
     sent = []
   models.setProvider(provider.provider)
   const names = Object.fromEntries(
-    runtime.registry.list().map((info, i) => [info.id, `cap_${i + 1}`])
+    runtime.registry
+      .list()
+      .filter(info => runtime.context.scope.operations.includes(info.id))
+      .map((info, i) => [info.id, `cap_${i + 1}`])
   )
   const tool = (id, args) => reply([fauxToolCall(id, args)], { stopReason: 'toolUse' })
   const discover = query => tool('discover_tools', { query })

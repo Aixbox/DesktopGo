@@ -136,7 +136,8 @@ export async function approve(input: {
       } else if (
         !row.layoutIds.includes(d.id) ||
         !row.preview ||
-        !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId) ||
+        (d.capabilityId !== 'folder.rename' &&
+          !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId)) ||
         d.risk !== 'L2' ||
         d.capabilityVersion !== 1 ||
         d.recovery !== 'undo'

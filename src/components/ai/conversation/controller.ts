@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react'
 import { emitTo } from '@tauri-apps/api/event'
-import { hiddenIcons } from '../../../lib/hiddenIcons'
+import { readClassification } from './classification'
+import { loadCategorySnapshot } from '../../../lib/aiIconCategories'
+import {
+  projectedInventory,
+  projectionRequest,
+  requestInventory,
+  watchInventory,
+} from './inventory'
+import { webForbidden, questionMemory } from './history'
 import { peekSetting } from '../../../lib/settingsStore'
 import { usageSessionRef } from '../../../lib/aiUsage'
 import { usageAccess } from '../../settings/aiUsage/ready'
@@ -79,6 +87,10 @@ type State = {
   review?: 'submit' | 'undo'
   question?: Clarification
   web?: WebPanel
+  destinations?: ReturnType<typeof candidates>
+  adopted?: { category: Category; itemIds: string[] }[]
+  lookupOnly?: boolean
+  webConsumed?: boolean
   busy: boolean
   error?: string
   active?: boolean
@@ -92,6 +104,7 @@ type State = {
 }
 export type Turn = {
   runtime: PiBinding
+  historyIds: readonly string[]
   taskType: string
   onControl: (control: PiControl) => void
   finish: (success: boolean) => Promise<void>
@@ -101,6 +114,7 @@ export function canContinue(selection: Selection, current: Selection) {
 }
 const visual = (plan: ChangePlan) => selected(plan).some(d => d.preview === 'live')
 export function createConversation() {
+  const memory = questionMemory()
   let state: State = { selection: empty, history: [], busy: false },
     session = '',
     epoch = 0
@@ -117,6 +131,18 @@ export function createConversation() {
     turn: AbortController | undefined,
     disposers: (() => void)[] = []
   let verify = async () => false
+  let removeWeb: (() => void) | undefined
+  function closeWeb() {
+    if (state.web) {
+      const { task, request } = state.web
+      task.stop()
+      webHost.end(request.context.taskId)
+      void task.flushUsage()
+      removeWeb?.()
+      removeWeb = undefined
+      update({ web: undefined })
+    }
+  }
   function error(e: unknown) {
     update({ error: e instanceof PlanError ? e.reason : 'unavailable', review: undefined })
   }
@@ -131,7 +157,8 @@ export function createConversation() {
       update({ busy: false })
     }
   }
-  function release() {
+  function release(preserveTurn = false) {
+    if (!preserveTurn) memory.clear()
     epoch++
     grant?.abort()
     grant = undefined
@@ -140,10 +167,7 @@ export function createConversation() {
     control?.revoke()
     control = undefined
     answer = undefined
-    if (state.web) {
-      webHost.end(state.web.request.context.taskId)
-      void state.web.task.flushUsage()
-    }
+    closeWeb()
     disposers.splice(0).forEach(dispose => dispose())
     workspace = undefined
     settings = undefined
@@ -172,12 +196,18 @@ export function createConversation() {
         ...state.selection,
         choice,
         web: false,
+        destinationId:
+          choice === state.selection.choice ? state.selection.destinationId : undefined,
+        related: choice === state.selection.choice ? state.selection.related : undefined,
         ...changes,
         generation: state.selection.generation + 1,
       },
       pending: undefined,
       error: undefined,
       options: undefined,
+      destinations: undefined,
+      webConsumed: false,
+      adopted: undefined,
     })
   }
   function entry(choice: Choice) {
@@ -314,19 +344,28 @@ export function createConversation() {
     const policy = plain
       ? { revision: 0, entries: [], hasLegacyRules: false, deleted: [], undoTopic: null }
       : await readPreferencePolicy()
-    const keys: SettingKey[] = plain ? [] : [...new Set([...settingsFor(choice), ...gridKeys])]
+    const keys: SettingKey[] = plain
+      ? []
+      : [...new Set([...settingsFor(choice), ...(selection.related ?? []), ...gridKeys])]
     const version = {
       baseline: restore?.context.baseline ?? `${policy.revision}:${crypto.randomUUID()}`,
       revision: 1,
     }
     const snapshot = await observeSettings(port, keys, version)
-    const inventory: Inventory = isLayout(choice)
-      ? {
-          mode: choice.layoutMode,
-          layout: await readLayoutStrict(choice.layoutMode),
-          icons: await hiddenIcons.list(),
-        }
-      : { mode, layout: null, icons: [] }
+    let inventory: Inventory = { mode, layout: null, icons: [] }
+    let projection: ReturnType<typeof projectionRequest> | undefined
+    if (isLayout(choice)) {
+      const layout = await readLayoutStrict(choice.layoutMode)
+      const hidden = snapshot.effective?.showHiddenIconsEntry ?? snapshot.saved.showHiddenIconsEntry
+      ensure(typeof hidden === 'boolean', 'missing')
+      projection = projectionRequest(choice, layout, hidden)
+      inventory = projectedInventory(await requestInventory(projection), layout, choice.layoutMode)
+      if (restore) ensure(restore.context.baseline.endsWith(`:${inventory.identity}`), 'conflict')
+      else {
+        version.baseline += `:${inventory.identity}`
+        snapshot.baseline = version.baseline
+      }
+    }
     if (choice.kind === 'all') {
       const groups = inventory.layout?.scrollGroups ?? []
       const matching = groups.filter(
@@ -387,11 +426,29 @@ export function createConversation() {
     grant = new AbortController()
     const signal = grant.signal
     const valid = () => live() && !signal.aborted && !state.pending
+    if (projection)
+      disposers.push(
+        watchInventory(() => {
+          if (live() && !signal.aborted) {
+            closeWeb()
+            memory.clear()
+            grant?.abort()
+            turn?.abort()
+            control?.revoke()
+            update({ error: 'conflict', review: undefined, shown: false })
+            void client?.clear().catch(error)
+          }
+        })
+      )
     const authority = scopeAuthority(
       () => (valid() ? ws.context() : undefined),
       Date.now() + 30 * 60 * 1000
     )
+    const local = isLayout(choice) ? await readClassification(inventory, context) : undefined
+    ensure(valid(), 'cancelled')
     const ws: Workspace = createWorkspace({
+      classification: local?.classification,
+      destinationId: selection.destinationId,
       context,
       authority,
       inventory,
@@ -411,8 +468,6 @@ export function createConversation() {
     })
     settings = snapshot
     workspace = ws
-    const identity = (icons: Inventory['icons']) =>
-      icons.map(i => [i.id, i.name, i.item_type]).sort((a, b) => a[0].localeCompare(b[0]))
     verify = async () =>
       valid() &&
       (plain ||
@@ -420,7 +475,9 @@ export function createConversation() {
           equal(snapshot, await observeSettings(port, keys, version)) &&
           (!isLayout(choice) ||
             (equal(inventory.layout, await readLayoutStrict(inventory.mode)) &&
-              equal(identity(inventory.icons), identity(await hiddenIcons.list()))))))
+              projection !== undefined &&
+              (await requestInventory(projection)).identity === inventory.identity &&
+              (await loadCategorySnapshot()).revision === local?.revision))))
     for (const { module } of modules)
       disposers.push(
         module.register(ws.registry, structuredClone(context), signal, extra => {
@@ -431,10 +488,17 @@ export function createConversation() {
       restore?.state === 'cancelled' ? unwrap(await ws.plans.reopen(restore)) : (restore ?? null),
       true
     )
-    if (selection.web && !selection.suggest && isLayout(choice) && !noWeb) {
-      const categories: Category[] = (inventory.layout?.scrollGroups ?? [])
-        .filter(g => checkScope(context.scope, 'web.lookup', [g.id]).ok)
-        .map(g => ({ id: g.id, name: g.name, destinationId: g.id }))
+    if (
+      !restore &&
+      selection.web &&
+      !state.webConsumed &&
+      !selection.suggest &&
+      isLayout(choice) &&
+      !noWeb &&
+      local
+    ) {
+      update({ webConsumed: true })
+      const categories = local.categories
       const items: Candidate[] = inventory.icons.flatMap(i => {
         if (
           !checkScope(context.scope, 'web.lookup', [i.id]).ok ||
@@ -506,8 +570,9 @@ export function createConversation() {
         usage: usageAccess.port,
       })
       ensure(valid(), 'cancelled')
-      disposers.push(ws.registry.register(task.capability))
+      removeWeb = ws.registry.register(task.capability)
       update({
+        lookupOnly: /只查|仅查|不移动|不动布局|lookup only|no moves?/i.test(instruction),
         web: {
           task,
           categories,
@@ -539,7 +604,8 @@ export function createConversation() {
       workspace.plan()?.state !== 'preview' ||
       state.plan?.state !== 'preview'
     )
-      release()
+      release(true)
+    closeWeb()
     const scope = epoch
     turn = controller
     update({ active: true, error: undefined, noChange: false, progress: undefined })
@@ -549,10 +615,8 @@ export function createConversation() {
         ensure(await verify(), 'conflict')
         update({ shown: false })
       }
-      const noWeb =
-        /不要联网|不联网|别联网|离线|只排版|仅排版|只改设置|no web|offline|do not search|layout only/i.test(
-          instruction
-        )
+      const noWeb = webForbidden(instruction)
+      if (noWeb && selection.web) update({ webConsumed: true })
       const ws =
         workspace ??
         (await prepare(selection, sessionId, id, undefined, noWeb, english, instruction))
@@ -562,6 +626,7 @@ export function createConversation() {
       const runtime = ws.bind(instruction)
       return {
         runtime,
+        historyIds: ws.historyIds(),
         taskType: isLayout(selection.choice)
           ? 'layout'
           : selection.choice.kind === 'chat'
@@ -676,7 +741,11 @@ export function createConversation() {
     const choice: Choice = ctx.scope.operations.includes('layout.arrange')
       ? ctx.containerId
         ? {
-            kind: ctx.selectedIds.length ? 'selection' : 'background',
+            kind: ctx.containerId.startsWith('folder:')
+              ? 'folder'
+              : ctx.selectedIds.length
+                ? 'selection'
+                : 'background',
             source: ctx.source,
             layoutMode: mode,
             containerId: ctx.containerId,
@@ -685,7 +754,18 @@ export function createConversation() {
           }
         : { kind: 'all', layoutMode: mode }
       : { kind: 'settings' }
-    choose(choice, { locked: ctx.locked })
+    const destination = latest.diffs.find(
+      d => d.kind === 'action' && d.capabilityId === 'group.move'
+    )
+    choose(choice, {
+      locked: ctx.locked,
+      destinationId:
+        choice.kind === 'folder' || choice.kind === 'selection'
+          ? destination?.kind === 'action'
+            ? destination.targetIds[2]
+            : undefined
+          : undefined,
+    })
     ensure(
       (await readPreferencePolicy()).revision === Number(ctx.baseline.split(':')[0]),
       'conflict'
@@ -701,6 +781,7 @@ export function createConversation() {
       }
     },
     get: () => state,
+    memory,
     accepts(text: string) {
       if (state.pending || state.busy || state.review) {
         update({ error: 'conflict' })
@@ -734,7 +815,21 @@ export function createConversation() {
     error,
     update,
     answer: (a: Answer) => answer?.(a),
+    async destinations() {
+      const selection = state.selection
+      const layout = await readLayoutStrict('scroll')
+      ensure(state.selection === selection && 'selectedIds' in selection.choice, 'conflict')
+      const ids = selection.choice.selectedIds
+      const groups = layout?.scrollGroups ?? []
+      update({
+        destinations: candidates({ layout, mode: 'scroll', icons: [] }).filter(
+          o => !groups.find(g => g.id === o.id)?.itemIds.some(id => ids.includes(id))
+        ),
+      })
+    },
     steer(text: string, excludeIds: string[] = []) {
+      memory.clear()
+      if (webForbidden(text) || excludeIds.length) closeWeb()
       return control?.steer(crypto.randomUUID(), text, excludeIds) ?? false
     },
     async dismiss() {
@@ -750,14 +845,60 @@ export function createConversation() {
       ensure(panel?.task.live() && panel, 'cancelled')
       unwrap(await webSettings.remember(name, category.name, panel.task.user))
     },
-    async adopt(groups: { targetId: string; itemIds: string[] }[]) {
+    adopt(choices: readonly import('../contracts').ClassificationDecision[]) {
       const panel = state.web
-      ensure(panel && workspace && panel.task.live() && !state.review && !state.active, 'cancelled')
+      ensure(panel?.task.live() && panel, 'cancelled')
+      const accepted = new Map<string, Category>()
+      for (const row of state.adopted ?? [])
+        for (const id of row.itemIds) accepted.set(id, row.category)
+      for (const d of choices) {
+        const category = panel.categories.find(c => c.id === d.categoryId)
+        if (category && (d.action === 'accept' || d.action === 'override'))
+          accepted.set(d.objectId, category)
+        else accepted.delete(d.objectId)
+      }
+      update({
+        adopted: panel.categories
+          .map(category => ({
+            category,
+            itemIds: [...accepted].filter(([, c]) => c.id === category.id).map(([id]) => id),
+          }))
+          .filter(row => row.itemIds.length),
+      })
+    },
+    async applyClassification(categoryId: string) {
+      const panel = state.web,
+        row = state.adopted?.find(c => c.category.id === categoryId)
+      ensure(
+        panel &&
+          row &&
+          workspace &&
+          panel.task.live() &&
+          !state.lookupOnly &&
+          !state.review &&
+          !state.active,
+        'cancelled'
+      )
       await client?.clear()
       ensure(await verify(), 'conflict')
+      const { category, itemIds } = row
+      const command =
+        workspace.group()?.preview.mode === 'paged'
+          ? { id: 'folder.create', args: { name: category.name, itemIds } }
+          : {
+              id: 'group.plan',
+              args: {
+                source: 'list',
+                groups: [
+                  category.destinationId
+                    ? { targetId: category.destinationId, itemIds }
+                    : { name: category.name, itemIds },
+                ],
+              },
+            }
       unwrap(
         await workspace.registry.execute(
-          { id: 'group.plan', version: 1, args: { source: 'list', groups } },
+          { ...command, version: 1 },
           { ...panel.request, callId: crypto.randomUUID() }
         )
       )

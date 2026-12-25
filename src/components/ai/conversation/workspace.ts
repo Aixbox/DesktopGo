@@ -36,12 +36,16 @@ import {
 } from '../settings/index'
 import { createPiHost } from '../runtime/catalog'
 import { publicValue } from '../runtime/privacy'
+import { webForbidden } from './history'
 import { buildLayout, hydrate, summarize } from './layout'
 import { settingsOf } from './approval'
 import type { Inventory } from './scope'
+import { registerScopedLayout, explicitFolder } from './scopedLayout'
 
 export type WorkspaceOptions = {
   context: OperationContext
+  classification?: GroupSnapshot['classification']
+  destinationId?: string
   authority: Authority
   inventory: Inventory
   settings: SettingsSnapshot
@@ -108,6 +112,7 @@ export function createWorkspace(options: WorkspaceOptions) {
     group = preview
       ? {
           ...reserved,
+          classification: options.classification,
           preview,
           currentGroupId: context.containerId,
           protectedIds: context.scope.protectedIds,
@@ -160,10 +165,23 @@ export function createWorkspace(options: WorkspaceOptions) {
       }
     })
   }
-  registerGroupCapabilities(host.registry, {
-    read: ctx => (current() && equal(ctx, context) ? (group ?? null) : null),
+  const groupHost = {
+    read: (ctx: OperationContext) => (current() && equal(ctx, context) ? (group ?? null) : null),
     stage,
-  })
+  }
+  const narrowPaged =
+    inventory.mode === 'paged' && (!!context.containerId || context.selectedIds.length > 0)
+  registerGroupCapabilities(
+    {
+      ...host.registry,
+      register: cap =>
+        narrowPaged && ['layout.arrange', 'folder.create'].includes(cap.id)
+          ? () => {}
+          : host.register(cap),
+    },
+    groupHost
+  )
+  registerScopedLayout(host.registry, groupHost, narrowPaged)
   registerSettingsCapabilities(host.registry, ctx =>
     current() && equal(ctx, context) ? settings : null
   )
@@ -172,6 +190,7 @@ export function createWorkspace(options: WorkspaceOptions) {
     return inventory.icons
       .filter(
         i =>
+          i.name &&
           checkScope(ctx.scope, 'assistant.selection', [i.id]).ok &&
           publicValue([i.id, i.name], ctx.scope.protectedIds)
       )
@@ -192,8 +211,16 @@ export function createWorkspace(options: WorkspaceOptions) {
     resolve: ({ offset }, ctx) => success(selection(ctx, offset).map(i => i.id)),
     async execute({ offset }, { context: ctx }) {
       const icons = selection(ctx, offset)
+      const folder = group && explicitFolder(group.preview.draft, ctx)
       return success({
         icons,
+        folder: folder
+          ? {
+              id: `folder:${folder.id}`,
+              name: publicLabel(folder.name),
+              count: folder.children.length,
+            }
+          : null,
         next: icons.length === 20 ? (offset ?? 0) + 20 : null,
         container: ctx.containerId,
         mode: group?.preview.mode ?? ctx.layoutMode,
@@ -276,7 +303,22 @@ export function createWorkspace(options: WorkspaceOptions) {
   const registry: CapabilityRegistry = {
     ...host.registry,
     async execute(call, request) {
+      if (
+        call.id === 'group.move' &&
+        options.destinationId &&
+        (call.args as { targetId?: string })?.targetId !== options.destinationId
+      )
+        return refuse('denied')
       const result = await host.registry.execute(call, request)
+      if (result.ok && call.id === 'group.move' && options.destinationId) {
+        // W03 must authorize children locally. Only report the selected unit and
+        // destination to Pi, never leak membership through its structured diff.
+        return success({
+          revision: plan?.revision ?? 0,
+          destinationId: options.destinationId,
+          ids: context.selectedIds,
+        })
+      }
       if (!result.ok || call.id !== 'settings.plan') return result
       return guarded(async () =>
         success(await settingsChange((call.args as { changes: SettingChange[] }).changes, request))
@@ -287,6 +329,7 @@ export function createWorkspace(options: WorkspaceOptions) {
     // Local intent can remove capabilities but can never issue a grant. Keep the
     // stored plan context intact so a later revision can still preserve other items.
     const allowed = (id: string) => {
+      if (id === 'web.lookup' && webForbidden(instruction)) return false
       if (/只查用途|只读|只分析|不动布局|lookup only|read only/i.test(instruction))
         return [
           'assistant.selection',
@@ -304,7 +347,13 @@ export function createWorkspace(options: WorkspaceOptions) {
           'group.sort',
         ].includes(id)
       if (/只改名|仅改名|rename only/i.test(instruction))
-        return ['assistant.selection', 'assistant.ask', 'group.query', 'group.edit'].includes(id)
+        return [
+          'assistant.selection',
+          'assistant.ask',
+          'group.query',
+          'group.edit',
+          'folder.rename',
+        ].includes(id)
       return (
         id !== 'folder.create' ||
         !/不建文件夹|不要文件夹|不创建文件夹|no folders/i.test(instruction)
@@ -340,7 +389,9 @@ export function createWorkspace(options: WorkspaceOptions) {
           if (discarded) void plans.cancel(discarded)
         },
         references: () => [
-          `assistant.selection: scoped icons. settings.query / settings.plan before group.query / group.create / group.move. Target ${inventory.mode}; Dock protected. assistant.ask for ambiguity. Only local cards can approve.`,
+          `Only local approval. Preserve Dock and manual edits. Target ${inventory.mode}.`,
+          ...(options.destinationId ? [`Destination ID: ${options.destinationId}`] : []),
+          'assistant.selection for IDs; settings.plan before group.query. assistant.ask for ambiguity.',
           ...context.selectedIds.slice(0, 4),
         ],
       }),
@@ -349,7 +400,13 @@ export function createWorkspace(options: WorkspaceOptions) {
         current: (check: Parameters<Authority['current']>[0]) =>
           allowed(check.capability.id) ? authority.current(check) : refuse('denied'),
       },
-      registry,
+      registry: {
+        ...registry,
+        execute: (...args: Parameters<CapabilityRegistry['execute']>) =>
+          allowed(args[0].id) ? registry.execute(...args) : Promise.resolve(refuse('denied')),
+        validate: (...args: Parameters<CapabilityRegistry['validate']>) =>
+          allowed(args[0].id) ? registry.validate(...args) : Promise.resolve(refuse('denied')),
+      },
     }
   }
   return {
@@ -362,6 +419,10 @@ export function createWorkspace(options: WorkspaceOptions) {
     group: () => group,
     plan: () => plan,
     context: () => context,
+    historyIds: () =>
+      context.scope.allowedIds.filter(
+        id => id !== reserved.reservedFolderId && !reserved.reservedGroupIds.includes(id)
+      ),
     settingsChange,
   }
 }

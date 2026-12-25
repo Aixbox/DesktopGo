@@ -1,3 +1,4 @@
+import { listenInventory } from './inventory'
 import type { DesktopConsumers } from '../effects/desktop'
 import { publicValue } from '../settings/query'
 import { settingKeys } from '../settings/catalog'
@@ -37,16 +38,16 @@ export function mainConsumers(
     async effective(key) {
       await formal()
       if (iconKey(key)) return get()[key]
-      if (key === 'themeMode')
-        return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+      if (key === 'themeMode') return (await import('../../../lib/theme')).observedThemeMode()
       return undefined
     },
     async refresh(keys) {
       await formal()
       if (keys.some(iconKey)) await get().hydrateSettings()
       if (keys.includes('themeMode')) {
-        const { getSavedTheme, applyTheme } = await import('../../../lib/theme')
-        const saved = await getSavedTheme()
+        const { applyTheme } = await import('../../../lib/theme')
+        const saved = await (await import('../../../lib/settingsStore')).peekSetting('themeMode')
+        if (!saved) throw new Error('missing')
         await formal()
         applyTheme(saved)
       }
@@ -59,8 +60,16 @@ export function mountAssistantConsumers(preview: () => boolean) {
     stop: (() => void) | undefined
   void import('../../../stores/iconStore')
     .then(({ useIconStore }) => {
-      if (active)
-        stop = listenAssistantConsumers(mainConsumers(useIconStore.getState, preview, () => active))
+      if (active) {
+        const offLibrary = listenInventory(useIconStore.getState, useIconStore.subscribe)
+        const offValues = listenAssistantConsumers(
+          mainConsumers(useIconStore.getState, preview, () => active)
+        )
+        stop = () => {
+          offLibrary()
+          offValues()
+        }
+      }
     })
     .catch(() => {
       /* unavailable: never acknowledge a missing consumer */

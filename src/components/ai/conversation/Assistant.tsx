@@ -6,6 +6,7 @@ import { openAssistantSetting } from '../../settings/aiUsage/navigation'
 import { WebEvidence } from '../web/WebEvidence'
 import type { Conversation } from './controller'
 import { isLayout, type Choice } from './scope'
+import { settingTargets } from '../settings/plan'
 import { textFor, statusZh } from './messages'
 import { assistantModules } from './extensions'
 import { QuestionCard, PlanCard } from './Cards'
@@ -49,6 +50,10 @@ export function Assistant({
     { choice } = selection
   const disabled = active || s.busy || !!s.review || legacy
   const scope = choice.kind === 'all' ? choice.layoutMode : choice.kind
+  const linked =
+    choice.kind === 'item'
+      ? settingTargets([{ op: 'set', key: choice.key, value: true }]).filter(k => k !== choice.key)
+      : []
   const presets = [
     ['智能整理', '按用途整理侧栏，不动 Dock', 'scroll'],
     ['外观设计', '将主题切换为深色，图标调小', 'settings'],
@@ -132,6 +137,38 @@ export function Assistant({
           />{' '}
           {t('仅建议')}
         </label>
+        {!!linked.length && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!selection.related}
+              onChange={e => c.choose(choice, { related: e.target.checked ? linked : undefined })}
+            />{' '}
+            {t('修改前需允许联动设置')} · {linked.join(', ')}
+          </label>
+        )}
+        {'selectedIds' in choice &&
+          choice.layoutMode === 'scroll' &&
+          ['selection', 'folder', 'icon'].includes(choice.kind) && (
+            <>
+              <button
+                type="button"
+                disabled={selection.locked}
+                onClick={() => void c.safely(c.destinations)}
+              >
+                {t('授权移动目标')} {selection.destinationId}
+              </button>
+              {s.destinations?.map(o => (
+                <button
+                  type="button"
+                  key={o.id}
+                  onClick={() => c.choose(choice, { destinationId: o.id })}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </>
+          )}
         {isLayout(choice) && (
           <>
             <span>
@@ -141,7 +178,7 @@ export function Assistant({
               <input
                 type="checkbox"
                 disabled={selection.suggest}
-                checked={selection.web}
+                checked={selection.web && !s.webConsumed}
                 onChange={e => c.choose(choice, { web: e.target.checked })}
               />{' '}
               {t('允许核实公开软件')}
@@ -244,14 +281,11 @@ export function Assistant({
           {...web}
           english={en}
           onDraft={decisions => {
-            const groups = new Map<string, string[]>()
-            for (const d of decisions)
-              if (d.destinationId && (d.action === 'accept' || d.action === 'override'))
-                groups.set(d.destinationId, [...(groups.get(d.destinationId) ?? []), d.objectId])
-            if (groups.size)
-              void c.safely(() =>
-                c.adopt([...groups].map(([targetId, itemIds]) => ({ targetId, itemIds })))
-              )
+            try {
+              c.adopt(decisions)
+            } catch (e) {
+              c.error(e)
+            }
           }}
           onRemember={(name, category) => void c.safely(() => c.remember(name, category))}
           onOpenSource={url => {
@@ -259,6 +293,24 @@ export function Assistant({
           }}
         />
       )}
+      {web &&
+        s.adopted?.map(({ category, itemIds }) => (
+          <p key={category.id}>
+            {t('已采纳建议，尚未移动')} · {category.name} ({itemIds.length})
+            {!s.lookupOnly &&
+              isLayout(choice) &&
+              ((choice.layoutMode === 'paged' && itemIds.length > 1) ||
+                (choice.layoutMode === 'scroll' && choice.kind === 'all')) && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void c.safely(() => c.applyClassification(category.id))}
+                >
+                  {t(choice.layoutMode === 'paged' ? '预览建立文件夹' : '预览侧栏分组')}
+                </button>
+              )}
+          </p>
+        ))}
       {s.extra}
       {s.shortcuts && <ShortcutRecovery language={en ? 'en' : 'zh'} live={s.shortcuts} />}
       {s.noChange && <p role="status">{t('无实际变化')}</p>}

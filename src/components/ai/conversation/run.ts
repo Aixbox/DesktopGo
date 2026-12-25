@@ -43,6 +43,14 @@ export function runner(
                     !chat.get().pending
                 )
               : undefined
+          const remember = chat.memory.bind(
+            turn.runtime,
+            message.content,
+            input.config.apiKey,
+            JSON.stringify([input.config.provider, input.config.baseUrl, input.config.model]),
+            turn.historyIds
+          )
+          let tools = false
           const result = await runPi(
             {
               ...input,
@@ -58,6 +66,7 @@ export function runner(
               requireGroups: !!legacy,
               onUsage: event => sink.record({ ...event, taskId: input.requestId }),
               onEvent: event => {
+                if (event.kind === 'result') tools = true
                 if (event.kind === 'result')
                   chat.update({
                     progress: event.capabilityId,
@@ -68,6 +77,9 @@ export function runner(
             controller
           )
           complete = !result.warning
+          if (complete && !controller.signal.aborted && !legacy && !tools && !selection.web)
+            remember(result.content)
+          else chat.memory.clear()
           return result
         } finally {
           await turn.finish(complete)

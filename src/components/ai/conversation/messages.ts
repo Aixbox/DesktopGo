@@ -52,6 +52,11 @@ export const conversationEnglish: Record<string, string> = {
   取消模式将同时取消相关分组和移动:
     'Deselecting the mode also deselects dependent groups and moves',
   查看本会话用量: 'View session usage',
+  修改前需允许联动设置: 'Allow linked settings before proposing a change',
+  授权移动目标: 'Authorize move destination',
+  '已采纳建议，尚未移动': 'Suggestion accepted. Nothing moved yet',
+  预览建立文件夹: 'Preview creating a folder',
+  预览侧栏分组: 'Preview grouping in the sidebar',
   '清空旧整理规则、记录和撤销凭据？不会删除聊天或结构化保护。':
     'Clear legacy rules, history and undo records? Chats and structured protections will remain.',
   整个侧栏布局: 'Entire sidebar layout',
