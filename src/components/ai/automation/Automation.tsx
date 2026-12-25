@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { getCurrentLanguage } from '../../../lib/i18n/language'
 import { managerData } from './inventory'
 import { Button } from '../../ui/button'
+import { useToast } from '../../ui/toast'
+import { UsageInitializationError } from '../../settings/aiUsage/ready'
 import { automationMessages } from './messages'
 import { active, defaults, empty, valid, type Entry, type Options, type Report } from './schedule'
 import {
@@ -103,6 +105,7 @@ const time = (n: number) => new Date(n).toLocaleString()
 export function AutomationManager({ busy = false }: { busy?: boolean }) {
   const en = getCurrentLanguage() === 'en',
     t = automationMessages[en ? 'en' : 'zh']
+  const toast = useToast()
   const [state, setState] = useState(empty)
   const [options, setOptions] = useState<Options>(defaults)
   const [names, setNames] = useState(new Map<string, string>())
@@ -174,8 +177,10 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
     setError(false)
     setAdvice(undefined)
     void fn(c.signal)
-      .catch(() => {
-        if (!c.signal.aborted) setError(true)
+      .catch(error => {
+        if (c.signal.aborted) return
+        if (error instanceof UsageInitializationError) toast.error(error.message)
+        else setError(true)
       })
       .finally(() => {
         tasks.delete(c)
@@ -230,7 +235,8 @@ export function AutomationManager({ busy = false }: { busy?: boolean }) {
                           kind,
                           signal,
                           (receiver, query) => window.confirm(`${t.review}\n${receiver}\n${query}`),
-                          en
+                          en,
+                          toast
                         )
                         if (!signal.aborted) setAdvice({ id, result })
                       })
