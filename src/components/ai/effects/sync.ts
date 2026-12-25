@@ -26,7 +26,7 @@ export function editing() {
  * nothing here writes settings, dispatches another event, or accepts a value. */
 export function subscribeSettings(
   keys: readonly SettingKey[],
-  apply: (keys: SettingKey[], current: () => boolean) => Promise<void>,
+  apply: (keys: SettingKey[], current: () => boolean) => Promise<void | false>,
   busy: () => boolean = editing
 ) {
   if (typeof BroadcastChannel === 'undefined') return
@@ -47,8 +47,8 @@ export function subscribeSettings(
       const ticket = revision
       const current = () => !closed && ticket === revision && !busy()
       void apply([...pending], current)
-        .then(() => {
-          if (current()) pending.clear()
+        .then(applied => {
+          if (current() && applied !== false) pending.clear()
           else schedule()
         })
         .catch(() => {
@@ -75,11 +75,12 @@ export function subscribeAppearance(
   live: { current: AppearanceProfile },
   update: (next: AppearanceProfile) => void,
   automatic: (value: boolean) => void,
-  busy: () => boolean
+  busy: () => boolean,
+  applyTheme?: (mode: AppearanceProfile['themeMode']) => void
 ) {
   const fields = Object.keys(appearanceFields) as (keyof typeof appearanceFields)[]
   return subscribeSettings(
-    [...fields, 'autoExtractThemeColor'],
+    [...fields, 'autoExtractThemeColor', 'themeMode'],
     async (keys, current) => {
       const patch: Partial<AppearanceProfile> = {}
       const original = live.current
@@ -92,13 +93,19 @@ export function subscribeAppearance(
       const auto = keys.includes('autoExtractThemeColor')
         ? await peekSetting('autoExtractThemeColor')
         : null
-      if (!current() || live.current !== original) return
+      const mode = keys.includes('themeMode') ? await peekSetting('themeMode') : null
+      if (!current() || live.current !== original) return false
       if (auto !== null) automatic(auto)
+      const repaint = Object.keys(patch).length > 0
+      if (mode !== null && mode !== original.themeMode) {
+        applyTheme?.(mode)
+        patch.themeMode = mode
+      }
       if (!Object.keys(patch).length) return
       const next = { ...original, ...patch }
       live.current = next
       update(next)
-      applyAppearance(next)
+      if (repaint) applyAppearance(next)
     },
     () => editing() || busy()
   )

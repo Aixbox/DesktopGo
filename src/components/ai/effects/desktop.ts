@@ -5,6 +5,7 @@ import { peekSetting, replaceSetting, type SettingValueMap } from '../../../lib/
 import { MAIN_WINDOW_APPEARANCE_SYNC_EVENT } from '../../../lib/windowPersistent'
 import { LANGUAGE_CHANGED_EVENT } from '../../../lib/i18n/language'
 import { notifySettings } from './sync'
+import { createIconViewClient } from './iconView'
 import { WINDOW_SIZE_CONFIG } from '../../../types/index'
 import { success, type SettingKey, type PublicSettings } from '../contracts/index'
 import { publicValue, describeSetting, settingKeys, type SettingsSnapshot } from '../settings/index'
@@ -48,7 +49,9 @@ const isWallpaper = (key: SettingKey) => wallpaper.some(k => k === key)
 
 /** Local host port only. Never register read/write or raw Tauri commands as tools. */
 export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
+  const manager = createIconViewClient()
   async function observe(k: SettingKey) {
+    if (k === 'iconManagerViewMode') return manager.observe()
     if (k === 'desktopTileEnabled') return getDesktopTileEnabled()
     const command = commands[k]
     return command ? invoke(command) : ui.effective(k)
@@ -179,7 +182,22 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
         throw error
       }
     } else if (isWallpaper(key)) await writeWall(changes, guard, restoring)
-    else {
+    else if (key === 'iconManagerViewMode') {
+      // The dedicated response is the only acknowledgement. The main window
+      // cannot observe this panel. Do not send a duplicate invalidation there.
+      const previous = before.saved as PublicSettings['iconManagerViewMode']
+      const next = after.saved as PublicSettings['iconManagerViewMode']
+      if (previous === next) return
+      await replaceSetting(key, previous, next, guard)
+      if ((await manager.refresh()) !== next) {
+        // The editor may have closed during IPC. Compare before compensating;
+        // never replace a newer local edit or claim an unobserved restoration.
+        await replaceSetting(key, next, previous, guard)
+        await manager.refresh()
+        throw new Error('unavailable')
+      }
+      return
+    } else {
       const enabled = after.effective
       const writesPreference = key === 'desktopTileEnabled' || key === 'launchOnStartup'
       if (!writesPreference && before.saved !== after.saved)
