@@ -1,4 +1,4 @@
-// Compile the exact command module before W11 owns the shared Tauri registration.
+// Optional isolated check; the main crate also compiles and tests this module.
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 const dir = 'ai-web/check/'
@@ -21,7 +21,11 @@ writeFileSync(
   '#[path="../../../../src-tauri/src/agent/web/mod.rs"] pub mod web;\n'
 )
 copyFileSync('../../src-tauri/Cargo.lock', dir + 'Cargo.lock')
-execFileSync('cargo', ['test', '--offline', '--manifest-path', dir + 'Cargo.toml'], {
-  stdio: 'inherit',
-  env: { ...process.env, DESKTOPGO_WEB_PROBE_DIR: process.cwd() + '/ai-web' },
-})
+execFileSync(
+  'cargo',
+  ['test', '--offline', '--manifest-path', dir + 'Cargo.toml', '--', '--include-ignored'],
+  {
+    stdio: 'inherit',
+    env: { ...process.env, DESKTOPGO_WEB_PROBE_DIR: process.cwd() + '/ai-web' },
+  }
+)

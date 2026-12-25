@@ -318,7 +318,26 @@ mod tests {
         assert!(keywords("DbGate", None).is_none());
         assert_eq!(ENDPOINT, "https://api.exa.ai/search");
     }
+    #[test]
+    fn rejects_missing_or_changed_component_and_free_queries() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("fixture");
+        let pin = format!("{:x}", Sha256::digest(b"fixture"));
+        assert!(!matches_pin(&path, Some(&pin)));
+        std::fs::write(&path, b"fixture").unwrap();
+        assert!(!matches_pin(&path, None));
+        assert!(matches_pin(&path, Some(&pin)));
+        std::fs::write(&path, b"changed").unwrap();
+        assert!(!matches_pin(&path, Some(&pin)));
+        let product = json!({"name": SAMPLE, "review": null});
+        assert!(serde_json::from_value::<SearchProduct>(product).is_ok());
+        let extra = json!({"name": SAMPLE, "query": "arbitrary"});
+        assert!(serde_json::from_value::<SearchProduct>(extra).is_err());
+    }
+    // Registration makes this part of ordinary cargo test. Do not run a local
+    // executable from the ignored builder directory without explicit opt-in.
     #[tokio::test]
+    #[ignore = "requires a locally built, trusted offline fixture"]
     async fn component_probe() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let dir = if env!("CARGO_PKG_NAME") == "ai-web-probe" {
@@ -326,9 +345,6 @@ mod tests {
         } else {
             dir.join("../scripts/ai-web/ai-web")
         };
-        if env!("CARGO_PKG_NAME") != "ai-web-probe" && !dir.join("bridge.mjs").exists() {
-            return;
-        }
         let mut sent = false;
         let result = timeout(
             Duration::from_secs(8),

@@ -1,5 +1,6 @@
 pub(crate) mod icon_categories;
 pub(crate) mod memory;
+pub(crate) mod web;
 
 use crate::ai::{AiClassifyResult, AiGroup, AiIconInput};
 

@@ -3,19 +3,12 @@ import { join } from 'node:path'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
+import { files as resources } from './resources.mjs'
 
 assert.equal(process.platform, 'win32')
 const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
 const archive = `desktopgo-ai-web-win32-${process.arch}.zip`
-const files = [
-  'node.exe',
-  'bridge.mjs',
-  'LICENSE-node',
-  'LICENSE-pi',
-  'LICENSE-typebox',
-  'LICENSE-limit',
-  'LICENSE-queue',
-].map(name => `ai-web/${name}`)
+const files = resources.map(name => `ai-web/${name}`)
 execFileSync(tar, ['-acf', archive, ...files])
 const dir = 'ai-web/unpacked'
 mkdirSync(dir, { recursive: true })
