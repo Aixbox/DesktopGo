@@ -22,6 +22,9 @@ pub(super) fn managed_name(path: &Path, local: &Path, imports: &Path) -> Option<
     } else {
         ("Imported/0", relative_to(path, imports)?)
     };
+    if tail.as_os_str().is_empty() {
+        return Some(prefix.into());
+    }
     Some(format!(
         "{prefix}/{}",
         display_path(&tail).replace('\\', "/")

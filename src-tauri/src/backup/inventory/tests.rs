@@ -31,6 +31,31 @@ fn fixture(base: &Path) -> (Roots, Value) {
 }
 
 #[test]
+fn managed_directory_roots_are_existing_icon_targets() {
+    let source = tempfile::tempdir().unwrap();
+    let (root, mut catalog) = fixture(source.path());
+    let entries = root.local.join("icon-library-entries");
+    fs::create_dir(&root.imports).unwrap();
+    fs::create_dir(&entries).unwrap();
+    fs::write(source.path().join(LINK), b"original").unwrap();
+    for target in [&root.imports, &entries] {
+        let target = target.to_string_lossy();
+        for path in [target.to_string(), target.to_ascii_uppercase()] {
+            catalog["icons"][0]["target_path"] = json!(path);
+            fs::write(source.path().join(CATALOGS[0]), catalog.to_string()).unwrap();
+            let stage = tempfile::tempdir().unwrap();
+            let manifest = capture(&root, stage.path()).unwrap();
+            let summary = references::inspect(stage.path(), &manifest, false).unwrap();
+            assert_eq!(summary.external, 0);
+            assert_eq!(
+                json::<Value>(&stage.path().join(CATALOGS[0])).unwrap(),
+                catalog
+            );
+        }
+    }
+}
+
+#[test]
 fn missing_wrapper_stays_missing_through_restore_and_next_capture() {
     let source = tempfile::tempdir().unwrap();
     let dest = tempfile::tempdir().unwrap();
