@@ -199,7 +199,8 @@ export function saveScenario(
   expected: number,
   name: string,
   input: string | { selection: ScenarioSelection; snapshot: ScenarioSnapshot },
-  current: (targets: string[], scene: Scenario) => boolean
+  current: (targets: string[], scene: Scenario) => boolean,
+  beforeSave?: (scene: Scenario, copy: boolean)=>Promise<void>
 ) {
   return guarded(async () => {
     ensure(context.mode !== 'suggest' && context.source === 'scene', 'denied')
@@ -226,6 +227,7 @@ export function saveScenario(
     const targets = ['scenes', ...scenarioTargets(scene).slice(1), ...(source ? [source.id] : [])]
     unwrap(checkScope(context.scope, copy ? 'scene.copy' : 'scene.save', targets))
     ensure(current(targets, scene), 'denied')
+    if(beforeSave){await beforeSave(scene,copy);ensure(current(targets, scene),'denied')}
     await store.write(
       { ...state, revision: expected + 1, scenarios: [...state.scenarios, scene] },
       expected

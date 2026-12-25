@@ -29,7 +29,6 @@ import { equal } from '../plans/layout'
 import { readPreferencePolicy } from '../preferences'
 import { checkOriginal, rememberGuard, protectedTopic } from './impacts'
 import { connectLaunchpadPreview } from '../preview/client'
-import { matches } from '../preview/protocol'
 import type { PiControl, PiBinding } from '../piRuntime'
 import { gridKeys, type SettingsSnapshot } from '../settings'
 import { createWebHost, createWebSettings, type Category } from '../web'
@@ -60,6 +59,7 @@ import {
   createWorkspace,
   type Workspace,
   prepareProduct,
+  previewHost,
   wantsBackup,
   pinBackup,
   groupingDefault,
@@ -266,44 +266,7 @@ export function createConversation() {
     })
   }
   async function connect(ws: Workspace, scope: number) {
-    const connection = await connectLaunchpadPreview({
-      plans:
-        state.selection.product === 'scenes'
-          ? {
-              ...ws.plans,
-              edit: async () => refuse('denied'),
-              revise: async () => refuse('denied'),
-            }
-          : ws.plans,
-      image: desktop?.image,
-      snapshot: () => {
-        ensure(settings)
-        return settings
-      },
-      onPlan: next => {
-        if (epoch !== scope) return
-        update({ review: undefined, manual: next.revision })
-        void ws.load(next, true).catch(error)
-      },
-      onDismiss: () => {
-        if (epoch === scope) update({ shown: false, review: undefined })
-      },
-      onApply: ref => {
-        if (epoch !== scope || !state.plan || !matches(state.plan, ref)) return
-        if (state.active || state.pending) {
-          void client?.show(ref).catch(error)
-          return
-        }
-        update({ review: 'submit' })
-      },
-      onError: e => {
-        if (epoch === scope) {
-          update({ shown: false })
-          error(e)
-          void client?.clear().catch(() => {})
-        }
-      },
-    })
+    const connection = await connectLaunchpadPreview(previewHost(ws,{image:desktop?.image,snapshot(){ensure(settings);return settings}},()=>epoch===scope,()=>state,()=>client,update,error))
     if (epoch !== scope) {
       await connection.dispose()
       throw new PlanError('cancelled')
@@ -353,10 +316,11 @@ export function createConversation() {
               ...gridKeys,
             ]),
           ]
+    const backupRequired=!!selection.backup||wantsBackup(instruction)||!!(restore&&findRecord(await desktopJournal.read(),restore).backupRequired)
     const version = {
       baseline:
         restore?.context.baseline ??
-        `${policy.revision}:${selection.backup || wantsBackup(instruction) ? 'zip:' : ''}${crypto.randomUUID()}`,
+        `${policy.revision}:${backupRequired ? 'zip:' : ''}${crypto.randomUUID()}`,
       revision: 1,
     }
     const { inventory, projection } = await taskInventory(choice, mode, live)
@@ -461,6 +425,7 @@ export function createConversation() {
       return bridge.measure(draft, ref)
     }
     const ws: Workspace = createWorkspace({
+      backupRequired,
       pipeline: setup?.read
         ? versionPipeline(setup.read, measure, !!selection.replaceDock, policy)
         : undefined,
@@ -543,7 +508,7 @@ export function createConversation() {
           await (client ?? (await connect(ws, scope))).show(ref)
         },
         clearPreview: async () => {
-          await client?.clear()
+          if(epoch===scope)await client?.clear()
         },
         notify: () => {
           if (valid()) update({})
@@ -637,7 +602,7 @@ export function createConversation() {
     update({ active: true, error: undefined, noChange: false, progress: undefined })
     try {
       if (workspace) {
-        if (state.plan && wantsBackup(instruction)) await pinBackup(state.plan)
+        if (state.plan && wantsBackup(instruction)) {workspace.lockBackup();await pinBackup(state.plan)}
         await client?.clear()
         ensure(await verify(), 'conflict')
         update({ shown: false })
@@ -741,6 +706,7 @@ export function createConversation() {
       )
     )
       return update({ error: 'wallpaperExpired' })
+    if(direction==='submit'&&requiresBackup())await pinBackup(plan)
     const result = await approve({
       resources: state.product?.search ?? state.services?.ports(plan),
       plan,
@@ -816,7 +782,10 @@ export function createConversation() {
     await prepare(state.selection, session, ctx.taskId, latest)
     await show()
   }
+  function requiresBackup(){return !!state.selection.backup||!!workspace?.requiresBackup()}
   return {
+    requiresBackup,
+    independentBlocked:()=>state.selection.suggest||requiresBackup(),
     subscribe(fn: () => void) {
       listeners.add(fn)
       return () => {
@@ -898,6 +867,8 @@ export function createConversation() {
     steer(text: string, excludeIds: string[] = []) {
       memory.clear()
       if (wantsBackup(text)) {
+        workspace?.lockBackup()
+        if(state.plan)void pinBackup(state.plan).catch(error)
         const choice = state.selection.choice
         choose(choice, { backup: true })
         update({ error: 'confirmation-required' })
@@ -920,7 +891,7 @@ export function createConversation() {
       ensure(panel?.task.live() && panel, 'cancelled')
       await client?.clear()
       update({ shown: false })
-      const guard = () => rememberGuard(panel, name, category, verify)
+      const guard = () => {ensure(!requiresBackup(),'confirmation-required');return rememberGuard(panel, name, category, verify)}
       await guard()
       unwrap(await webSettings.remember(name, category.name, panel.task.user, guard))
     },

@@ -166,7 +166,7 @@ export async function attachProduct(input: ProductInput) {
         caps.flatMap(c => [...c.objectTypes]),
         caps.map(c => c.id)
       )
-      models = modelDesk(registry, authority, request, show, english)
+      models = modelDesk(registry, authority, request, show, english,ws.requiresBackup)
       off.push(models.dispose)
     }
     if (kind === 'backup') {
@@ -176,7 +176,7 @@ export async function attachProduct(input: ProductInput) {
       show({ backup: await flow.status() })
     }
     if (kind === 'skills') {
-      store = createSkillStore()
+      store = createSkillStore(undefined,undefined,()=>live()&&!ws.requiresBackup()&&context.mode==='collaborate')
       const rows = unwrap(store.list())
       grant(
         rows.map(s => s.id),
@@ -202,7 +202,6 @@ export async function attachProduct(input: ProductInput) {
     if (kind === 'scenes') {
       scenes = await createScenes(
         { ...input, signal, valid: live },
-        grant,
         intent => show({ intent, scenePreview: undefined }),
         scenePreview => show({ scenePreview, intent: undefined })
       )

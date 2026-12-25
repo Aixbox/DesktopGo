@@ -11,13 +11,13 @@ import { initializeGroupLayout } from '../groups/baseline'
 import type { ActionDiff, LayoutPipeline, PlanCoordinator } from '../plans/index'
 import { ensure, guarded, unwrap } from '../plans/journal'
 import { equal } from '../plans/layout'
+import {settingImpact,searchImpact} from '../preferences/settingImpacts'
 import { protectScope, type PreferenceImpact, type PreferenceTopic } from '../preferences/index'
 import { keys, parseDiff, pick, preferenceDiff } from '../product/search/options'
 import { layoutTargets } from '../resources/library/model'
 import { planSettings, type SettingChange } from '../settings/plan'
 import { layoutImpacts, normalizedWidget } from './layoutImpacts'
 import {
-  appearanceKeys,
   readScenarios,
   scenarioTargets,
   type Rules,
@@ -56,27 +56,14 @@ export function scenarioImpacts(
   d: PlanDiff,
   layout?: Pick<LayoutDraft, 'mode' | 'original' | 'draft'>
 ): PreferenceImpact[] {
-  if (d.kind === 'setting') {
-    const topics: PreferenceTopic[] = ['settings']
-    if (appearanceKeys.some(k => k === d.key)) topics.push('theme')
-    if (d.key.startsWith('icon') || d.key === 'titleLineCount') topics.push('icons')
-    if (d.key === 'dockEnabled') topics.push('dock')
-    if (['launchpadGridViewMode', 'dockEnabled', 'drawerModeEnabled'].includes(d.key))
-      topics.push('layout')
-    return [{ id: d.key, topics }]
-  }
+  if (d.kind === 'setting') return [settingImpact(d.key)]
   if (d.capabilityId === 'scene.layout') {
     ensure(layout, 'missing')
     return layoutImpacts(d, layout)
   }
-  ensure(d.capabilityId === 'search.save' || d.capabilityId === 'scene.rules', 'invalid')
-  return d.targetIds.map(id => ({
-    id,
-    topics:
-      d.capabilityId === 'search.save'
-        ? ['search']
-        : [id.slice('scene.rule.'.length) as PreferenceTopic],
-  }))
+  if(d.capabilityId==='search.save')return d.targetIds.map(id=>searchImpact(id,'search.save'))
+  ensure(d.capabilityId === 'scene.rules', 'invalid')
+  return d.targetIds.map(id => ({id,topics:[id.slice('scene.rule.'.length) as PreferenceTopic]}))
 }
 const ruleIds = (rules: Rules) => Object.keys(rules).map(t => `scene.rule.${t}`)
 export function ruleDiff(current: Rules, selected: Rules, revision: number): ActionDiff | null {

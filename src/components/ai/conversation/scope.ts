@@ -259,7 +259,7 @@ export function resolveScope(
     })
   )
   const context: OperationContext = {
-    source: 'source' in choice ? choice.source : 'chat',
+    source: selection.product==='scenes'&&choice.kind==='settings'?'scene':'source' in choice ? choice.source : 'chat',
     mode: suggest ? 'suggest' : 'collaborate',
     taskId,
     sessionId,

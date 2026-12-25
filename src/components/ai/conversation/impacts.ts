@@ -1,6 +1,6 @@
 import type { WebPanel } from './controller'
 import { checkScope } from '../contracts/index'
-import type { ChangePlan, PersistedLayout, SettingKey } from '../contracts/index'
+import type { ChangePlan, PersistedLayout } from '../contracts/index'
 import type { PlanRecord } from '../plans/journal'
 import { ensure } from '../plans/journal'
 import { readLayoutStrict } from '../../icon-grid/services/layoutStore'
@@ -11,7 +11,8 @@ import {
   type PreferencePolicy,
   checkPreferenceWrite,
 } from '../preferences/index'
-import { describeSetting } from '../settings/index'
+import {settingImpact,searchImpact} from '../preferences/settingImpacts'
+export {settingImpact} from '../preferences/settingImpacts'
 import { desktopEntries } from '../resources/entries/service'
 import { entryKinds, entryInfo } from '../resources/entries/catalog'
 import { actions as libraryActions } from '../resources/library/model'
@@ -19,18 +20,6 @@ import { pinnedIds } from './inventory'
 
 export const protectedTopic = (policy: PreferencePolicy, topic: PreferenceTopic) =>
   policy.entries.some(r => !r.paused && r.choice === 'protect' && r.topic === topic)
-export function settingImpact(key: SettingKey): PreferenceImpact {
-  const { category } = describeSetting(key)
-  const topics: PreferenceTopic[] = ['settings']
-  if (category === 'theme' || category === 'wallpaper') topics.push('theme')
-  if (category === 'icons' || key === 'iconManagerViewMode' || key === 'showHiddenIconsEntry')
-    topics.push('icons')
-  if (category === 'grid') topics.push('layout')
-  if (key === 'dockEnabled') topics.push('dock')
-  if (key === 'launchpadGridViewMode') topics.push('sidebar')
-  if (key === 'searchShortcut' || key === 'fileDialogSearchEnabled') topics.push('search')
-  return { id: key, topics }
-}
 export function layoutIndex(layout: PersistedLayout | null) {
   const index = new Map<string, Set<PreferenceTopic>>()
   function add(id: string, ...topics: PreferenceTopic[]) {
@@ -92,7 +81,7 @@ export async function planImpacts(plan: ChangePlan, row: PlanRecord) {
     let topic: PreferenceTopic
     if (op === 'search.save' || op === 'search.open') {
       for (const id of d.targetIds)
-        impacts.push({ id, topics: op === 'search.save' ? ['settings', 'search'] : ['search'] })
+        impacts.push(searchImpact(id,op))
       continue
     }
     if (op === 'resources.categories.edit') topic = 'categories'

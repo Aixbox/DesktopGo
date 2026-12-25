@@ -45,6 +45,7 @@ import { registerScopedLayout, explicitFolder } from './scopedLayout'
 
 export type WorkspaceOptions = {
   context: OperationContext
+  backupRequired?:boolean
   classification?: GroupSnapshot['classification']
   destinationId?: string
   authority: Authority
@@ -90,10 +91,13 @@ export function createWorkspace(options: WorkspaceOptions) {
   const host = createPiHost(authority)
   let product: ProductHook | undefined
   let preference: string | undefined
+  let backupRequired=!!options.backupRequired
+  const requiresBackup=()=>backupRequired
   const plans = createPlanCoordinator(
     { authority, resolve: async () => refuse('confirmation-required') },
     {
       storage: options.storage,
+      requiresBackup,
       pipeline: options.pipeline ?? {
         measure,
         async build(input) {
@@ -514,6 +518,8 @@ export function createWorkspace(options: WorkspaceOptions) {
   }
   return {
     plans,
+    requiresBackup,
+    lockBackup(){backupRequired=true},
     registry,
     load,
     stage,
@@ -536,6 +542,7 @@ export function createWorkspace(options: WorkspaceOptions) {
     measure,
   }
 }
+export {previewHost} from './previewHost'
 export { wantsBackup, pinBackup } from '../product/backup/gate'
 export async function prepareProduct(input: import('../product/task').ProductInput) {
   const { attachProduct } = await import('../product/task')

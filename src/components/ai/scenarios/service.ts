@@ -57,6 +57,7 @@ export interface ScenarioHost {
   authority: Authority
   effects: EffectsPort
   consumeBackup?: PlanHost['consumeBackup']
+  requiresBackup?:()=>boolean
   search: { resolve: PlanHost['resolve']; actions: ActionExecutor }
   read: ScenarioReader
   measure: LayoutPipeline['measure']
@@ -67,6 +68,7 @@ export interface ScenarioHost {
     row?: PlanRecord
   ): boolean
   policy(): Promise<PreferencePolicy>
+  beforeSave?: Parameters<typeof saveScenario>[6]
   store?: ScenarioStore
   storage?: JournalStorage
 }
@@ -154,7 +156,7 @@ export function createScenarioService(host: ScenarioHost) {
   const pipeline = scenarioPipeline(host.read, store, host.measure)
   const drafts = createPlanCoordinator(
     { authority: host.authority, resolve: async () => refuse('denied') },
-    { storage, pipeline }
+    { storage, pipeline,requiresBackup:host.requiresBackup }
   )
   function granted(
     context: OperationContext,
@@ -209,7 +211,7 @@ export function createScenarioService(host: ScenarioHost) {
       (targetIds, scene) => {
         const id = typeof selection === 'string' ? 'scene.copy' : 'scene.save'
         return granted(context, targetIds, id, { id: scene.id, revision })
-      }
+      },host.beforeSave
     )
   }
   // A new bridge per call prevents an earlier approval from becoming authority for another operation.

@@ -36,6 +36,8 @@ type Props = {
   showLayout?: (plan: PlanRef) => void
   proposal?: { name: string; copy?: string }
   initialPreview?: ScenarioPreview
+  reviewRequest?:PlanRef
+  captureDisabled?:boolean
   onChanged?: () => void
 }
 const toggle = <T,>(values: T[], key: T) =>
@@ -56,6 +58,8 @@ function Manager({
   showLayout,
   proposal,
   initialPreview,
+  reviewRequest,
+  captureDisabled,
   onChanged,
 }: Props) {
   const lang = getCurrentLanguage(),
@@ -105,6 +109,9 @@ function Manager({
     }
   }, [service, reload, t, context.callerId])
   const plan = view?.plan
+  const reviewNotice=useRef<HTMLParagraphElement>(null)
+  const returned=!!plan&&reviewRequest?.planId===plan.planId&&reviewRequest.revision===plan.revision
+  useEffect(()=>{if(returned)reviewNotice.current?.focus()},[returned,reviewRequest])
   useEffect(
     () => () => {
       if (plan?.state === 'preview') void service.cancel(plan)
@@ -145,7 +152,7 @@ function Manager({
     right = scenes.find(x => x.id === other)
   const save = (copy: boolean) =>
     run(async () => {
-      if (!state) return
+      if (!state||captureDisabled) return
       const result = await service.save(
         context,
         state.revision,
@@ -366,7 +373,7 @@ function Manager({
               size="sm"
               disabled={
                 !name.trim() ||
-                !(layout || settings.length || search.length || Object.keys(rules).length)
+                captureDisabled||!(layout || settings.length || search.length || Object.keys(rules).length)
               }
               onClick={() => save(false)}
             >
@@ -375,7 +382,7 @@ function Manager({
             <Button
               size="sm"
               variant="outline"
-              disabled={!left || !name.trim()}
+              disabled={captureDisabled||!left || !name.trim()}
               onClick={() => save(true)}
             >
               {t.copy}
@@ -410,6 +417,7 @@ function Manager({
               {t[code]} · {label(key)}
             </p>
           ))}
+          {returned&&pending&&<p tabIndex={-1} ref={reviewNotice} role="status">{lang==='zh'?'已退出启动台预览，尚未应用。请在此确认或取消。':'Launchpad preview closed. Nothing applied. Confirm or cancel here.'}</p>}
           {view.blocked ? t.blocked : !plan ? t.empty : pending ? t.review : null}
           {plan?.diffs.map(d => {
             const outcome = plan.outcomes.find(o => o.diffId === d.id)

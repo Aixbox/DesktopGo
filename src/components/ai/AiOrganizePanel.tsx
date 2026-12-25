@@ -692,6 +692,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
       setPhase('applying')
       try {
         const previewId = await pending
+        if(conversation.independentBlocked())throw new Error(english?'Read-only or backup required. Legacy layouts cannot be applied.':'仅建议或需要先备份，无法应用旧版布局。')
         if (!version) throw new Error(translate('该方案没有布局版本，请重新生成。'))
         const { groups: aiGroups, layout } = await invoke<{
           groups: typeof draft.groups
@@ -942,6 +943,7 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                   provider={aiConfig?.provider}
                 />
                 <AiOrganizeComposer
+                  conversation={conversation}
                   phase={phase}
                   sessionsLoaded={sessionsLoaded && !selecting}
                   composerRef={composerRef}

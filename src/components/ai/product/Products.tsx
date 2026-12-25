@@ -88,6 +88,7 @@ export function Products({ c, en, disabled }: Props) {
           {en ? 'Require full backup before applying' : '应用前必须完整备份'}
         </label>
       </fieldset>
+      {c.requiresBackup()&&<p role="status">{en?'Full ZIP backup required for each plan. Actions without a backup gate are blocked: model changes, installation, saving scenes, skills or preferences, remembering categories, automation writes and legacy plans. Stop or revoke remains available.':'每次应用方案须先完成完整 ZIP 备份。模型切换、安装、保存场景、技能或偏好、记住分类、自动化写入和旧方案不支持此流程，已禁止；仍可停止或撤权。'}</p>}
       {product && (
         <div className="space-y-2 rounded-lg border border-border p-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -151,7 +152,8 @@ function ProductCard({ p, c, en, disabled }: Props & { p: ProductTask }) {
   const run = (job: () => Promise<unknown>) => void c.safely(job)
   const call = (id: string, args?: unknown) => run(() => p.call(id, args))
   const readonly = s.selection.suggest,
-    blocked = disabled || readonly || !!s.plan
+    blocked = disabled || readonly || !!s.plan,
+    backup=c.requiresBackup()
   const input = (
     <input
       className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1"
@@ -172,7 +174,7 @@ function ProductCard({ p, c, en, disabled }: Props & { p: ProductTask }) {
     })
   return (
     <>
-      {v.notice && (
+      {v.notice && v.notice!=='backup-required' && (
         <p role="status">
           {v.notice === 'unchanged'
             ? en
@@ -288,7 +290,7 @@ function ProductCard({ p, c, en, disabled }: Props & { p: ProductTask }) {
           language={language}
           update={v.update}
           models={v.models}
-          busy={disabled || readonly}
+          busy={disabled || readonly||backup}
           outcome={v.outcome}
           onPage={offset => call('product.models', { offset })}
           onCheck={() => run(models.check)}
@@ -298,14 +300,15 @@ function ProductCard({ p, c, en, disabled }: Props & { p: ProductTask }) {
         />
       )}
       {p.kind === 'preferences' && (
-        <PreferenceEditor busy={blocked} proposal={v.proposal} onChanged={() => c.release()} />
+        <PreferenceEditor busy={blocked||backup} proposal={v.proposal} onChanged={() => c.release()} />
       )}
-      {p.kind === 'automation' && <AutomationManager busy={blocked} />}
+      {p.kind === 'automation' && <AutomationManager busy={blocked||backup} />}
       {p.store && (
         <fieldset disabled={blocked}>
           <SkillManager
             language={language}
             store={p.store}
+            readOnly={backup}
             onPreview={ref =>
               run(async () => {
                 if (!isLayout(s.selection.choice)) throw Error('selection')
@@ -332,6 +335,8 @@ function ProductCard({ p, c, en, disabled }: Props & { p: ProductTask }) {
             approve={scenes.approve}
             proposal={v.intent}
             initialPreview={v.scenePreview}
+            reviewRequest={scenes.requested}
+            captureDisabled={backup}
             showLayout={ref => run(() => scenes.showLayout(ref))}
             onChanged={() =>
               run(async () => {

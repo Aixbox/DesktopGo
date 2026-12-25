@@ -4,6 +4,7 @@ import { build } from 'vite'
 import { mockIPC, clearMocks, mockWindows } from '@tauri-apps/api/mocks'
 import { mountBackupGate } from './backup/gate.ts'
 import { DEFAULT_BUILTIN_WALLPAPER_IMAGE } from '../../../lib/builtinWallpapers.ts'
+import { reviewFlow } from './reviewFlow.js'
 import { settingDefaults } from '../settings/index.ts'
 import { listenInventory } from '../conversation/inventory.ts'
 import { listenAssistantConsumers } from '../conversation/consumers.ts'
@@ -196,6 +197,7 @@ function setup(t, product) {
         state.writes.push(args.changes)
         for (const { key, value } of args.changes) db.set('search.' + key, JSON.stringify(value))
         return
+      case 'plugin:window|set_focus':return
       case 'plugin:event|listen':
         listeners.set(args.event, args.handler)
         return args.handler
@@ -273,7 +275,7 @@ function setup(t, product) {
     c.release()
     clearMocks()
   })
-  return { c, state, calls, db, events, saved }
+  return { c, state, calls, db, events, saved,icons, send:({event,payload},action)=>window.__TAURI_INTERNALS__.runCallback(listeners.get(event),{event,payload:{...payload,action}}) }
 }
 const start = async (c, text) =>
   c.begin('s', crypto.randomUUID(), new AbortController(), c.get().selection, text)
@@ -336,6 +338,7 @@ test('HELP-01 user question reaches W01 diagnosis, bundled citations and local s
   assert.ok(c.get().product.state.diagnosis.evidence.citations.length)
   assert.deepEqual(state.writes, [])
 })
+reviewFlow(setup)
 test('APP-01 Pi temporary results remain local; duplicate requires specific row, isolated approval and native acceptance', async t => {
   const { c, state } = setup(t, 'search')
   const sent = await ask(c, '仅查应用和文件夹', 'search.local', {

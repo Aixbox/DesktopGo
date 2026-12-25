@@ -161,7 +161,7 @@ export function attachResources(
         })
         if (outcome.ok && active()) {
           version = await visibleVersion()
-          baseline = `${ctx.baseline.split(':')[0]}:${crypto.randomUUID()}:${version}`
+          baseline = `${ctx.baseline.split(':')[0]}:${ws.requiresBackup()?'zip:':''}${crypto.randomUUID()}:${version}`
           await ws.load(null)
           panel.context = { ...ws.context(), baseline }
           panel.version = version

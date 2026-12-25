@@ -1,3 +1,7 @@
+import {sceneBaseline} from './sceneBaseline'
+import {getCurrentWindow} from '@tauri-apps/api/window'
+import {matches} from '../preview/protocol'
+import type {PlanRef} from '../contracts/index'
 import { emitTo } from '@tauri-apps/api/event'
 import { LAUNCHPAD_LAYOUT_RESET_EVENT } from '../../icon-grid/services/layoutStore'
 import { preferenceTopics } from '../agentMemory'
@@ -11,7 +15,7 @@ import {
 } from '../contracts/index'
 import { requestInventory, projectedInventory } from '../conversation/inventory'
 import { readPreferencePolicy } from '../preferences/index'
-import { ensure, unwrap } from '../plans/journal'
+import { ensure, unwrap,guarded } from '../plans/journal'
 import { equal } from '../plans/layout'
 import { layoutTargets, loadLibrarySnapshot } from '../resources/library/model'
 import {
@@ -29,14 +33,13 @@ import type { ProductInput } from './task'
 
 export async function createScenes(
   input: ProductInput,
-  grant: (ids: string[], ops: string[]) => void,
   proposal: (p: { name: string; copy?: string }) => void,
   present: (view: import('../scenarios/preview').ScenarioPreview) => void
 ) {
-  const { ws, host, settings, valid, policy, verify, english } = input
+  const { ws, host, settings, valid, policy, english } = input
   const context = ws.context()
-  context.source = 'scene'
-  context.scope = { operations: ['assistant.ask'], allowedIds: [], protectedIds: [] }
+  const issued=structuredClone(context)
+  ensure(context.source==='scene','denied')
   const hidden = settings.effective?.showHiddenIconsEntry
   ensure(typeof hidden === 'boolean', 'unavailable')
   const project = () => requestInventory({ hidden, ids: [], excluded: [] })
@@ -62,7 +65,13 @@ export async function createScenes(
     ...preferenceKeys.map(k => `search.${k}`),
     ...preferenceTopics.map(k => `scene.rule.${k}`),
   ]
-  grant(ids, [
+  // Issue once, only for a fresh local scene task. Do not re-grant protected
+  // settings, rebind a narrowed context, or expose the general settings tools.
+  ensure(valid()&&equal(issued,ws.context()),'cancelled')
+  const {protectedIds,allowedIds,operations}=issued.scope
+  const settingKeys=new Set<string>([...scenarioKeys,'launchpadGridViewMode'])
+  context.scope={protectedIds,allowedIds:[...new Set(ids)].filter(id=>!protectedIds.includes(id)&&(!settingKeys.has(id)||allowedIds.includes(id))),operations:[
+    ...(operations.includes('assistant.ask')?['assistant.ask']:[]),
     'scene.list',
     'scene.compare',
     'scene.save',
@@ -72,8 +81,8 @@ export async function createScenes(
     'scene.rules',
     'layout.crossMode',
     'search.save',
-    'settings.apply',
-  ])
+    ...(operations.includes('settings.apply')?['settings.apply']:[]),
+  ]}
   const baseline = structuredClone(context)
   const live = () => valid() && equal(ws.context(), baseline)
   let ticket:
@@ -116,7 +125,12 @@ export async function createScenes(
     show: () => {},
   })
   let backupCall: string | undefined
-  const service = createScenarioService({
+  const catalogCurrent=async()=> (await project()).identity===projection.identity
+  const fresh=sceneBaseline(input,state,libraries,profile,catalogCurrent,live)
+  const reviewed=new Map<string,typeof state.scenarios[number]>()
+  const base = createScenarioService({
+    requiresBackup:ws.requiresBackup,
+    beforeSave:async(scene,copy)=>{ensure(!ws.requiresBackup(),'confirmation-required');await fresh(scene,copy);ensure(!ws.requiresBackup(),'confirmation-required')},
     authority,
     consumeBackup(plan, request) {
       if (
@@ -143,7 +157,7 @@ export async function createScenes(
         live() &&
           equal(latest, policy) &&
           equal(state.scenarios, currentScenes.scenarios) &&
-          (await project()).identity === projection.identity &&
+          (!ticket?.plan.diffs.some(d=>d.kind==='action'&&d.capabilityId==='scene.layout')||await catalogCurrent()) &&
           live(),
         'conflict'
       )
@@ -160,6 +174,31 @@ export async function createScenes(
           }
         : null,
   })
+  let shown:PlanRef|undefined, requested:PlanRef|undefined
+  const dismiss=(ref:PlanRef)=>{
+    if(shown&&matches(shown,ref))shown=undefined
+    if(requested&&matches(requested,ref))requested=undefined
+  }
+  async function exit(ref:PlanRef){
+    if(shown&&matches(shown,ref)){dismiss(ref);await input.clearPreview()}
+  }
+  const service={...base,
+    async cancel(ref:PlanRef){
+      await exit(ref).catch(()=>{})
+      dismiss(ref)
+      reviewed.delete(ref.planId)
+      return base.cancel(ref)
+    },
+    preview:(ctx:typeof context,id:string)=>guarded<import('../scenarios/preview').ScenarioPreview>(async()=>{
+      ensure(equal(ctx,baseline),'denied')
+      const scene=state.scenarios.find(s=>s.id===id)
+      ensure(scene,'missing')
+      await fresh(scene)
+      const result=await base.preview(ctx,id)
+      if(result.ok&&result.value.plan)reviewed.set(result.value.plan.planId,scene)
+      return result
+    }),
+  }
   const remove = registerScenarioCapabilities(
     ws.registry,
     service,
@@ -178,7 +217,7 @@ export async function createScenes(
   async function approve(plan: ChangePlan, direction: 'submit' | 'undo', stop: AbortSignal) {
     const signal = AbortSignal.any([input.signal, stop])
     const current = () => live() && !signal.aborted && context.mode === 'collaborate'
-    await input.clearPreview()
+    await exit(plan)
     if (
       !current() ||
       plan.context.source !== 'scene' ||
@@ -203,21 +242,20 @@ export async function createScenes(
         return null
     }
     if (!current() || !equal(unwrap(await service.get(plan)), plan)) return null
-    if (
-      direction === 'submit' &&
-      (!(await verify()) || (await readScenarios()).revision !== state.revision)
-    )
-      return null
+    const scene=reviewed.get(plan.planId)
+    if(direction==='submit'){
+      ensure(scene,'missing')
+      await fresh(scene)
+    }
     if (!current()) return null
     const callId = crypto.randomUUID()
-    if (direction === 'submit' && plan.context.baseline.split(':')[1] === 'zip') {
+    if (direction === 'submit' && ws.requiresBackup()) {
       if (
         !(await requestBackup(plan, signal)) ||
-        !current() ||
-        !(await verify()) ||
-        (await readScenarios()).revision !== state.revision
+        !current() || !scene
       )
         return null
+      await fresh(scene)
       backupCall = callId
     }
     ticket = { plan, direction, callId, used: new Set(), until: Date.now() + 60000 }
@@ -228,9 +266,24 @@ export async function createScenes(
     context,
     service,
     approve,
-    showLayout: input.showScene,
+    dismiss,
+    get requested(){return requested},
+    async showLayout(ref:PlanRef){
+      ensure(live()&&reviewed.has(ref.planId),'expired')
+      if(shown)await exit(shown)
+      shown={planId:ref.planId,revision:ref.revision};requested=undefined
+      try{await input.showScene(ref)}catch(e){await exit(ref);throw e}
+    },
+    async requestReview(ref:PlanRef){
+      if(!shown||!matches(shown,ref))return
+      await exit(ref)
+      if(!live()||!reviewed.has(ref.planId)||unwrap(await service.get(ref)).state!=='preview'||!live())return
+      requested={...ref};input.notify()
+      await getCurrentWindow().setFocus()
+    },
     changed: () => emitTo('main', LAUNCHPAD_LAYOUT_RESET_EVENT, { placeNewIcons: false }),
     dispose() {
+      if(shown)void exit(shown).catch(()=>{})
       ticket = undefined
       remove()
       search.dispose()
