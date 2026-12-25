@@ -18,7 +18,9 @@ import {
   keys,
   parseDiff,
   pick,
-  preferenceDiff,
+  publicDiff,
+  toInternal,
+  toPublic,
   preferenceKeys,
   preferenceSchema,
   querySchema,
@@ -164,7 +166,7 @@ export function registerSearchCapabilities(
       const profile = await service.preferences()
       if (!valid(request, searchCapabilities.read, readTargets, args)) return refuse('denied')
       return success({
-        saved: pick(profile.settings),
+        saved: toPublic(pick(profile.settings)),
         filters: SEARCH_FILTERS.map(f => f.value),
         sorts: SEARCH_SORT_OPTIONS.map(s => s.value),
         migrationPending: profile.migrationPending,
@@ -206,16 +208,21 @@ export function registerSearchCapabilities(
   const plan = registry.register({
     ...searchCapabilities.plan,
     parameters: preferenceSchema,
-    resolve: args => (keys(args).length ? success(settingIds(args)) : refuse('invalid')),
+    resolve: args => {
+      const targets = settingIds(toInternal(args))
+      return targets.length ? success(targets) : refuse('invalid')
+    },
     async execute(args, request) {
       const { settings, migrationPending } = await service.preferences()
-      if (!valid(request, searchCapabilities.plan, settingIds(args), args)) return refuse('denied')
-      const changed = keys(args).filter(key => settings[key] !== args[key])
+      const internal = toInternal(args)
+      if (!valid(request, searchCapabilities.plan, settingIds(internal), args))
+        return refuse('denied')
+      const changed = keys(internal).filter(key => settings[key] !== internal[key])
       if (migrationPending && changed.some(k => k === 'maxResultsPerPage' || k === 'sortBy'))
         return refuse('unavailable')
       return success({
         changes: changed.length
-          ? [preferenceDiff(pick(settings, changed), pick({ ...settings, ...args }, changed))]
+          ? [publicDiff(pick(settings, changed), pick({ ...settings, ...internal }, changed))]
           : [],
         rememberedFilterOverridesDefault: args.rememberLastFilter ?? settings.rememberLastFilter,
       })

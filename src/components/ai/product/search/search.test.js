@@ -3,7 +3,16 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { createPlanCoordinator } from '../../plans/index.ts'
-import { createCapabilityRegistry, success, refuse } from '../../contracts/index.ts'
+import { success, refuse } from '../../contracts/index.ts'
+import { createPiHost } from '../../piRuntime.ts'
+import { executePiAgent } from '../../piAgent.ts'
+import { publicValue } from '../../runtime/privacy.ts'
+import {
+  createModels,
+  fauxProvider,
+  fauxAssistantMessage,
+  fauxToolCall,
+} from '@earendil-works/pi-ai'
 import { F1 } from '../../contracts/tests/fixtures.ts'
 
 registerHooks({
@@ -15,7 +24,7 @@ registerHooks({
 })
 const { registerSearchCapabilities, searchCapabilities } = await import('./register.ts')
 const { DEFAULT_SEARCH_SETTINGS } = await import('../../../../lib/search/settings.ts')
-const { preferenceKeys } = await import('./options.ts')
+const { preferenceKeys, toSearchPlan } = await import('./options.ts')
 const local = 'search.local'
 const request = {
   keyword: 'Editor',
@@ -69,7 +78,8 @@ function setup(t, native = false) {
         : refuse('denied'),
     consume: () => (state.approve ? success(null) : refuse('denied')),
   }
-  const registry = createCapabilityRegistry(authority)
+  const pi = createPiHost(authority)
+  const { registry } = pi
   const service = {
     preferences: async () => ({
       settings: structuredClone(settings),
@@ -78,7 +88,7 @@ function setup(t, native = false) {
     }),
     async page(query, approval) {
       state.queries.push(query)
-      if (state.offline) throw new Error('C:\\private')
+      if (state.offline) throw new Error('C:\\private native-approval challenge')
       return {
         version: state.version,
         identities: state.items.map(h => h.path),
@@ -149,6 +159,7 @@ function setup(t, native = false) {
   return Object.assign(state, {
     context,
     run,
+    pi,
     module,
     plans,
     choose,
@@ -157,6 +168,97 @@ function setup(t, native = false) {
     confirm: p => plans.confirm(p, r, p.confirmations),
   })
 }
+
+async function runPi(s, calls) {
+  const provider = fauxProvider()
+  const models = createModels()
+  models.setProvider(provider.provider)
+  provider.setResponses([
+    ...calls.map(([name, args]) =>
+      fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' })
+    ),
+    fauxAssistantMessage('done'),
+  ])
+  const sent = [],
+    events = []
+  await executePiAgent({
+    runtime: s.pi.bind(s.context),
+    requestId: 'search-test',
+    sessionId: 'search-test',
+    taskType: 'chat',
+    config: { model: 'demo', reasoningEffort: 'none', apiKey: 'fixture-only' },
+    model: { ...provider.getModel(), contextWindow: 8192 },
+    signal: s.controller.signal,
+    messages: [{ role: 'user', content: '本地搜索偏好' }],
+    emit: e => events.push(e),
+    onEvent: e => events.push(e),
+    onUsage: e => events.push(e),
+    streamFn(model, context, options) {
+      sent.push(structuredClone(context.messages))
+      return models.streamSimple(model, context, options)
+    },
+  })
+  const results = sent.at(-1).filter(m => m.role === 'toolResult')
+  const leaks = JSON.stringify({ sent, events }).match(
+    /.{0,45}(matchPath|C:\\|Editor\.exe|native-approval|challenge|nonce|identities).{0,45}/gi
+  )
+  assert.equal(leaks, null)
+  return results
+}
+
+test('APP-01 W01 discovery, read, query and plan use only public aliases without changing native fields', async t => {
+  const s = setup(t)
+  const results = await runPi(s, [
+    ['discover_tools', { query: 'search.' }],
+    ['cap_1', {}],
+    ['cap_2', { ...request, includeFoldersInMatch: true }],
+    ['cap_3', { includeFoldersInMatch: true }],
+  ])
+  assert.equal(results.length, 4)
+  for (const result of results) assert.ok(!result.isError, JSON.stringify(result))
+  const [discovery, read, query, plan] = results.map(r => JSON.parse(r.content[0].text))
+  assert.deepEqual(
+    discovery.items.map(d => d.id),
+    ['search.preferences', 'search.local', 'search.plan']
+  )
+  assert.equal(read.value.saved.includeFoldersInMatch, false)
+  assert.equal(query.value.count, 3)
+  assert.equal(s.queries[0].matchPath, true)
+  assert.deepEqual(JSON.parse(plan.value.changes[0].after), { includeFoldersInMatch: true })
+  assert.deepEqual(toSearchPlan(plan.value).value.changes[0].targetIds, ['search.matchPath'])
+  assert.deepEqual([s.opened, s.votes, s.writes], [[], [], []])
+  assert.equal(publicValue({ matchPath: true }, []), false)
+  assert.equal((await s.run('search.plan', { matchPath: true })).reason, 'invalid')
+  assert.equal((await s.run(local, { ...request, matchPath: true })).reason, 'invalid')
+})
+
+test('APP-01 alias false overrides the saved flag but does not bypass canonical scope or draft checks', async t => {
+  const s = setup(t)
+  s.settings.matchPath = true
+  const args = { includeFoldersInMatch: false }
+  assert.equal((await s.run('search.preferences', {})).value.saved.includeFoldersInMatch, true)
+  await s.run(local, { ...request, ...args })
+  assert.equal(s.queries[0].matchPath, false)
+  const plan = await s.run('search.plan', args)
+  const diff = plan.value.changes[0]
+  assert.equal(toSearchPlan({ changes: [{ ...diff, after: '{"matchPath":false}' }] }).ok, false)
+  assert.equal(toSearchPlan({ changes: [{ ...diff, targetIds: ['search.matchCase'] }] }).ok, false)
+  s.context.scope.protectedIds.push('search.matchPath')
+  assert.equal((await s.run('search.plan', args)).reason, 'protected')
+  assert.equal((await s.run('search.preferences', {})).reason, 'protected')
+  assert.equal(s.settings.matchPath, true)
+})
+
+test('APP-01 W01 local service errors omit private diagnostics and approval data', async t => {
+  const s = setup(t)
+  s.offline = true
+  const results = await runPi(s, [
+    ['discover_tools', { query: 'search.' }],
+    ['cap_2', { ...request, includeFoldersInMatch: false }],
+  ])
+  assert.equal(results.at(-1).isError, true)
+  assert.match(results.at(-1).content[0].text, /unavailable/)
+})
 
 test('APP-01 temporary multi-filter read is local, bounded, private and never launches', async t => {
   const s = setup(t)
@@ -282,15 +384,19 @@ test('APP-01 service errors are redacted and stale views discarded', async t => 
 test('APP-01 permanent preferences approved as one W02 action with restart undo and no unrelated overwrites', async t => {
   const s = setup(t)
   const draft = await s.run('search.plan', {
-    matchPath: true,
+    includeFoldersInMatch: true,
     sortBy: 'path_desc',
     maxResultsPerPage: 20,
   })
-  const p = (await s.plans.create(s.context, draft.value)).value
+  const internal = toSearchPlan(draft.value)
+  assert.equal(internal.ok, true)
+  assert.ok(internal.value.changes[0].targetIds.includes('search.matchPath'))
+  const p = (await s.plans.create(s.context, internal.value)).value
   assert.equal((await s.plans.submit(p, s.r)).reason, 'confirmation-required')
   assert.deepEqual(s.writes, [])
   const applied = await s.confirm(p)
   assert.equal(applied.value?.state, 'applied', JSON.stringify(applied))
+  assert.equal(s.settings.matchPath, true)
   assert.equal(s.settings.sortBy, 'path_desc')
   assert.equal(s.writes.length, 1)
   s.settings.openOnEnter = false

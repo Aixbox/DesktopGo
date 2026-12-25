@@ -7,4 +7,9 @@ export {
 export { SearchResultCard, SearchPreferencePreview } from './SearchResultCard'
 export { searchMessages } from './messages'
 export type { SearchView, SearchRow, SearchService } from './service'
-export type { QueryOptions, Preferences } from './options'
+export {
+  toSearchPlan,
+  type PublicPreferences,
+  type QueryOptions,
+  type Preferences,
+} from './options'
