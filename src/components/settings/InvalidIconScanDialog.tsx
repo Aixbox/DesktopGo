@@ -1,3 +1,4 @@
+import { commitDeletion, deletionPolicy, readDeletion } from './managerDeletion'
 import { useMemo, useState } from 'react'
 import { checkInvalidScan, publicLibraryVersion, useManagerApproval } from './iconManagerApproval'
 import { invoke } from '@tauri-apps/api/core'
@@ -111,14 +112,22 @@ export function InvalidIconScanDialog({
       message: translate('确定将选中的 {count} 个失效图标移出图标库吗？不会删除原始文件。', {
         count: targets.length,
       }),
-      read: () => checkInvalidScan(scan, version),
-      commit: async () => {
+      read: async () =>
+        (await checkInvalidScan(scan, version))
+          ? readDeletion('invalid', selectedIcons, await deletionPolicy())
+          : null,
+      stale: async () => {
+        setSelectedKeys([])
+        await Promise.allSettled([refreshScan(), onRemoved()])
+        toast.error(translate('操作失败，请稍后重试。'), {
+          key: 'icon-library-invalid-delete',
+          title: translate('图标库'),
+        })
+      },
+      commit: async snapshot => {
         setDeleting(true)
         try {
-          const affected = await invoke<number>('delete_icons', {
-            targets,
-            preserveSourceFiles: true,
-          })
+          const affected = await commitDeletion(snapshot)
           toast.success(translate('已移出 {count} 个失效图标。', { count: affected }), {
             key: 'icon-library-invalid-delete',
             title: translate('图标库'),
@@ -127,6 +136,8 @@ export function InvalidIconScanDialog({
           setSelectedKeys([])
           await onRemoved()
         } catch (e) {
+          setSelectedKeys([])
+          await Promise.allSettled([refreshScan(), onRemoved()])
           toast.error(translate('删除失效图标失败：{error}', { error: String(e) }), {
             key: 'icon-library-invalid-delete',
             title: translate('图标库'),
