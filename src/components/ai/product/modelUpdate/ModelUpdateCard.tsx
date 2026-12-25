@@ -62,7 +62,7 @@ export function ModelUpdateCard({
       <div>
         <bdi className="font-medium">{option.id}</bdi>
         <p className="text-xs text-muted-foreground">
-          {t.context}: {option.contextWindow} ({source}) · {t.output}: {option.maxTokens} ·{' '}
+          {t.context}: {option.contextWindow} ({source}) · {t.output}: {option.outputLimit} ·{' '}
           {t.reasoning}: {option.reasoning === null ? t.unknown : option.reasoning ? t.yes : t.no} ·{' '}
           {t.effort}: {option.effort}
         </p>

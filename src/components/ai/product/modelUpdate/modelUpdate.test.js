@@ -135,7 +135,7 @@ test('OPS-02 public version, notes and effective limits exclude private fields, 
     ['second']
   )
   assert.equal(models.value.options[0].contextWindow, 16000)
-  assert.equal(models.value.options[0].maxTokens, 3000)
+  assert.equal(models.value.options[0].outputLimit, 3000)
   assert.doesNotMatch(
     JSON.stringify([version, check, models]),
     /private|fakepriv|https|apiKey|customPrompt|baseUrl/i

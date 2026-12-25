@@ -115,7 +115,7 @@ function profile(config: AiConfig, id: string) {
   return {
     id,
     contextWindow,
-    maxTokens,
+    outputLimit: maxTokens,
     reasoning: reasoning ?? null,
     source,
     effort: next.reasoningEffort,
