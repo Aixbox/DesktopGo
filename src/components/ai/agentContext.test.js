@@ -24,7 +24,7 @@ import { normalizeAiConfig, mergeAiModels, DEFAULT_AI_CONFIG } from '../../lib/a
 import { resolveModelProfile } from '../../lib/aiModelProfile.ts'
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
 import { saveAiOrganizeSessions, loadAiOrganizeSessions } from '../../lib/aiOrganizeSessions.ts'
-import { runPi } from './piRuntime.ts'
+import { runPi, listenPiRuntime, listenPiUsage, piControl } from './piRuntime.ts'
 
 const config = {
   ...DEFAULT_AI_CONFIG,
@@ -138,7 +138,7 @@ function conversation(count, content = 'short') {
 
 test('length of a tool loop alone cannot compact a low-usage request or its chat history', async () => {
   const session = conversation(46)
-  const run = beginSessionRun(session, 'next', false)
+  const run = beginSessionRun(session, 'next icons', false)
   const { data } = mock(
     [
       ...Array.from({ length: 6 }, (_, cursor) => call('icons_list', { cursor, limit: 10 })),
@@ -202,7 +202,7 @@ test('tool calls and full results are part of the next model request without rer
   assert.ok(reports[1].contextTokens > 0)
   assert.equal(reports[2].contextTokens, reports[1].contextTokens)
   assert.equal(readout.used, result.usage.totalTokens - reports[1].totalTokens)
-  const next = beginSessionRun(saved, 'Thanks', false)
+  const next = beginSessionRun(saved, 'Continue reading icons', false)
   const followUp = mock([answer('OK')], { messages: next.messages })
   let sent
   const reply = await executePiAgent({
@@ -220,7 +220,7 @@ test('tool calls and full results are part of the next model request without rer
   const tool = sent[toolIndex]
   assert.equal(sent[toolIndex - 1].content[0].id, tool.toolCallId)
   assert.equal(JSON.parse(tool.content[0].text).icons.at(-1).name, 'App 159')
-  assert.equal(sent.at(-1).content[0].text, 'Thanks')
+  assert.equal(sent.at(-1).content[0].text, 'Continue reading icons')
   assert.ok(reply.usage.contextTokens >= readout.used)
   const updated = next.update({ status: 'success', content: reply.content }, undefined, reply.usage)
   assert.equal(
@@ -732,9 +732,17 @@ test('ordinary chat works without touching a launchpad or fetching preferences',
     clearMocks()
     delete globalThis.window
   })
-  const calls = []
-  mockIPC(async (command, { channel }) => {
+  const calls = [],
+    usage = [],
+    events = []
+  const record = e => usage.push(e)
+  t.after(listenPiUsage(record))
+  t.after(listenPiRuntime(e => events.push(e)))
+  let actual
+  mockIPC(async (command, { channel, requestId }) => {
     calls.push(command)
+    actual = requestId
+    assert.ok(piControl('offline'))
     if (command !== 'pi_stream') throw new Error(command)
     channel.onmessage({ kind: 'head', status: 200, mime: 'text/event-stream' })
     channel.onmessage({ kind: 'data', bytes: new Uint8Array(await sse('ok').arrayBuffer()) })
@@ -743,10 +751,22 @@ test('ordinary chat works without touching a launchpad or fetching preferences',
   const result = await runPi({
     requestId: 'offline',
     config,
+    onUsage: record,
     messages: [{ role: 'user', content: 'hello' }],
   })
   assert.equal(result.content, 'ok')
   assert.deepEqual(calls, ['pi_stream'])
+  assert.equal(piControl('offline'), undefined)
+  assert.deepEqual(
+    usage.map(e => e.kind),
+    ['model', 'task']
+  )
+  assert.equal(usage[0].requestId, actual)
+  assert.equal(usage[0].reported.inputTokens, 110)
+  assert.deepEqual(
+    events.map(e => e.phase),
+    ['model', 'completed']
+  )
 })
 
 test('a 4K gateway reserves a usable answer and can opt out of cache hints', async () => {

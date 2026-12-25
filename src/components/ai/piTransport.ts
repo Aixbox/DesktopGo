@@ -22,12 +22,14 @@ const CUSTOM_CHAT_COMPAT = {
   promptCacheKeyMode: 'disabled',
 } as const
 
-function nativeFetch(config: AiConfig, api: Api): typeof fetch {
+type Sent = (id: string) => void
+function nativeFetch(config: AiConfig, api: Api, sent?: Sent): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init)
     const body = await request.text()
     const requestId = crypto.randomUUID()
     request.signal.throwIfAborted()
+    sent?.(requestId)
     return new Promise<Response>((resolve, reject) => {
       const channel = new Channel<Chunk>()
       let cancelled = false
@@ -113,36 +115,44 @@ export function piConnection(config: AiConfig, transport?: typeof fetch) {
     contextWindow: profile.contextWindow,
     maxTokens: profile.maxTokens,
   }
-  const streamFn: StreamFn = async (current, context, options) => {
-    // Pi reserves 4096 tokens unconditionally. The application already budgets a
-    // proportional margin and fits the complete request, including tool schemas.
-    // Avoid a one-token completion on a 4K local model.
-    const fitted =
-      options?.maxTokens && current.contextWindow < 32768
-        ? {
-            ...current,
-            contextWindow: 0,
-            maxTokens: Math.min(current.maxTokens, options.maxTokens),
-          }
-        : current
-    const settings = {
-      ...options,
-      maxRetries: 2,
-      maxRetryDelayMs: 30000,
-      cacheRetention: config.cacheRetention ?? 'short',
-      apiKey: 'desktopgo-local',
-      fetch: transport ?? nativeFetch({ ...config, baseUrl }, api),
-    }
-    if (api === 'anthropic-messages') {
-      const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')
+  const meteredStream =
+    (sent?: Sent): StreamFn =>
+    async (current, context, options) => {
+      // Pi reserves 4096 tokens unconditionally. The application already budgets a
+      // proportional margin and fits the complete request, including tool schemas.
+      // Avoid a one-token completion on a 4K local model.
+      const fitted =
+        options?.maxTokens && current.contextWindow < 32768
+          ? {
+              ...current,
+              contextWindow: 0,
+              maxTokens: Math.min(current.maxTokens, options.maxTokens),
+            }
+          : current
+      const settings = {
+        ...options,
+        maxRetries: 2,
+        maxRetryDelayMs: 30000,
+        cacheRetention: config.cacheRetention ?? 'short',
+        apiKey: 'desktopgo-local',
+        fetch: transport
+          ? (((input, init) => {
+              init?.signal?.throwIfAborted()
+              sent?.(crypto.randomUUID())
+              return transport(input, init)
+            }) as typeof fetch)
+          : nativeFetch({ ...config, baseUrl }, api, sent),
+      }
+      if (api === 'anthropic-messages') {
+        const { streamSimple } = await import('@earendil-works/pi-ai/api/anthropic-messages')
+        return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
+      }
+      if (api === 'openai-responses') {
+        const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-responses')
+        return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
+      }
+      const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions')
       return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
     }
-    if (api === 'openai-responses') {
-      const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-responses')
-      return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
-    }
-    const { streamSimple } = await import('@earendil-works/pi-ai/api/openai-completions')
-    return streamSimple({ ...fitted, api } as Model<typeof api>, context, settings)
-  }
-  return { model, streamFn }
+  return { model, streamFn: meteredStream(), meteredStream }
 }

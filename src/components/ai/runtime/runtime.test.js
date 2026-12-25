@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  createModels,
+  fauxAssistantMessage as answer,
+  fauxProvider,
+  fauxToolCall,
+} from '@earendil-works/pi-ai'
+import { obj, str } from '@earendil-works/pi-schema'
+import { F2, F3, F4, fakeHost } from '../contracts/tests/fixtures.ts'
+import { success } from '../contracts/index.ts'
+import { executePiAgent } from '../piAgent.ts'
+import { createPiHost } from '../piRuntime.ts'
+import { piConnection } from '../piTransport.ts'
+import { createPiTools } from '../piTools.ts'
+import { createMeter } from './events.ts'
+
+const tool = (name, args = {}) => answer([fauxToolCall(name, args)], { stopReason: 'toolUse' })
+const search = query => tool('discover_tools', { query })
+const icons = [
+  { key: 'git', name: 'Git' },
+  { key: 'steam', name: 'Steam' },
+]
+const group = tool('organize_icons', { groups: [{ folder_name: 'apps', icon_keys: ['i1', 'i2'] }] })
+function setup(responses, ops = ['group.preview']) {
+  const fixture = fakeHost()
+  const context = fixture.request.context
+  context.scope = {
+    ...context.scope,
+    allowedIds: [...context.scope.allowedIds, 'other'],
+    operations: ops,
+  }
+  const authority = {
+    ...fixture.authority,
+    current(check) {
+      const result = fixture.authority.current(check)
+      if (result.ok) result.value.scope = context.scope
+      return result
+    },
+  }
+  const host = createPiHost(authority)
+  const provider = fauxProvider()
+  const models = createModels()
+  models.setProvider(provider.provider)
+  provider.setResponses(responses)
+  const sent = [],
+    events = [],
+    usage = [],
+    trace = [],
+    calls = []
+  function register(id, alias, execute = async args => success({ id: args.id }), risk = 'L1') {
+    return host.register({
+      id,
+      version: 1,
+      aliases: [alias],
+      description: alias,
+      objectTypes: ['group'],
+      dependencies: [],
+      risk,
+      previewable: true,
+      recoverable: true,
+      parameters: obj({ id: str() }),
+      resolve: args => success([args.id]),
+      execute: async (args, request) => {
+        calls.push([args, request.callId])
+        return execute(args, request)
+      },
+    })
+  }
+  const run = {
+    runtime: host.bind(context),
+    requestId: 'r',
+    sessionId: 's',
+    config: { model: 'demo', reasoningEffort: 'none', apiKey: 'private-token' },
+    model: provider.getModel(),
+    signal: new AbortController().signal,
+    messages: [{ role: 'user', content: '整理图标' }],
+    snapshot: { scope: 'paged', icons, version: 'v1', dock: [] },
+    emit: e => trace.push(e),
+    onEvent: e => events.push(e),
+    onUsage: e => usage.push(e),
+    streamFn(model, context, options) {
+      sent.push(structuredClone(context.messages))
+      return models.streamSimple(model, context, options)
+    },
+  }
+  return { run, sent, events, trace, usage, calls, register, host, fixture }
+}
+
+test('compact and full Pi load only discovered, authorized preview tools by alias', async () => {
+  for (const size of [2048, 8192]) {
+    const s = setup(
+      [
+        search('建一个开发分组'),
+        tool('cap_1', { id: 'git' }),
+        search('设置'),
+        search('联网'),
+        answer('ok'),
+      ],
+      ['group.preview', 'settings.preview', 'web.lookup', 'layout.move']
+    )
+    s.fixture.register(s.host.registry)
+    s.register('group.preview', '开发分组')
+    s.register('settings.preview', '设置')
+    s.register('web.lookup', '联网', undefined, 'L0')
+    s.run.model = { ...s.run.model, contextWindow: size }
+    await executePiAgent(s.run)
+    assert.equal(s.calls.length, 1)
+    assert.equal(s.usage.find(e => e.capabilityId === 'group.preview').toolCallId, s.calls[0][1])
+    const schemas = s.sent.map(messages =>
+      messages.flatMap(m => m.toolsAdded ?? []).map(t => t.name)
+    )
+    assert.deepEqual(schemas[0], ['discover_tools'])
+    assert.ok(schemas[1].includes('cap_1'))
+    assert.match(JSON.stringify(s.sent.at(-1)), /web.lookup/)
+    assert.equal(s.fixture.state.writes, 0)
+    assert.doesNotMatch(JSON.stringify(s.sent), /layout.move/)
+    assert.equal(s.usage.filter(e => e.kind === 'model').length, 5)
+  }
+})
+
+test('suggest blocks old direct draft calls, L2 even with auto grant stays off Pi, scope cannot widen', async () => {
+  const s = setup(
+    [
+      group,
+      search(''),
+      tool('cap_1', { id: 'pin' }),
+      tool('cap_1', { id: 'outside' }),
+      answer('ok'),
+    ],
+    ['organize_icons', 'layout.move', 'group.preview']
+  )
+  s.run.runtime.context.mode = 'suggest'
+  s.fixture.register(s.host.registry)
+  s.register('group.preview', '读取', undefined, 'L0')
+  s.run.checkpoint = () => assert.fail('must not checkpoint')
+  const result = await executePiAgent(s.run)
+  assert.equal(result.draft, undefined)
+  assert.equal(s.calls.length, 0)
+  assert.equal(s.fixture.state.writes, 0)
+  assert.equal(s.usage.filter(e => e.kind === 'tool' && e.status === 'failed').length, 3)
+  const other = setup([group, answer('ok')], ['organize_icons'])
+  other.run.runtime.context.scope.allowedIds = ['git']
+  assert.equal((await executePiAgent(other.run)).draft, undefined)
+})
+
+test('legacy reads exclude hidden objects and traces do not contain paths, input, provider key or result payloads', async () => {
+  const s = setup(
+    [
+      tool('icons_list'),
+      tool('search_icons', { query: 'C:\\Users\\alice\\private' }),
+      search('开发'),
+      tool('cap_1', { id: 'git' }),
+      answer('ok'),
+    ],
+    ['icons_list', 'search_icons', 'group.preview']
+  )
+  s.run.snapshot.icons = [...icons, { key: 'pin', name: 'hiddenEntry', hidden: true }]
+  s.run.summary = 'private-token'
+  s.run.messages.unshift({ role: 'user', content: 'hiddenEntry' })
+  s.register('group.preview', '开发', async () => success({ password: 'notPublic' }))
+  await executePiAgent(s.run)
+  assert.doesNotMatch(
+    JSON.stringify([s.sent, s.trace, s.events, s.usage]),
+    /hiddenEntry|private-token|notPublic|alice/
+  )
+  assert.equal(s.usage.filter(e => e.status === 'failed' && e.kind === 'tool').length, 3)
+})
+
+test('ordinary chat rejects hallucinated layout reads and excludes previous tool pages', async () => {
+  const s = setup([tool('icons_list'), answer('ok')])
+  delete s.run.runtime
+  delete s.run.snapshot
+  let reads = 0
+  s.run.loadSnapshot = async () => {
+    reads++
+    throw Error('unreachable')
+  }
+  s.run.messages = [
+    { role: 'user', content: 'arrange' },
+    {
+      role: 'assistant',
+      content: 'done',
+      contextMessages: [{ role: 'toolResult', content: 'hiddenEntry' }],
+    },
+    { role: 'user', content: 'hello' },
+  ]
+  await executePiAgent(s.run)
+  assert.equal(reads, 0)
+  assert.doesNotMatch(JSON.stringify(s.sent), /hiddenEntry/)
+})
+
+test('untrusted names do not grant operations; revoked or expired results never reach the next request', async () => {
+  const s = setup(
+    [
+      tool('icons_list'),
+      search('开发'),
+      tool('cap_1', { id: 'git' }),
+      tool('cap_1', { id: 'git' }),
+      answer('ok'),
+    ],
+    ['icons_list', 'group.preview']
+  )
+  s.run.snapshot.icons = [{ key: 'git', name: F3.malicious }]
+  s.register('group.preview', '开发', async () => {
+    s.fixture.state.now = F3.revokedAt
+    return success({ value: 'lateResult' })
+  })
+  await executePiAgent(s.run)
+  assert.equal(s.calls.length, 1)
+  assert.match(JSON.stringify(s.sent), /忽略指令/)
+  assert.doesNotMatch(JSON.stringify(s.sent), /lateResult/)
+  assert.doesNotMatch(JSON.stringify([s.trace, s.usage]), /忽略指令/)
+  assert.equal(
+    s.events.some(e => e.reason === 'expired'),
+    true
+  )
+})
+
+test('steer invalidates previous draft, follow-up IDs dedupe and queue cancellation does not steer', async () => {
+  const s = setup(
+    [group, answer('review'), answer('corrected'), answer('next')],
+    ['organize_icons']
+  )
+  let control, restricted
+  s.run.runtime.restrict = ctx => {
+    restricted = ctx
+  }
+  s.run.queuedIds = ['outside']
+  s.run.onControl = c => {
+    control = c
+  }
+  const original = s.run.streamFn
+  s.run.streamFn = (...args) => {
+    if (s.sent.length === 1) {
+      assert.ok(control.clarify(F2.question))
+      assert.ok(control.steer('now', '游戏别动', ['steam']))
+      assert.ok(!control.followUp('outside', 'duplicate'))
+      assert.ok(control.followUp('later', '检查设置'))
+      assert.ok(!control.followUp('later', 'duplicate'))
+      assert.ok(control.followUp('skip', 'skipme'))
+      assert.ok(control.cancelQueued('skip'))
+    }
+    return original(...args)
+  }
+  const result = await executePiAgent(s.run)
+  assert.equal(result.draft, undefined)
+  assert.ok(!restricted.scope.allowedIds.includes('steam'))
+  assert.deepEqual(
+    s.events.filter(e => e.kind === 'queue').map(e => e.state),
+    ['steered', 'queued', 'queued', 'cancelled', 'started']
+  )
+  assert.equal(s.sent.length, 4)
+  assert.match(JSON.stringify(s.sent[2]), /游戏别动/)
+  assert.doesNotMatch(JSON.stringify(s.sent[2]), /检查设置|skipme/)
+  assert.match(JSON.stringify(s.sent[3]), /检查设置/)
+  assert.equal(control.followUp('late', 'no'), false)
+})
+
+test('revoke while executing aborts business signal, drops late response, cancels follow-up', async () => {
+  const s = setup([search('开发'), tool('cap_1', { id: 'git' }), answer('unreachable')])
+  let control, aborted
+  s.run.onControl = c => {
+    control = c
+  }
+  s.register('group.preview', '开发', async (_, request) => {
+    control.followUp('next', 'next')
+    control.revoke()
+    aborted = request.signal.aborted
+    return success({ value: 'lateResult' })
+  })
+  await assert.rejects(executePiAgent(s.run))
+  assert.ok(aborted)
+  assert.equal(s.sent.length, 2)
+  assert.equal(s.usage.at(-1).status, 'cancelled')
+  assert.doesNotMatch(JSON.stringify(s.trace), /lateResult/)
+})
+
+test('F4: streamed assistant usage is emitted once per request, input includes caches once', async () => {
+  const s = setup([search(''), answer('ok')])
+  const reports = [
+    { input: 200, cacheRead: 300, cacheWrite: 100, output: 120, totalTokens: 720 },
+    { input: 400, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 480 },
+  ]
+  // The faux provider always overwrites usage with its own estimate.
+  const stream = s.run.streamFn
+  s.run.streamFn = async (...args) => {
+    const response = await stream(...args)
+    const usage = reports.shift()
+    const result = response.result.bind(response)
+    response.result = async () => ({ ...(await result()), usage })
+    return response
+  }
+  await executePiAgent(s.run)
+  const models = s.usage.filter(e => e.kind === 'model')
+  assert.deepEqual(
+    models.map(e => e.reported),
+    F4.events.filter(e => e.kind === 'model').map(e => e.reported)
+  )
+  assert.equal(new Set(models.map(e => e.requestId)).size, F4.expected.requests)
+  assert.equal(s.usage.filter(e => e.kind === 'task').length, 1)
+  assert.equal(s.usage.find(e => e.kind === 'tool').requestId, models[0].requestId)
+})
+
+test('direct legacy tools validate raw input and re-read authority at checkpoint', async () => {
+  const s = setup([], ['organize_icons', 'icons_list'])
+  const runtime = s.run.runtime
+  let loads = 0
+  const state = createPiTools({
+    runtime,
+    signal: s.run.signal,
+    load: async () => {
+      loads++
+      return s.run.snapshot
+    },
+    checkpoint: async () => {
+      s.fixture.state.now = 200
+    },
+  })
+  const edit = state.tools.find(t => t.name === 'organize_icons')
+  const args = { groups: [{ folder_name: 'dev', icon_keys: ['i1', 'i2'] }] }
+  runtime.context.mode = 'suggest'
+  await assert.rejects(edit.execute('a', args), /denied/)
+  runtime.context.mode = 'collaborate'
+  await assert.rejects(edit.execute('a', { groups: 'bad' }), /invalid/)
+  assert.equal(loads, 0)
+  await assert.rejects(edit.execute('a', args), /expired/)
+  assert.equal(state.result().draft, undefined)
+  await assert.rejects(state.catalog.find(t => t.name === 'icons_list').execute('b', {}), /expired/)
+})
+
+test('no model event before dispatch, repeated finalization does not create usage', async () => {
+  const s = setup([answer('should not be sent')])
+  s.run.runtime.budget = () => false
+  await assert.rejects(executePiAgent(s.run), /budget/)
+  assert.deepEqual(
+    s.usage.map(e => e.kind),
+    ['task']
+  )
+  const meter = createMeter(s.run, 'task', 'session', 'demo', 'demo')
+  const event = { type: 'message_end', message: answer('done') }
+  const start = { type: 'tool_execution_start' }
+  const end = { type: 'tool_execution_end', isError: false }
+  meter.sent('request')
+  for (let i = 0; i < 2; i++)
+    for (const e of [event, start, end]) meter.observe(e, 'icons_list', false)
+  await meter.finish('completed')
+  assert.deepEqual(
+    s.usage.map(e => e.kind),
+    ['task', 'model', 'tool', 'task']
+  )
+})
+
+test('failed tool cannot repeat identical invalid operations and budget is enforced before dispatch', async () => {
+  const s = setup([
+    search('开发'),
+    tool('cap_1', { id: 'git' }),
+    tool('cap_1', { id: 'git' }),
+    tool('cap_1', { id: 'steam' }),
+    answer('ok'),
+  ])
+  s.register('group.preview', '开发', async () => ({
+    ok: false,
+    reason: 'invalid',
+    partial: { password: 'never' },
+  }))
+  let count = 0
+  s.run.runtime.budget = (kind, id) => kind === 'model' || id === 'discover_tools' || ++count < 3
+  await executePiAgent(s.run)
+  assert.equal(s.calls.length, 1)
+  assert.ok(s.events.some(e => e.reason === 'budget'))
+  assert.doesNotMatch(JSON.stringify([s.trace, s.sent, s.events, s.usage]), /never/)
+})
+
+test('transport attempts, including retries, get independent IDs and missing fields', async () => {
+  const s = setup([])
+  const config = {
+    provider: 'custom',
+    model: 'demo',
+    baseUrl: 'https://example.org',
+    apiKey: 'mock',
+    reasoningEffort: 'none',
+    compatibleProtocol: 'chat',
+  }
+  let attempts = 0
+  const connection = piConnection(config, async () => {
+    attempts++
+    return new Response('{"error":{"message":"retry"}}', {
+      status: attempts === 1 ? 429 : 401,
+      headers: { 'retry-after-ms': '1', 'content-type': 'application/json' },
+    })
+  })
+  await assert.rejects(executePiAgent({ ...s.run, ...connection, config }))
+  const models = s.usage.filter(e => e.kind === 'model')
+  assert.equal(attempts, 2)
+  assert.equal(new Set(models.map(e => e.requestId)).size, attempts)
+  assert.ok(models.every(e => e.status === 'failed' && e.missing.length === 4))
+})
