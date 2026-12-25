@@ -202,7 +202,8 @@ export function ModelUpdateCard({
               type="button"
               disabled={busy}
               className={button}
-              onClick={() => {
+              onClick={event => {
+                if (!event.nativeEvent.isTrusted) return
                 setPending(null)
                 onConfirm({
                   id: modelUpdateCapabilities[review.kind].id,

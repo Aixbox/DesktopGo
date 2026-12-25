@@ -39,7 +39,13 @@ export function AutomationHost({
     let worker: AbortController | undefined
     let closed = false
     async function check() {
-      if (closed || busy || worker) return
+      if (
+        closed ||
+        busy ||
+        worker ||
+        document.querySelector('[data-icon-dragging="true"], [data-folder-modal="true"]')
+      )
+        return
       worker = new AbortController()
       try {
         const entry = await poll(worker.signal)

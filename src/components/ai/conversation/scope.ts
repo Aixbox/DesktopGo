@@ -16,6 +16,7 @@ import { publicValue } from '../runtime/privacy'
 import { ensure } from '../plans/journal'
 import type { ResourceChoice } from './resourceEntry'
 import { widgetSchemas, pageId } from '../resources/widgets/index'
+import { scenarioKeys } from '../scenarios/fields'
 import { pinnedIds } from './inventory'
 
 export type Choice =
@@ -35,6 +36,8 @@ export type Selection = {
   original?: boolean
   replaceDock?: boolean
   categories?: boolean
+  product?: import('../product/task').ProductKind
+  backup?: boolean
 }
 export type Inventory = {
   identity?: string
@@ -47,7 +50,20 @@ export const isLayout = (
 ): choice is LaunchpadEntry | { kind: 'all'; layoutMode: LaunchpadGridViewMode } =>
   'layoutMode' in choice && choice.kind !== 'versions' && choice.kind !== 'resources'
 export const callerId = 'desktopgo.assistant.v1'
-export function settingsFor(choice: Choice): SettingKey[] {
+export function settingsFor(choice: Choice, product?: Selection['product']): SettingKey[] {
+  if (product === 'scenes')
+    return [...scenarioKeys, 'showHiddenIconsEntry', 'launchpadGridViewMode']
+  if (product === 'visual')
+    return [
+      'themeMode',
+      'themeAccentColor',
+      'launchpadLabelTone',
+      'selectedForegroundTone',
+      'autoExtractThemeColor',
+      'launchpadBackgroundOverlay',
+      'launchpadBackgroundImage',
+      'launchpadBackgroundSource',
+    ]
   if (choice.kind === 'item') return settingKeys.filter(k => k === choice.key)
   if (choice.kind === 'category')
     return settingKeys.filter(k => describeSetting(k).category === choice.category)
@@ -77,12 +93,17 @@ export function resolveScope(
   const { choice, locked, suggest, generation } = selection
   const { layout, icons, mode } = inventory
   const reserved = {
-    ...reserveLayoutIds(choice.kind === 'all' ? 24 : 0),
+    ...reserveLayoutIds(
+      choice.kind === 'all' ||
+        (selection.product === 'skills' && choice.kind === 'selection' && mode === 'scroll')
+        ? 24
+        : 0
+    ),
     reservedWidgetIds:
       choice.kind === 'all' ? Array.from({ length: 8 }, () => `widget:${crypto.randomUUID()}`) : [],
   }
   const settings = [
-    ...settingsFor(choice),
+    ...settingsFor(choice, selection.product),
     ...(choice.kind === 'item' ? (selection.related ?? []) : []),
   ]
   const groups = layout?.scrollGroups ?? []
@@ -183,6 +204,10 @@ export function resolveScope(
             'conflict'
           )
         owners.forEach(g => allowed.add(g.id))
+        if (selection.product === 'skills' && choice.kind === 'selection') {
+          reserved.reservedGroupIds.forEach(id => allowed.add(id))
+          operations.push('group.plan', 'group.create', 'group.move')
+        }
         operations.push('group.query', 'layout.arrange')
         if (selection.destinationId) {
           const dest = groups.find(g => g.id === selection.destinationId)

@@ -71,6 +71,15 @@ export function settingsDraft(snapshot: SettingsSnapshot, plan?: ChangePlan | nu
     target: Object.fromEntries(diffs.map(d => [d.key, d.target])),
   }
 }
+type ProductHook = {
+  kind: string
+  dispose: () => void
+  result: (
+    call: import('../contracts').CapabilityCall,
+    value: unknown,
+    request: ExecutionRequest
+  ) => Promise<void>
+}
 export function createWorkspace(options: WorkspaceOptions) {
   const { inventory, settings, measure, authority, reserved, current } = options
   let context = options.context,
@@ -79,6 +88,8 @@ export function createWorkspace(options: WorkspaceOptions) {
     staged: LayoutDraft | undefined,
     full: LayoutDraft | undefined
   const host = createPiHost(authority)
+  let product: ProductHook | undefined
+  let preference: string | undefined
   const plans = createPlanCoordinator(
     { authority, resolve: async () => refuse('confirmation-required') },
     {
@@ -363,13 +374,21 @@ export function createWorkspace(options: WorkspaceOptions) {
       if (
         plan?.diffs.some(
           d =>
-            d.kind === 'action' && /^(widget\.|resources\.|entry\.|library\.)/.test(d.capabilityId)
+            d.kind === 'action' &&
+            /^(widget\.|resources\.|entry\.|library\.|search\.)/.test(d.capabilityId)
         ) &&
         host.registry.list().find(c => c.id === call.id)?.risk !== 'L0'
       )
         return refuse('conflict')
       const result = await host.registry.execute(call, request)
       if (options.freshPolicy && !(await options.freshPolicy())) return refuse('conflict')
+      if (result.ok && product) {
+        const applied = await guarded(async () => {
+          await product!.result(call, result.value, request)
+          return success(null)
+        })
+        if (!applied.ok) return refuse(applied.reason)
+      }
       if (result.ok && call.id === 'group.move' && options.destinationId) {
         // W03 must authorize children locally. Only report the selected unit and
         // destination to Pi, never leak membership through its structured diff.
@@ -397,18 +416,21 @@ export function createWorkspace(options: WorkspaceOptions) {
       )
         return true
       if (/只查用途|只读|只分析|不动布局|先别删|lookup only|read only/i.test(instruction))
-        return [
-          'assistant.selection',
-          'assistant.ask',
-          'settings.query',
-          'resources.icons.audit',
-          'resources.categories.query',
-          'widget.query',
-          'library.list',
-          'library.compare',
-          'group.query',
-          'web.lookup',
-        ].includes(id)
+        return (
+          registry.list().some(c => c.id === id && c.risk === 'L0') ||
+          [
+            'assistant.selection',
+            'assistant.ask',
+            'settings.query',
+            'resources.icons.audit',
+            'resources.categories.query',
+            'widget.query',
+            'library.list',
+            'library.compare',
+            'group.query',
+            'web.lookup',
+          ].includes(id)
+        )
       if (/只排版|仅排版|layout only/i.test(instruction))
         return [
           'assistant.selection',
@@ -448,6 +470,7 @@ export function createWorkspace(options: WorkspaceOptions) {
         budget: () => current(),
         restrict(ctx) {
           continuation?.forget()
+          product?.dispose()
           context = ctx
           const discarded = plan
           plan = null
@@ -463,6 +486,12 @@ export function createWorkspace(options: WorkspaceOptions) {
           if (discarded) void plans.cancel(discarded)
         },
         references: () => [
+          ...(product
+            ? [
+                `Active local tools: ${product.kind}. Discover them first. Local clicks only for effects.`,
+              ]
+            : []),
+          ...(preference ? [preference] : []),
           `Only local approval. Preserve Dock and manual edits. Target ${inventory.mode}.`,
           ...(options.destinationId ? [`Destination ID: ${options.destinationId}`] : []),
           'assistant.selection for IDs; settings.plan before group.query. assistant.ask for ambiguity.',
@@ -498,6 +527,22 @@ export function createWorkspace(options: WorkspaceOptions) {
         id => id !== reserved.reservedFolderId && !reserved.reservedGroupIds.includes(id)
       ),
     settingsChange,
+    setProduct(task: ProductHook) {
+      product = task
+    },
+    setPreference(value: string) {
+      preference = value
+    },
+    measure,
   }
+}
+export { wantsBackup, pinBackup } from '../product/backup/gate'
+export async function prepareProduct(input: import('../product/task').ProductInput) {
+  const { attachProduct } = await import('../product/task')
+  return attachProduct(input)
+}
+export async function groupingDefault(policy: import('../preferences').PreferencePolicy) {
+  const { scenarioPreference, readScenarios } = await import('../scenarios/store')
+  return scenarioPreference(policy, (await readScenarios()).rules, 'grouping')?.choice
 }
 export type Workspace = ReturnType<typeof createWorkspace>

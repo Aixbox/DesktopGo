@@ -23,29 +23,8 @@ import { layoutTargets, safeLabel, type LibrarySnapshot } from '../resources/lib
 import { publicValue, type SettingsSnapshot } from '../settings/query'
 import type { SearchSettings, SearchPreferenceKey } from '../../../lib/search/settings'
 
-export const appearanceKeys = [
-  'iconSize',
-  'iconCornerRadius',
-  'iconOpacity',
-  'titleLineCount',
-  'themeMode',
-  'themeAccentColor',
-  'folderMaterial',
-  'selectedForegroundTone',
-  'autoExtractThemeColor',
-  'launchpadBackgroundImage',
-  'launchpadBackgroundSource',
-  'launchpadBackgroundOverlay',
-  'launchpadBackgroundBlur',
-  'launchpadLabelTone',
-] as const
-export const windowKeys = ['windowMode', 'windowPersistent', 'desktopTileEnabled'] as const
-export const layoutKeys = ['dockEnabled', 'drawerModeEnabled'] as const
-export const scenarioKeys = [
-  ...appearanceKeys,
-  ...windowKeys,
-  ...layoutKeys,
-] as const satisfies readonly SettingKey[]
+import { scenarioKeys } from './fields'
+export * from './fields'
 export type ScenarioKey = (typeof scenarioKeys)[number]
 export type Rules = Partial<Record<PreferenceTopic, Exclude<PreferenceChoice, 'protect'> | null>>
 export type ScenarioSelection = {

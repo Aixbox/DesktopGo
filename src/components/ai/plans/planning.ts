@@ -290,6 +290,9 @@ export async function prepare(
   const suspended = !preview && layoutIds.size ? (old?.preview ?? old?.suspended) : undefined
   return {
     plan,
+    ...(old?.backupRequired || context.baseline.split(':')[1] === 'zip'
+      ? { backupRequired: true as const }
+      : {}),
     settingsVersion,
     atomicGroups,
     separateConfirmations,

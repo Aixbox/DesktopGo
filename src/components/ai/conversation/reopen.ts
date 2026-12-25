@@ -1,6 +1,30 @@
-import type { ChangePlan } from '../contracts/index'
-import { findRecord, desktopJournal } from '../plans/journal'
-import type { Choice, Selection } from './scope'
+import type { ChangePlan, OperationContext } from '../contracts/index'
+import { findRecord, desktopJournal, ensure } from '../plans/journal'
+import { callerId, isLayout, type Inventory, type Choice, type Selection } from './scope'
+import { equal } from '../plans/layout'
+export async function validateRestore(
+  restore: ChangePlan,
+  now: OperationContext,
+  choice: Choice,
+  inventory: Inventory
+) {
+  const { context } = restore
+  ensure(
+    context.layoutMode === now.layoutMode &&
+      context.sessionId === now.sessionId &&
+      context.callerId === callerId,
+    'conflict'
+  )
+  for (const id of context.scope.allowedIds) {
+    if (!context.scope.protectedIds.includes(id))
+      ensure(!now.scope.protectedIds.includes(id), 'protected')
+  }
+  if (isLayout(choice)) {
+    const original = findRecord(await desktopJournal.read(), restore)
+    const draft = original.preview ?? original.suspended
+    if (draft) ensure(equal(draft.original, inventory.layout), 'conflict')
+  }
+}
 export async function previousChoice(latest: ChangePlan): Promise<[Choice, Partial<Selection>]> {
   const ctx = latest.context
   const row = findRecord(await desktopJournal.read(), latest)

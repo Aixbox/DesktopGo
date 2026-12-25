@@ -936,7 +936,9 @@ export const AiOrganizePanel = forwardRef<AiOrganizePanelHandle, AiOrganizePanel
                   composer={composerValue}
                   setComposer={setComposerValue}
                   home={!activeSession?.messages.length}
-                  legacy={!!activeSnapshotId}
+                  legacy={
+                    !!activeSnapshotId || !sessionsLoaded || selecting || phase === 'applying'
+                  }
                   provider={aiConfig?.provider}
                 />
                 <AiOrganizeComposer

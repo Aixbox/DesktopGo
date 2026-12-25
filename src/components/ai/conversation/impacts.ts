@@ -90,6 +90,11 @@ export async function planImpacts(plan: ChangePlan, row: PlanRecord) {
     if (layout.includes(d)) continue
     const op = d.capabilityId
     let topic: PreferenceTopic
+    if (op === 'search.save' || op === 'search.open') {
+      for (const id of d.targetIds)
+        impacts.push({ id, topics: op === 'search.save' ? ['settings', 'search'] : ['search'] })
+      continue
+    }
     if (op === 'resources.categories.edit') topic = 'categories'
     else if (op === 'resources.visibility.edit' || entryKinds.some(k => entryInfo(k).id === op))
       topic = 'icons'

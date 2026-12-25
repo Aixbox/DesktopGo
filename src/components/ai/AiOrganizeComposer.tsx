@@ -11,6 +11,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronDown, Gauge, SendHorizontal, Sparkles, Square, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { AiModelList } from './AiModelList'
+import { PreferenceEditor } from './preferences/PreferenceEditor'
 import { AiInspector, type InspectorProps } from './AiInspector'
 import {
   AI_EFFORT_LABELS,
@@ -301,6 +302,12 @@ export function AiOrganizeComposer({
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <AiInspector
+              structuredRules={
+                <PreferenceEditor
+                  key={session?.id}
+                  busy={!sessionsLoaded || phase === 'loading' || phase === 'applying'}
+                />
+              }
               inspector={inspector}
               setInspector={setInspector}
               session={session}

@@ -1,5 +1,7 @@
 import { refuse, success, type ChangePlan, type PlanRef } from '../contracts/index'
 import { createPlanCoordinator, type ActionDiff, type PlanHost } from '../plans/index'
+import { ensure, unwrap } from '../plans/journal'
+import { changedLayoutImpacts } from '../preferences/layoutImpacts'
 import { equal } from '../plans/layout'
 import { checkPreferenceWrite } from '../preferences/index'
 import { caller, plan as rebuild, session, snapshot, type Change } from './planner'
@@ -70,7 +72,24 @@ export async function execute(
     recovery: 'undo',
   }
   const live = () => !signal.aborted && current()
+  let policyRevision: number | undefined
   const host: PlanHost = {
+    async beforeWrite() {
+      ensure(policyRevision !== undefined && live() && Date.now() < trigger.grant.expires, 'denied')
+      unwrap(
+        await checkPreferenceWrite(policyRevision, [
+          ...impacts(targetIds),
+          ...changedLayoutImpacts(preview),
+        ])
+      )
+      ensure(live() && Date.now() < trigger.grant.expires, 'denied')
+      ensure(
+        !globalThis.document?.querySelector?.(
+          '[data-icon-dragging="true"], [data-folder-modal="true"]'
+        ),
+        'conflict'
+      )
+    },
     authority: {
       now: Date.now,
       consume: () => refuse('denied'),
@@ -106,6 +125,7 @@ export async function execute(
         return refuse('conflict')
       const policy = await checkPreferenceWrite(fresh.policy.revision, impacts(targetIds))
       if (!policy.ok) return policy
+      policyRevision = fresh.policy.revision
       return success({ capability, targetIds })
     },
   }
@@ -185,7 +205,13 @@ export async function undo(
   )
     return 'cancelled'
   let approved = true
+  const affected: import('../preferences/index').PreferenceImpact[] = impacts(ids)
   const plans = createPlanCoordinator({
+    async beforeWrite() {
+      ensure(live(), 'denied')
+      unwrap(await checkPreferenceWrite(fresh.policy.revision, affected))
+      ensure(live(), 'denied')
+    },
     authority: {
       now: Date.now,
       current: check =>
@@ -211,7 +237,9 @@ export async function undo(
         (await snapshot(groupIds, signal, live)).baseline !== fresh.baseline
       )
         return refuse('conflict')
-      const policy = await checkPreferenceWrite(fresh.policy.revision, impacts(ids))
+      if (!row.preview) return refuse('missing')
+      affected.push(...changedLayoutImpacts(row.preview))
+      const policy = await checkPreferenceWrite(fresh.policy.revision, affected)
       return policy.ok ? success({ capability, targetIds: ids }) : policy
     },
   })

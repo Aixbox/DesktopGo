@@ -20,6 +20,7 @@ export type ReviewContext = {
   signal: AbortSignal
   isCurrent: () => boolean
   onUsage?: VisualUsageListener
+  beforeSend?: () => Promise<boolean>
 }
 export type VisualCandidate = { revision: number; suggestion: ThemeSuggestion }
 
@@ -113,6 +114,8 @@ export function createReview(
             if (used || !recipient || !config || !permitted()) return null
             used = true
             try {
+              if (context.beforeSend && !(await context.beforeSend())) return null
+              if (!permitted()) return null
               const data = frame.thumbnail()
               if (!data || !permitted()) return null
               const accent = await send(config, data, combined, permitted, onUsage)

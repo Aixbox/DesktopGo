@@ -56,6 +56,7 @@ import {
 export interface ScenarioHost {
   authority: Authority
   effects: EffectsPort
+  consumeBackup?: PlanHost['consumeBackup']
   search: { resolve: PlanHost['resolve']; actions: ActionExecutor }
   read: ScenarioReader
   measure: LayoutPipeline['measure']
@@ -103,7 +104,8 @@ function ruleAction(
   store: ScenarioStore,
   d: ActionDiff,
   request: ExecutionRequest,
-  undo: boolean
+  undo: boolean,
+  beforeWrite?: () => Promise<void>
 ) {
   return guarded<ActionEffect>(async () => {
     const { before, after, revision } = parseRules(d)
@@ -121,6 +123,7 @@ function ruleAction(
       check.confirmation && equal((check.args as { diff: ActionDiff }).diff, d),
       'confirmation-required'
     )
+    await beforeWrite?.()
     const grant = unwrap(host.authority.current(check))
     ensure(
       !request.signal.aborted &&
@@ -240,8 +243,19 @@ export function createScenarioService(host: ScenarioHost) {
       }
       const guard = () => checkPreferenceWrite(policyRevision, impacts, () => host.policy())
       const bridge = createPlanEffectAuthority(host.authority)
+      const beforeWrite = async () => {
+        unwrap(await guard())
+        ensure(!request.signal.aborted && host.current(request.context, direction, row), 'conflict')
+      }
       const effects = createSettingsEffects(
-        host.effects,
+        {
+          ...host.effects,
+          async write(changes, check, restoring) {
+            await beforeWrite()
+            check()
+            return host.effects.write(changes, check, restoring)
+          },
+        },
         bridge.effects,
         selected.filter((d): d is SettingDiff => d.kind === 'setting'),
         row.receipts
@@ -302,20 +316,20 @@ export function createScenarioService(host: ScenarioHost) {
           return success({ capability: sceneRules, targetIds: d.targetIds })
         })
       const actions: ActionExecutor = {
-        async apply(d, r) {
+        async apply(d, r, gate) {
           const valid = await guard()
           if (!valid.ok) return refuse(valid.reason)
           return d.capabilityId === sceneRules.id
-            ? ruleAction(host, store, d, r, false)
-            : host.search.actions.apply(d, r)
+            ? ruleAction(host, store, d, r, false, gate)
+            : host.search.actions.apply(d, r, gate)
         },
-        async compensate(receipt, r) {
+        async compensate(receipt, r, gate) {
           const valid = await guard()
           if (!valid.ok) return refuse(valid.reason)
           const d = ((r as AuthorizationCheck).args as { diff: ActionDiff }).diff
           if (d.capabilityId === sceneRules.id)
-            return receipt === d.id ? ruleAction(host, store, d, r, true) : refuse('invalid')
-          return host.search.actions.compensate(receipt, r)
+            return receipt === d.id ? ruleAction(host, store, d, r, true, gate) : refuse('invalid')
+          return host.search.actions.compensate(receipt, r, gate)
         },
       }
       // W02 owns layout writes (including inverse writes). Recheck after authority.consume
@@ -336,6 +350,8 @@ export function createScenarioService(host: ScenarioHost) {
       const plans = createPlanCoordinator(
         {
           authority: bridge.authority,
+          consumeBackup: host.consumeBackup,
+          beforeWrite,
           resolve,
           actions,
           settings: {

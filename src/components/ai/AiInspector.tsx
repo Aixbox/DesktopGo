@@ -247,7 +247,13 @@ function UsageDetails({
   )
 }
 
-export function AiInspector(props: InspectorProps & { config: AiConfig | null; busy: boolean }) {
+export function AiInspector(
+  props: InspectorProps & {
+    config: AiConfig | null
+    busy: boolean
+    structuredRules?: import('react').ReactNode
+  }
+) {
   const { session, usage, config, inspector, setInspector, busy, onLocalCommand } = props
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -303,7 +309,10 @@ export function AiInspector(props: InspectorProps & { config: AiConfig | null; b
               </button>
             </div>
             {inspector === 'memory' ? (
-              <MemoryEditor key={session?.id} busy={busy} />
+              <div className="space-y-4">
+                {props.structuredRules}
+                <MemoryEditor key={session?.id} busy={busy} />
+              </div>
             ) : (
               <div className="space-y-4">
                 <SessionContext display={display} model={model} />

@@ -35,15 +35,29 @@ type Props = {
   ) => Promise<{ request: ExecutionRequest; scopes: readonly ConfirmationScope[] } | null>
   showLayout?: (plan: PlanRef) => void
   proposal?: { name: string; copy?: string }
+  initialPreview?: ScenarioPreview
   onChanged?: () => void
 }
 const toggle = <T,>(values: T[], key: T) =>
   values.includes(key) ? values.filter(v => v !== key) : [...values, key]
 const field = 'rounded-lg border border-border bg-background px-3 py-2 text-sm'
 export function ScenarioManager(props: Props) {
-  return <Manager key={JSON.stringify([props.context, props.proposal])} {...props} />
+  return (
+    <Manager
+      key={JSON.stringify([props.context, props.proposal, props.initialPreview?.plan?.planId])}
+      {...props}
+    />
+  )
 }
-function Manager({ service, context, approve, showLayout, proposal, onChanged }: Props) {
+function Manager({
+  service,
+  context,
+  approve,
+  showLayout,
+  proposal,
+  initialPreview,
+  onChanged,
+}: Props) {
   const lang = getCurrentLanguage(),
     t = scenarioMessages[lang],
     p = preferenceMessages[lang],
@@ -57,7 +71,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
     [settings, setSettings] = useState<(typeof scenarioKeys)[number][]>([]),
     [search, setSearch] = useState<(typeof preferenceKeys)[number][]>([]),
     [rules, setRules] = useState<Rules>({})
-  const [view, setView] = useState<ScenarioPreview>(),
+  const [view, setView] = useState<ScenarioPreview | undefined>(initialPreview),
     [undo, setUndo] = useState(false),
     [approved, setApproved] = useState<string[]>([])
   const [busy, setBusy] = useState(false),
@@ -179,7 +193,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
         result.ok ? (undo ? t.undone : t.applied) : (t[result.reason as keyof typeof t] ?? t.failed)
       )
       setReload(x => x + 1)
-      onChanged?.()
+      if (result.ok) onChanged?.()
     })
   const label = (key: string) => {
     if (key === 'launchpadGridViewMode') return t.mode

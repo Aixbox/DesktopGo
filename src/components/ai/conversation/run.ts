@@ -34,6 +34,9 @@ export function runner(
             input.requireGroups &&
             input.draft &&
             selection.choice.kind === 'chat' &&
+            !selection.product &&
+            !selection.backup &&
+            !/备份|back\s*up/i.test(message.content) &&
             !selection.suggest
               ? await legacyEdit(
                   input,
