@@ -47,6 +47,18 @@ pub fn search(
     worker::search(dll_path, query, app_handle)
 }
 
+pub fn private_page(query: SearchQuery) -> Result<SearchResponse, String> {
+    #[cfg(windows)]
+    {
+        worker::private_page(query)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = query;
+        Err("EverythingUnavailable".into())
+    }
+}
+
 #[cfg(windows)]
 pub fn complete_snapshot(
     dll_path: &Path,

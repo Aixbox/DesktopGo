@@ -259,7 +259,7 @@ const shouldRewriteNormalizedValue = (raw: unknown | null, normalized: unknown) 
   return JSON.stringify(raw) !== JSON.stringify(normalized)
 }
 
-export const loadSearchSettings = async ({ readOnly = false } = {}): Promise<SearchSettings> => {
+const readSearchProfile = async (readOnly: boolean) => {
   const settings: SearchSettings = { ...DEFAULT_SEARCH_SETTINGS }
   const storageKeys = [
     ...(Object.values(SEARCH_SETTING_KEYS) as string[]),
@@ -311,7 +311,7 @@ export const loadSearchSettings = async ({ readOnly = false } = {}): Promise<Sea
   if (!settings.bestMatchFolders.presetsApplied) {
     settings.bestMatchFolders = withPresetFolders(
       settings.bestMatchFolders,
-      await loadPresetCatalogFolders()
+      await loadPresetCatalogFolders(readOnly)
     )
     pendingWrites.push([SEARCH_SETTING_KEYS.bestMatchFolders, settings.bestMatchFolders])
   }
@@ -320,14 +320,42 @@ export const loadSearchSettings = async ({ readOnly = false } = {}): Promise<Sea
     await writeRawSettings(pendingWrites)
   }
 
-  return settings
+  return { settings, rawValues, profileVersion }
+}
+
+export const loadSearchSettings = async ({ readOnly = false } = {}): Promise<SearchSettings> =>
+  (await readSearchProfile(readOnly)).settings
+
+export type SearchPreferenceKey = Exclude<
+  keyof SearchSettings,
+  'bestMatchFolders' | 'autoStartRuntime'
+>
+
+/** Private raw preconditions stay in the host, never in model arguments or the plan log. */
+export async function readSearchPreferences() {
+  const { settings, rawValues, profileVersion } = await readSearchProfile(true)
+  return {
+    settings,
+    migrationPending: profileVersion < SEARCH_PROFILE_VERSION,
+    expected: (key: SearchPreferenceKey) => rawValues.get(SEARCH_SETTING_KEYS[key]) ?? null,
+  }
+}
+
+export function commitSearchPreferences(
+  changes: Array<{
+    key: SearchPreferenceKey
+    expected: unknown
+    value: SearchSettings[SearchPreferenceKey]
+  }>
+) {
+  return invoke<void>('commit_search_preferences', { changes })
 }
 
 /**
  * 预设目录（开始菜单、桌面、快速启动的真实路径）。拿不到时返回空清单：
  * 没有目录只是最佳匹配少了候选，不该让整份设置加载失败。
  */
-export const loadPresetCatalogFolders = async (): Promise<CatalogFolder[]> => {
+export const loadPresetCatalogFolders = async (quiet = false): Promise<CatalogFolder[]> => {
   try {
     const presets = await getDefaultLauncherFolders()
     return presets.map(preset => ({
@@ -336,7 +364,7 @@ export const loadPresetCatalogFolders = async (): Promise<CatalogFolder[]> => {
       enabled: true,
     }))
   } catch (error) {
-    console.error('Failed to load preset catalog folders:', error)
+    if (!quiet) console.error('Failed to load preset catalog folders:', error)
     return []
   }
 }
