@@ -1,7 +1,11 @@
 import { invoke } from '@tauri-apps/api/core'
 import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import { getCurrentLanguage } from '../../lib/i18n/language'
-import { readLayoutStrict } from '../icon-grid/services/layoutStore'
+import {
+  LAYOUT_KEY,
+  SCROLL_LAYOUT_KEY,
+  parsePersistedLayoutStrict,
+} from '../icon-grid/services/layoutStore'
 import type { PersistedLayout } from '../icon-grid/model'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
 import type { DesktopIcon } from '@/types'
@@ -112,6 +116,14 @@ function references(layout: PersistedLayout | null, id: string) {
   )
 }
 
+async function rollbackEvidence(scope: 'paged' | 'scroll', id: string) {
+  const key = scope === 'paged' ? LAYOUT_KEY : SCROLL_LAYOUT_KEY
+  const raw = await invoke<string | null>('get_layout_payload', { key })
+  if (!raw || references(parsePersistedLayoutStrict(raw, scope), id)) throw websiteConflict()
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 // No URL lookup, title extraction or remote artwork. The managed native create
 // compares the approved library version under the same lock as the mutation.
 export function websiteBatch(baseline: string, icons: DesktopIcon[]) {
@@ -185,11 +197,14 @@ export function websiteBatch(baseline: string, icons: DesktopIcon[]) {
     for (const item of [...created].reverse()) {
       try {
         await verify(item)
-        const layouts = await Promise.all([readLayoutStrict('paged'), readLayoutStrict('scroll')])
-        if (layouts.some(layout => references(layout, item.id))) throw websiteConflict()
+        const rollbackLayouts = await Promise.all([
+          rollbackEvidence('paged', item.id),
+          rollbackEvidence('scroll', item.id),
+        ])
         const count = await invoke<number>('delete_icons', {
           aiManaged: true,
           expectedVersion: item.version,
+          rollbackLayouts,
           targets: [{ id: item.id }],
           preserveSourceFiles: true,
         })

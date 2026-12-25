@@ -15,7 +15,38 @@ pub async fn get_icons(
     let tauri::ipc::InvokeBody::Json(serde_json::Value::Object(payload)) = request.body() else {
         return Err("entry-conflict".into());
     };
-    if payload.contains_key("managed_versions") {
+    if let Some(value) = payload.get("manualSnapshot") {
+        #[cfg(windows)]
+        {
+            let batch: icons::deletion::Batch =
+                serde_json::from_value(value.clone()).map_err(|_| "entry-conflict")?;
+            let access = payload
+                .get("access")
+                .map(|v| v.as_str().map(str::to_owned).ok_or("entry-conflict"))
+                .transpose()?;
+            if !payload
+                .keys()
+                .all(|k| matches!(k.as_str(), "manualSnapshot" | "iconSize" | "access"))
+            {
+                return Err("entry-conflict".into());
+            }
+            batch.authorize(window.label(), access.is_some())?;
+            return tauri::async_runtime::spawn_blocking(move || {
+                let grant = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
+                icons::manual_snapshot(window.app_handle(), &batch, &grant).map(Some)
+            })
+            .await
+            .map_err(|_| "entry-conflict")?;
+        }
+        #[cfg(not(windows))]
+        return Err("entry-conflict".into());
+    }
+    if !payload.keys().all(|key| {
+        matches!(
+            key.as_str(),
+            "iconSize" | "revision" | "onlyIfChanged" | "managedVersions"
+        )
+    }) {
         return Err("entry-conflict".into());
     }
     let managed_versions = payload.get("managedVersions").cloned();
@@ -282,20 +313,18 @@ pub fn delete_icons(
     request: tauri::ipc::Request<'_>,
 ) -> Result<usize, String> {
     use tauri::Manager;
-    let guard = entry_guard(request.body())?;
-    if guard.is_some()
-        && (targets.len() != 1 || access.is_some() || preserve_source_files != Some(true))
-    {
-        return Err("entry-conflict".into());
-    }
-    if let Some(token) = &access {
-        crate::hidden_icons::check(&window, token)?;
+    let guard =
+        icons::deletion::parse(request.body(), window.label(), entry_guard(request.body())?)?;
+    let grant = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
+    grant.check()?;
+    if let icons::deletion::Guard::Manual(batch, _) = &guard {
+        batch.authorize(window.label(), grant.hidden())?;
     }
     icons::delete_icons(
         window.app_handle().clone(),
         targets,
         preserve_source_files.unwrap_or(false),
-        access.is_some(),
+        &grant,
         guard,
     )
 }

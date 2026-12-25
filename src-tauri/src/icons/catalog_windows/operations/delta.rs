@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 const CONFLICT: &str = "entry-conflict";
 
-fn managed_base(app: &tauri::AppHandle) -> PathBuf {
+pub(super) fn managed_base(app: &tauri::AppHandle) -> PathBuf {
     use crate::storage_profile::{scoped_dir, Profile};
     use tauri::Manager;
     scoped_dir(&app.state::<Profile>().local_root)
@@ -27,7 +27,7 @@ fn managed_base(app: &tauri::AppHandle) -> PathBuf {
 // Never let serde migration defaults grant visibility. Decode directly too so
 // duplicate fields cannot be silently collapsed by serde_json::Value. A managed
 // write must round-trip every field, not silently upgrade an old/future format.
-fn strict_snapshot(path: &Path) -> Result<IconSnapshot, String> {
+pub(super) fn strict_snapshot(path: &Path) -> Result<IconSnapshot, String> {
     let bytes = std::fs::read(path).map_err(|_| CONFLICT)?;
     let snapshot: IconSnapshot = serde_json::from_slice(&bytes).map_err(|_| CONFLICT)?;
     if snapshot.version != ICON_SNAPSHOT_VERSION

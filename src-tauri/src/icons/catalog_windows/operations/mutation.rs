@@ -1,3 +1,9 @@
+mod manual;
+mod rollback;
+use super::delta;
+use crate::hidden_icons::EditAccess;
+use crate::icons::deletion::{Batch, Guard, Mode, CONFLICT};
+pub(crate) use manual::manual_snapshot;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -142,22 +148,24 @@ fn delete_icons_in_snapshot_windows(
     app_handle: &tauri::AppHandle,
     id_set: &HashSet<String>,
     preserve_source_files: bool,
-    hidden: bool,
-    expected: Option<&str>,
+    grant: &EditAccess<'_>,
+    guard: &Guard,
 ) -> Result<usize, String> {
-    let _library = lock_icon_library_for_edit()?;
+    let hidden = grant.hidden();
+    grant.check()?;
     if id_set.is_empty() {
         return Ok(0);
     }
 
     let source = IconSource::Library;
-    let mut snapshot = match expected {
-        Some(token) => super::delta::guarded_snapshot(
+    let mut snapshot = match guard {
+        Guard::Manual(batch, expected) => manual::verify(app_handle, batch, expected)?,
+        Guard::Managed(token) | Guard::Rollback(token, _) => delta::guarded_snapshot(
             app_handle,
             Some(id_set.iter().next().ok_or("entry-conflict")?),
             token,
         )?,
-        None => match read_icon_snapshot(app_handle, source)? {
+        Guard::Legacy => match read_icon_snapshot(app_handle, source)? {
             Some(snapshot) => snapshot,
             None => return Ok(0),
         },
@@ -177,25 +185,49 @@ fn delete_icons_in_snapshot_windows(
         return Ok(0);
     }
 
+    if matches!(guard, Guard::Rollback(..)) && removed_items[0].item_type != "website" {
+        return Err(CONFLICT.into());
+    }
+    let manual = match guard {
+        Guard::Manual(batch, _) => Some(batch),
+        _ => None,
+    };
+    grant.check()?;
     let managed_entry_dir = icon_entry_dir_windows(app_handle)?;
-    let (outcomes, result) = delete_items(
+    let (outcomes, result) = delete_items_filtered(
         &removed_items,
         &managed_entry_dir,
         |item| remove_cached_icon_file(app_handle, &item.icon),
-        || DeletePolicy {
-            preserve: preserve_source_files,
-            all: read_delete_source_setting(app_handle),
-            new: read_delete_new_file_source_setting(app_handle),
+        || match manual {
+            Some(batch) => manual_policy(batch),
+            None => (
+                DeletePolicy {
+                    preserve: preserve_source_files,
+                    all: read_delete_source_setting(app_handle),
+                    new: read_delete_new_file_source_setting(app_handle),
+                },
+                None,
+            ),
         },
         delete_paths_to_recycle_bin,
     );
     let result = result.and_then(|()| write_icon_snapshot(app_handle, source, &snapshot));
     let count = removed_items.len();
+    let uncertain = manual.is_some()
+        && outcomes.iter().any(|v| {
+            matches!(
+                v,
+                SourceResult::Missing | SourceResult::RecycleFailed | SourceResult::Unconfirmed
+            )
+        });
     let records = deletion_records(&removed_items, outcomes, result.is_ok());
     if hidden {
         snapshot.icons.extend(removed_items);
     }
     record(app_handle, records, &snapshot.icons);
+    if manual.is_some() && (uncertain || result.is_err()) {
+        return Err("deletion-incomplete".into());
+    }
     result.map(|()| count)
 }
 
@@ -217,13 +249,49 @@ struct DeletePolicy {
     new: bool,
 }
 
-// Cleanup and recycling precede the snapshot commit. Keep the outcomes even
-// if cleanup stops halfway or the snapshot cannot be replaced.
+type SourcePolicy<'a> = (DeletePolicy, Option<HashSet<&'a str>>);
+
+fn manual_policy(batch: &Batch) -> SourcePolicy<'_> {
+    let approved: HashSet<_> = batch
+        .items
+        .iter()
+        .filter(|i| !i.preserve_source_files)
+        .map(|i| i.id.as_str())
+        .collect();
+    (
+        DeletePolicy {
+            preserve: approved.is_empty(),
+            all: batch.policy[0],
+            new: batch.policy[1],
+        },
+        Some(approved),
+    )
+}
+
+#[cfg(test)]
 fn delete_items(
     items: &[SnapshotIconItem],
     managed_dir: &Path,
     remove_cache: impl Fn(&SnapshotIconItem) -> Result<(), String>,
     policy: impl FnOnce() -> DeletePolicy,
+    recycle: impl FnOnce(&[PathBuf]) -> Result<(), String>,
+) -> (Vec<SourceResult>, Result<(), String>) {
+    delete_items_filtered(
+        items,
+        managed_dir,
+        remove_cache,
+        || (policy(), None),
+        recycle,
+    )
+}
+
+// Cleanup and recycling precede the snapshot commit. Keep the outcomes even
+// if cleanup stops halfway or the snapshot cannot be replaced.
+fn delete_items_filtered<'a>(
+    items: &[SnapshotIconItem],
+    managed_dir: &Path,
+    remove_cache: impl Fn(&SnapshotIconItem) -> Result<(), String>,
+    policy: impl FnOnce() -> SourcePolicy<'a>,
     recycle: impl FnOnce(&[PathBuf]) -> Result<(), String>,
 ) -> (Vec<SourceResult>, Result<(), String>) {
     let mut outcomes = vec![SourceResult::Kept; items.len()];
@@ -255,14 +323,19 @@ fn path_present(path: &Path) -> Option<bool> {
 fn recycle_sources(
     items: &[SnapshotIconItem],
     managed_dir: &Path,
-    policy: DeletePolicy,
+    (policy, approved): SourcePolicy<'_>,
     outcomes: &mut [SourceResult],
     recycle: impl FnOnce(&[PathBuf]) -> Result<(), String>,
 ) {
     let mut paths = Vec::new();
     let mut attempts = Vec::new();
     for (index, item) in items.iter().enumerate() {
-        if policy.preserve || !(policy.all || (policy.new && item.origin == "new")) {
+        if approved
+            .as_ref()
+            .is_some_and(|ids| !ids.contains(item.id.as_str()))
+            || policy.preserve
+            || !(policy.all || (policy.new && item.origin == "new"))
+        {
             continue;
         }
         let path = Path::new(&item.path);
@@ -284,9 +357,6 @@ fn recycle_sources(
         return;
     }
     let result = recycle(&paths);
-    if let Err(error) = &result {
-        eprintln!("Failed to recycle source files: {error}");
-    }
     // The shell reports one status for the batch. A missing source after an
     // aborted operation does not prove that it reached the Recycle Bin.
     for ((index, before), path) in attempts.into_iter().zip(paths) {
@@ -396,10 +466,12 @@ pub(in crate::icons) fn delete_icons_windows(
     app_handle: &tauri::AppHandle,
     targets: &[IconMutationTarget],
     preserve_source_files: bool,
-    hidden: bool,
-    expected: Option<&str>,
+    grant: &EditAccess<'_>,
+    guard: Guard,
 ) -> Result<usize, String> {
-    if expected.is_some() && (targets.len() != 1 || hidden || !preserve_source_files) {
+    if matches!(guard, Guard::Managed(_) | Guard::Rollback(..))
+        && (targets.len() != 1 || grant.hidden() || !preserve_source_files)
+    {
         return Err("entry-conflict".into());
     }
     if targets.is_empty() {
@@ -410,5 +482,17 @@ pub(in crate::icons) fn delete_icons_windows(
         .iter()
         .map(|target| target.id.clone())
         .collect::<HashSet<_>>();
-    delete_icons_in_snapshot_windows(app_handle, &id_set, preserve_source_files, hidden, expected)
+    let _library = lock_icon_library_for_edit()?;
+    let write = || {
+        delete_icons_in_snapshot_windows(app_handle, &id_set, preserve_source_files, grant, &guard)
+    };
+    match &guard {
+        Guard::Rollback(_, hashes) => rollback::run(
+            &delta::managed_base(app_handle),
+            &targets[0].id,
+            hashes,
+            write,
+        ),
+        _ => write(),
+    }
 }
