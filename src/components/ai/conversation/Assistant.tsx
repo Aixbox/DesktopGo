@@ -9,9 +9,14 @@ import { isLayout, type Choice } from './scope'
 import { settingTargets } from '../settings/plan'
 import { textFor, statusZh } from './messages'
 import { assistantModules } from './extensions'
+import { ResourceControls } from './ResourceControls'
 import { QuestionCard, PlanCard } from './Cards'
 
 function describe(choice: Choice, t: ReturnType<typeof textFor>) {
+  if (choice.kind === 'resources')
+    return `${t('图标管理')} · ${t('已选')} ${choice.selectedIds.length}`
+  if (choice.kind === 'versions')
+    return `${t('布局库')} · ${choice.layoutMode} · ${choice.selectedIds[0] ?? t('全部版本')} ${choice.versionRevision === undefined ? '' : `v${choice.versionRevision}`}`
   if (isLayout(choice))
     return [
       t(choice.layoutMode === 'paged' ? '分页布局' : '侧栏布局'),
@@ -57,11 +62,16 @@ export function Assistant({
   const presets = [
     ['智能整理', '按用途整理侧栏，不动 Dock', 'scroll'],
     ['外观设计', '将主题切换为深色，图标调小', 'settings'],
-    ['图标管理', '查看所选图标的名称与用途', 'container'],
+    ['图标管理', '查看所选图标的名称与用途', 'resources'],
+    ['布局库', '比较布局版本，先不要应用', 'versions'],
     ['设置', '查看当前设置，先不要修改', 'settings'],
     ['诊断与帮助', '解释当前网格设置和生效条件', 'settings'],
   ]
   function change(value: string) {
+    if (value === 'resources' || value === 'versions') {
+      void c.safely(() => c.openResources(value))
+      return
+    }
     if (value === 'container') {
       void c.safely(c.containers)
       return
@@ -113,6 +123,8 @@ export function Assistant({
           <option value="chat">{t('仅聊天')}</option>
           <option value="scroll">{t('整个侧栏布局')}</option>
           <option value="paged">{t('整个分页布局')}</option>
+          {choice.kind !== 'resources' && <option value="resources">{t('图标管理')}</option>}
+          {choice.kind !== 'versions' && <option value="versions">{t('布局库')}</option>}
           <option value="settings">{t('设置')}</option>
         </select>
         <button type="button" disabled={selection.locked} onClick={() => change('container')}>
@@ -137,6 +149,49 @@ export function Assistant({
           />{' '}
           {t('仅建议')}
         </label>
+        {(choice.kind === 'settings' ||
+          (choice.kind === 'category' && choice.category === 'wallpaper') ||
+          (choice.kind === 'item' && choice.key === 'launchpadBackgroundImage')) && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!selection.original}
+              onChange={e => c.choose(choice, { original: e.target.checked })}
+            />{' '}
+            {t('仅本次允许读取本机壁纸原图以生成预览')}
+          </label>
+        )}
+        {choice.kind === 'versions' && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!selection.replaceDock}
+              onChange={e => c.choose(choice, { replaceDock: e.target.checked })}
+            />{' '}
+            {t('允许按布局版本替换固定栏')}
+          </label>
+        )}
+        {choice.kind === 'resources' && choice.selectedIds.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              c.choose(
+                {
+                  kind: 'selection',
+                  source: 'library',
+                  layoutMode: choice.layoutMode,
+                  containerId: null,
+                  selectedIds: choice.selectedIds,
+                  libraryVersion: choice.libraryVersion,
+                  entryId: crypto.randomUUID(),
+                },
+                { locked: false }
+              )
+            }
+          >
+            {t('在布局中整理所选对象')}
+          </button>
+        )}
         {!!linked.length && (
           <label>
             <input
@@ -204,7 +259,11 @@ export function Assistant({
           <button
             type="button"
             disabled={s.busy}
-            onClick={() => c.choose(pending, { locked: false })}
+            onClick={() =>
+              c.choose(pending, {
+                locked: pending.kind === 'versions' || pending.kind === 'resources',
+              })
+            }
           >
             {t('切换并停止旧任务')}
           </button>
@@ -264,7 +323,12 @@ export function Assistant({
       )}
       {s.error && (
         <p role="alert">
-          {en ? s.error : (statusZh[s.error] ?? s.error)} · {t('请重新选择目标或重新生成方案')}
+          {s.error === 'wallpaperExpired'
+            ? t('旧壁纸授权已失效，请在外观设置中手动恢复。')
+            : en
+              ? s.error
+              : (statusZh[s.error] ?? s.error)}{' '}
+          · {t('请重新选择目标或重新生成方案')}
         </p>
       )}
       {s.question && (
@@ -311,6 +375,15 @@ export function Assistant({
               )}
           </p>
         ))}
+      {choice.kind === 'resources' && !choice.selectedIds.length && (
+        <p>{t('请在图标库勾选后打开 AI 助手；也可在本机添加入口。')}</p>
+      )}
+      <ResourceControls
+        key={`${selection.generation}:${s.resources?.context.taskId}`}
+        c={c}
+        en={en}
+        disabled={!!(disabled || pending)}
+      />
       {s.extra}
       {s.shortcuts && <ShortcutRecovery language={en ? 'en' : 'zh'} live={s.shortcuts} />}
       {s.noChange && <p role="status">{t('无实际变化')}</p>}

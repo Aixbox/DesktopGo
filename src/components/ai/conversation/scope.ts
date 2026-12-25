@@ -13,10 +13,13 @@ import type { LaunchpadEntry } from '../preview/entry'
 import { describeSetting, settingKeys } from '../settings/index'
 import { publicValue } from '../runtime/privacy'
 import { ensure } from '../plans/journal'
+import type { ResourceChoice } from './resourceEntry'
+import { widgetSchemas, pageId } from '../resources/widgets/index'
 import { pinnedIds } from './inventory'
 
 export type Choice =
-  | LaunchpadEntry
+  | (LaunchpadEntry & { libraryVersion?: string })
+  | ResourceChoice
   | SettingsHint
   | { kind: 'all'; layoutMode: LaunchpadGridViewMode }
   | { kind: 'settings' | 'chat' }
@@ -28,6 +31,9 @@ export type Selection = {
   generation: number
   destinationId?: string
   related?: readonly SettingKey[]
+  original?: boolean
+  replaceDock?: boolean
+  categories?: boolean
 }
 export type Inventory = {
   identity?: string
@@ -38,7 +44,7 @@ export type Inventory = {
 export const isLayout = (
   choice: Choice
 ): choice is LaunchpadEntry | { kind: 'all'; layoutMode: LaunchpadGridViewMode } =>
-  'layoutMode' in choice
+  'layoutMode' in choice && choice.kind !== 'versions' && choice.kind !== 'resources'
 export const callerId = 'desktopgo.assistant.v1'
 export function impact(id: string, setting = false): PreferenceImpact {
   if (!setting) return { id, topics: ['layout', 'grouping', 'icons', 'folders', 'sidebar'] }
@@ -83,7 +89,11 @@ export function resolveScope(
 ) {
   const { choice, locked, suggest, generation } = selection
   const { layout, icons, mode } = inventory
-  const reserved = reserveLayoutIds(choice.kind === 'all' ? 24 : 0)
+  const reserved = {
+    ...reserveLayoutIds(choice.kind === 'all' ? 24 : 0),
+    reservedWidgetIds:
+      choice.kind === 'all' ? Array.from({ length: 8 }, () => `widget:${crypto.randomUUID()}`) : [],
+  }
   const settings = [
     ...settingsFor(choice),
     ...(choice.kind === 'item' ? (selection.related ?? []) : []),
@@ -98,13 +108,14 @@ export function resolveScope(
           i.hiddenEntry || i.item_type === 'special' || /[\\/]/.test(i.id) || !publicValue(i.id, [])
       )
       .map(i => i.id),
-    ...pinnedIds(layout),
+    ...(choice.kind === 'versions' ? [] : pinnedIds(layout)),
   ])
   const selectedIds = 'selectedIds' in choice ? [...choice.selectedIds] : []
   const explicitFolders = folders.filter(f => selectedIds.includes(`folder:${f.id}`))
   // Only the explicitly picked unit may move. Its members are part of the local
   // write set, not loose icons and never separate model-visible targets.
   for (const f of folders) {
+    if (choice.kind === 'versions' || choice.kind === 'resources') continue
     const id = `folder:${f.id}`
     if (
       explicitFolders.includes(f) &&
@@ -137,7 +148,18 @@ export function resolveScope(
       }
       reserved.reservedGroupIds.forEach(id => allowed.add(id))
       allowed.add(reserved.reservedFolderId)
-      operations.push(...Object.keys(descriptions))
+      operations.push(...Object.keys(descriptions), ...Object.keys(widgetSchemas))
+      reserved.reservedWidgetIds.forEach(id => allowed.add(id))
+      layout?.items.forEach(i => {
+        if (i.type === 'widget') allowed.add(`widget:${i.id}`)
+      })
+      if (mode === 'paged')
+        for (
+          let i = 1;
+          i <= Math.ceil((layout?.slots?.length ?? 0) / (layout?.pageSize || 1)) + 1;
+          i++
+        )
+          allowed.add(pageId(i))
     } else if (choice.kind === 'background' || choice.kind === 'group') {
       ensure(containerId && candidates(inventory).some(g => g.id === containerId), 'missing')
       const group = groups.find(g => g.id === containerId)
@@ -194,6 +216,15 @@ export function resolveScope(
       if (!operations.includes('folder.create')) operations.push('folder.create')
     }
     if (selection.web) operations.push('web.lookup')
+  }
+  if (choice.kind === 'resources' || choice.kind === 'versions') {
+    ensure(choice.layoutMode === sourceMode, 'conflict')
+    selectedIds.forEach(id => allowed.add(id))
+    if (choice.kind === 'resources')
+      ensure(
+        selectedIds.every(id => ids.has(id)),
+        'missing'
+      )
   }
   const allowedIds = [...allowed].filter(id => !protectedIds.has(id))
   const scope = protectScope(

@@ -84,7 +84,8 @@ interface Props {
   run: (call: CapabilityCall, signal: AbortSignal) => Promise<Result<unknown>>
 }
 export function EntryPanel({ manager, locale, context, items, run }: Props) {
-  const [kind, setKind] = useState<EntryKind>('import')
+  const offered = entryKinds.filter(k => context.scope.operations.includes(entryInfo(k, true).id))
+  const [kind, setKind] = useState<EntryKind>(() => offered[0] ?? 'import')
   const [target, setTarget] = useState('')
   const [value, setValue] = useState('')
   const [url, setUrl] = useState('')
@@ -153,7 +154,7 @@ export function EntryPanel({ manager, locale, context, items, run }: Props) {
             setKind(e.target.value as EntryKind)
           }}
         >
-          {entryKinds.map(k => (
+          {offered.map(k => (
             <option key={k} value={k}>
               {entryInfo(k).aliases[locale === 'zh' ? 0 : 1]}
             </option>

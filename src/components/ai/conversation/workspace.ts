@@ -36,6 +36,7 @@ import {
 } from '../settings/index'
 import { createPiHost } from '../runtime/catalog'
 import { publicValue } from '../runtime/privacy'
+import { registerWidgetCapabilities } from '../resources/widgets/index'
 import { webForbidden } from './history'
 import { buildLayout, hydrate, summarize } from './layout'
 import { settingsOf } from './approval'
@@ -49,7 +50,10 @@ export type WorkspaceOptions = {
   authority: Authority
   inventory: Inventory
   settings: SettingsSnapshot
-  reserved: Pick<GroupSnapshot, 'reservedFolderId' | 'reservedGroupIds'>
+  reserved: Pick<GroupSnapshot, 'reservedFolderId' | 'reservedGroupIds'> & {
+    reservedWidgetIds?: string[]
+  }
+  pipeline?: LayoutPipeline
   measure: LayoutPipeline['measure']
   storage?: JournalStorage
   current: () => boolean
@@ -78,10 +82,27 @@ export function createWorkspace(options: WorkspaceOptions) {
     { authority, resolve: async () => refuse('confirmation-required') },
     {
       storage: options.storage,
-      pipeline: {
+      pipeline: options.pipeline ?? {
         measure,
         async build(input) {
           ensure(current() && equal(input.context, context), 'conflict')
+          if (input.selected.some(d => d.capabilityId.startsWith('widget.'))) {
+            const source = staged ?? input.previous
+            ensure(
+              source &&
+                !source.edits.length &&
+                input.selected.length === 1 &&
+                equal(source.measurement.geometryKey, input.measurement.geometryKey) &&
+                equal(source.original, inventory.layout),
+              'conflict'
+            )
+            return {
+              original: source.original,
+              mode: source.mode,
+              draft: source.draft,
+              actions: input.selected,
+            }
+          }
           return buildLayout(input, inventory, staged, full)
         },
       },
@@ -165,6 +186,34 @@ export function createWorkspace(options: WorkspaceOptions) {
       }
     })
   }
+  if (context.scope.operations.includes('widget.query'))
+    registerWidgetCapabilities(host.registry, {
+      read: ctx =>
+        current() && equal(context, ctx) && group
+          ? { ...group, reservedWidgetIds: reserved.reservedWidgetIds ?? [] }
+          : null,
+      stage: (change, request) =>
+        guarded(async () => {
+          assertActive(request)
+          ensure(group && equal(group.preview, change.before) && !staged && !plan, 'conflict')
+          staged = change.preview
+          try {
+            const result = await patch(
+              {
+                changes: change.diffs,
+                layoutIds: change.diffs.map(d => d.id),
+                settingsVersion: change.preview.settings,
+              },
+              request,
+              true
+            )
+            ensure(result, 'conflict')
+            return success({ planId: result.planId, revision: result.revision })
+          } finally {
+            staged = undefined
+          }
+        }),
+    })
   const groupHost = {
     read: (ctx: OperationContext) => (current() && equal(ctx, context) ? (group ?? null) : null),
     stage,
@@ -309,6 +358,14 @@ export function createWorkspace(options: WorkspaceOptions) {
         (call.args as { targetId?: string })?.targetId !== options.destinationId
       )
         return refuse('denied')
+      if (
+        plan?.diffs.some(
+          d =>
+            d.kind === 'action' && /^(widget\.|resources\.|entry\.|library\.)/.test(d.capabilityId)
+        ) &&
+        host.registry.list().find(c => c.id === call.id)?.risk !== 'L0'
+      )
+        return refuse('conflict')
       const result = await host.registry.execute(call, request)
       if (result.ok && call.id === 'group.move' && options.destinationId) {
         // W03 must authorize children locally. Only report the selected unit and
@@ -330,11 +387,22 @@ export function createWorkspace(options: WorkspaceOptions) {
     // stored plan context intact so a later revision can still preserve other items.
     const allowed = (id: string) => {
       if (id === 'web.lookup' && webForbidden(instruction)) return false
-      if (/只查用途|只读|只分析|不动布局|lookup only|read only/i.test(instruction))
+      if (
+        id === 'resources.categories.plan' &&
+        /不动布局/.test(instruction) &&
+        !/只读|只分析|read only/i.test(instruction)
+      )
+        return true
+      if (/只查用途|只读|只分析|不动布局|先别删|lookup only|read only/i.test(instruction))
         return [
           'assistant.selection',
           'assistant.ask',
           'settings.query',
+          'resources.icons.audit',
+          'resources.categories.query',
+          'widget.query',
+          'library.list',
+          'library.compare',
           'group.query',
           'web.lookup',
         ].includes(id)
@@ -353,21 +421,24 @@ export function createWorkspace(options: WorkspaceOptions) {
           'group.query',
           'group.edit',
           'folder.rename',
+          'entry.rename.preview',
+          'library.rename',
         ].includes(id)
       return (
         id !== 'folder.create' ||
         !/不建文件夹|不要文件夹|不创建文件夹|no folders/i.test(instruction)
       )
     }
-    const continuation = plan
-      ? host.remember(plan.context, {
-          readOperation: 'assistant.selection',
-          version: 1,
-          targetIds: [...new Set(plan.confirmations.flatMap(c => c.targetIds))],
-          constraints: ['Dock unchanged. Preserve manual moves.'],
-          plan,
-        })
-      : undefined
+    const continuation =
+      plan && !options.pipeline && !context.scope.operations.includes('resources.icons.audit')
+        ? host.remember(plan.context, {
+            readOperation: 'assistant.selection',
+            version: 1,
+            targetIds: [...new Set(plan.confirmations.flatMap(c => c.targetIds))],
+            constraints: ['Dock unchanged. Preserve manual moves.'],
+            plan,
+          })
+        : undefined
     return {
       ...host.bind(context, {
         continuation,

@@ -34,7 +34,10 @@ import {
   ToggleRow,
 } from '@/components/ui/setting-components'
 import { useToast } from '@/components/ui/toast'
+import { listenPersonalPicker, type Picker } from '../ai/conversation/visibilityEntry'
+import { PersonalVisibility } from './PersonalVisibility'
 import { recycles } from './managerDeletion'
+import { askAboutIcons } from './askAboutIcons'
 import type { IconManagerItem, IconManagerViewMode, IconMutationTarget } from '@/types'
 import {
   RefreshCw,
@@ -64,7 +67,16 @@ const ICON_MANAGER_VIEW_MODE_OPTIONS: {
   { label: '宫格', value: 'grid', icon: <LayoutGrid className="h-3.5 w-3.5" /> },
 ]
 
-export function IconManagerPanel({ target }: { target?: { id: string } }) {
+export function IconManagerPanel(props: { target?: { id: string } }) {
+  const [picker, show] = useState<Picker | null>(null)
+  useEffect(() => listenPersonalPicker(show), [])
+  return picker ? (
+    <PersonalVisibility key={picker.id} picker={picker} close={() => show(null)} />
+  ) : (
+    <ManagerContent {...props} />
+  )
+}
+function ManagerContent({ target }: { target?: { id: string } }) {
   const { access, prompt, configured } = useHiddenAccess()
   const [filter, setFilter] = useState<IconVisibilityFilter>('all')
   // 同一页面可再次收到跳转。仅在目标对象更新时发起验证，取消或锁定后不重弹。
@@ -533,11 +545,19 @@ function IconManagerList({
               <Button
                 variant="outline"
                 size="sm"
-                onClick={handleOpenAiOrganize}
-                disabled={controlsDisabled || !!access || allIcons.length === 0}
+                onClick={() =>
+                  void askAboutIcons(
+                    filteredIcons.filter(i => selectedIconIdSet.has(i.id)),
+                    libraryVersion,
+                    handleOpenAiOrganize
+                  ).then(ok => {
+                    if (!ok) toast.error(translate('无法打开 AI 对话窗口，请重试。'))
+                  })
+                }
+                disabled={controlsDisabled || !!access || !filteredSelectedCount || !libraryVersion}
               >
                 <Bot className="h-3.5 w-3.5" />
-                {translate('AI 整理')}
+                {translate('AI 助手')} ({filteredSelectedCount})
               </Button>
               <InvalidIconScanDialog
                 disabled={controlsDisabled || !!access}

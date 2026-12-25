@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { compile } from '@earendil-works/pi-schema'
+import { desktopEntries } from '../entries/service'
 import { hiddenIcons, HIDDEN_ENTRY, HIDDEN_PATH } from '../../../../lib/hiddenIcons'
 import {
   loadBuiltinIconCategories,
@@ -63,6 +64,16 @@ export function desktopCategoryPorts() {
     invalidate: web.invalidate,
     access: hiddenIcons.snapshot,
     list: hiddenIcons.list,
+    async selected(ids: readonly string[]) {
+      const rows = []
+      for (const id of ids) {
+        const lib = await desktopEntries.read(id, 'remove')
+        if (lib.changed.length !== 1 || lib.changed[0].id !== id || !lib.managed_versions[id])
+          throw Error('conflict')
+        rows.push({ ...lib.changed[0], hidden: false })
+      }
+      return rows
+    },
     async visibility(id: string, hide: boolean, access: string) {
       // Do not enter the setupHide retry flow after approval. Verify again even for hide.
       if (hiddenIcons.snapshot().access !== access) throw Error('locked')
@@ -139,7 +150,7 @@ export function createCategoryService(authority: Authority, ports: Ports = deskt
   }
   async function names(ids: readonly string[]) {
     if (!ids.length) return []
-    const visible = await ports.list()
+    const visible = ports.selected ? await ports.selected(ids) : await ports.list()
     return ids.map(id => {
       const item = visible.find(i => i.id === id)
       if (

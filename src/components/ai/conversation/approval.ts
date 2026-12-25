@@ -17,6 +17,8 @@ import { equal } from '../plans/layout'
 import { operation, targets } from '../plans/planning'
 import { checkPreferenceWrite } from '../preferences/index'
 import { describeSetting } from '../settings/index'
+import { widgetSchemas } from '../resources/widgets/index'
+import type { ResourcePorts } from './resources'
 import { callerId, impact } from './scope'
 
 export const selected = (plan: ChangePlan) =>
@@ -51,6 +53,7 @@ export async function approve(input: {
   separate: readonly ConfirmationScope[]
   current: () => OperationContext | undefined
   port: EffectsPort
+  resources?: ResourcePorts
   storage?: JournalStorage
   signal: AbortSignal
   checkPolicy?: typeof checkPreferenceWrite
@@ -71,7 +74,11 @@ export async function approve(input: {
   const approvals = plan.confirmations.filter(
     scope => scope.risk === 'L2' || input.separate.some(a => equal(a, scope))
   )
-  if (approvals.length !== selected(plan).length || selected(plan).some(d => d.risk === 'L4'))
+  if (
+    approvals.length !== selected(plan).length ||
+    (selected(plan).some(d => d.risk === 'L4') &&
+      (!input.resources || plan.diffs.length !== 1 || context.mode !== 'collaborate'))
+  )
     return refuse('confirmation-required')
   const authority = scopeAuthority(current, Date.now() + 60000)
   const consumed = new Set<string>()
@@ -99,6 +106,7 @@ export async function approve(input: {
     )
   const guardedPort: EffectsPort = {
     read: port.read,
+    available: port.available,
     async write(changes, guard, restoring) {
       if (!(await policy()).ok) throw new Error('protected')
       guard()
@@ -108,7 +116,9 @@ export async function approve(input: {
   let verified = false
   const host: PlanHost = {
     authority: bridge.authority,
-    async resolve(row, d, action) {
+    actions: input.resources?.actions,
+    inspect: input.resources?.inspect,
+    async resolve(row, d, action, request) {
       if (
         action !== direction ||
         !equal(row.plan, plan) ||
@@ -121,6 +131,10 @@ export async function approve(input: {
       }
       const live = await policy()
       if (!live.ok) return live
+      if (input.resources) {
+        if (plan.diffs.length !== 1 || d.kind !== 'action') return refuse('denied')
+        return input.resources.resolve(row, d, action, request)
+      }
       if (d.kind === 'setting') {
         const info = describeSetting(d.key)
         if (info.risk !== d.risk || info.preview !== d.preview || info.preview === 'none')
@@ -137,7 +151,11 @@ export async function approve(input: {
         !row.layoutIds.includes(d.id) ||
         !row.preview ||
         (d.capabilityId !== 'folder.rename' &&
-          !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId)) ||
+          !Object.prototype.hasOwnProperty.call(descriptions, d.capabilityId) &&
+          !(
+            d.capabilityId !== 'widget.query' &&
+            Object.prototype.hasOwnProperty.call(widgetSchemas, d.capabilityId)
+          )) ||
         d.risk !== 'L2' ||
         d.capabilityVersion !== 1 ||
         d.recovery !== 'undo'

@@ -2,12 +2,7 @@ import type { ReactNode } from 'react'
 import { emitTo } from '@tauri-apps/api/event'
 import { readClassification } from './classification'
 import { loadCategorySnapshot } from '../../../lib/aiIconCategories'
-import {
-  projectedInventory,
-  projectionRequest,
-  requestInventory,
-  watchInventory,
-} from './inventory'
+import { requestInventory, watchInventory } from './inventory'
 import { webForbidden, questionMemory } from './history'
 import { peekSetting } from '../../../lib/settingsStore'
 import { usageSessionRef } from '../../../lib/aiUsage'
@@ -17,7 +12,6 @@ import {
   readLayoutStrict,
 } from '../../icon-grid/services/layoutStore'
 import {
-  checkScope,
   refuse,
   type Answer,
   type ChangePlan,
@@ -26,7 +20,8 @@ import {
   type ExecutionRequest,
   type SettingKey,
 } from '../contracts'
-import { observeSettings, shortcuts, type Observations } from '../effects'
+import { createDesktopSettingsHost } from '../effects/wallpaperHost'
+import { shortcuts, type Observations } from '../effects'
 import { desktopEffectsPort } from '../effects/desktop'
 import { createPlanCoordinator } from '../plans'
 import { ensure, unwrap, desktopJournal, findRecord, PlanError } from '../plans/journal'
@@ -36,15 +31,18 @@ import { connectLaunchpadPreview } from '../preview/client'
 import { matches } from '../preview/protocol'
 import type { PiControl, PiBinding } from '../piRuntime'
 import { gridKeys, type SettingsSnapshot } from '../settings'
+import { createWebHost, createWebSettings, type WebTask, type Category } from '../web'
+import { webCandidates } from './webCandidates'
+import { previousChoice } from './reopen'
+import { prepareResources, taskInventory, versionPipeline } from './resourceScope'
 import {
-  createWebHost,
-  createWebSettings,
-  type WebTask,
-  type Category,
-  type Candidate,
-} from '../web'
-import { reviewable } from '../web/verification'
-import { identify } from '../web/evidence'
+  attachResources,
+  resourceAction,
+  resourceServices,
+  type ResourceBinding,
+  type ResourcePanel,
+  type Services,
+} from './resources'
 import { approve, scopeAuthority, selected } from './approval'
 import { assistantConsumers } from './consumers'
 import { confirmUnchanged } from './confirm'
@@ -61,7 +59,6 @@ import {
 } from './scope'
 import { createWorkspace, type Workspace } from './workspace'
 
-const port = desktopEffectsPort(assistantConsumers)
 const history = createPlanCoordinator({
   authority: scopeAuthority(() => undefined, 0),
   resolve: async () => refuse('denied'),
@@ -97,6 +94,8 @@ type State = {
   protection?: number
   shown?: boolean
   extra?: ReactNode
+  resources?: ResourcePanel
+  services?: Services
   manual?: number
   noChange?: boolean
   progress?: string
@@ -115,9 +114,11 @@ export function canContinue(selection: Selection, current: Selection) {
 const visual = (plan: ChangePlan) => selected(plan).some(d => d.preview === 'live')
 export function createConversation() {
   const memory = questionMemory()
+  let desktop: ReturnType<typeof createDesktopSettingsHost> | undefined
   let state: State = { selection: empty, history: [], busy: false },
     session = '',
     epoch = 0
+  let resources: ResourceBinding | undefined
   const listeners = new Set<() => void>()
   function update(patch: Partial<State>) {
     state = { ...state, ...patch }
@@ -169,6 +170,10 @@ export function createConversation() {
     answer = undefined
     closeWeb()
     disposers.splice(0).forEach(dispose => dispose())
+    resources?.dispose()
+    resources = undefined
+    desktop?.dispose()
+    desktop = undefined
     workspace = undefined
     settings = undefined
     const last = client
@@ -182,6 +187,8 @@ export function createConversation() {
       web: undefined,
       protection: undefined,
       extra: undefined,
+      resources: undefined,
+      services: undefined,
       manual: undefined,
       shown: false,
       progress: undefined,
@@ -196,6 +203,9 @@ export function createConversation() {
         ...state.selection,
         choice,
         web: false,
+        original: false,
+        replaceDock: false,
+        categories: false,
         destinationId:
           choice === state.selection.choice ? state.selection.destinationId : undefined,
         related: choice === state.selection.choice ? state.selection.related : undefined,
@@ -222,7 +232,7 @@ export function createConversation() {
       update({ pending: choice, review: undefined })
       return
     }
-    choose(choice)
+    choose(choice, { locked: choice.kind === 'versions' || choice.kind === 'resources' })
   }
   async function refresh() {
     const target = session
@@ -277,6 +287,7 @@ export function createConversation() {
   async function connect(ws: Workspace, scope: number) {
     const connection = await connectLaunchpadPreview({
       plans: ws.plans,
+      image: desktop?.image,
       snapshot: () => {
         ensure(settings)
         return settings
@@ -344,26 +355,19 @@ export function createConversation() {
     const policy = plain
       ? { revision: 0, entries: [], hasLegacyRules: false, deleted: [], undoTopic: null }
       : await readPreferencePolicy()
-    const keys: SettingKey[] = plain
-      ? []
-      : [...new Set([...settingsFor(choice), ...(selection.related ?? []), ...gridKeys])]
+    const keys: SettingKey[] =
+      plain || choice.kind === 'resources'
+        ? []
+        : [...new Set([...settingsFor(choice), ...(selection.related ?? []), ...gridKeys])]
     const version = {
       baseline: restore?.context.baseline ?? `${policy.revision}:${crypto.randomUUID()}`,
       revision: 1,
     }
-    const snapshot = await observeSettings(port, keys, version)
-    let inventory: Inventory = { mode, layout: null, icons: [] }
-    let projection: ReturnType<typeof projectionRequest> | undefined
-    if (isLayout(choice)) {
-      const layout = await readLayoutStrict(choice.layoutMode)
-      const hidden = snapshot.effective?.showHiddenIconsEntry ?? snapshot.saved.showHiddenIconsEntry
-      ensure(typeof hidden === 'boolean', 'missing')
-      projection = projectionRequest(choice, layout, hidden)
-      inventory = projectedInventory(await requestInventory(projection), layout, choice.layoutMode)
+    const { inventory, projection } = await taskInventory(choice, mode, live)
+    if (projection) {
       if (restore) ensure(restore.context.baseline.endsWith(`:${inventory.identity}`), 'conflict')
       else {
         version.baseline += `:${inventory.identity}`
-        snapshot.baseline = version.baseline
       }
     }
     if (choice.kind === 'all') {
@@ -425,7 +429,10 @@ export function createConversation() {
     ensure(live(), 'cancelled')
     grant = new AbortController()
     const signal = grant.signal
-    const valid = () => live() && !signal.aborted && !state.pending
+    const expiresAt = Date.now() + 30 * 60 * 1000
+    const valid = () => live() && !signal.aborted && !state.pending && Date.now() < expiresAt
+    const setup = await prepareResources(selection, context, inventory, policy, valid)
+    ensure(valid(), 'cancelled')
     if (projection)
       disposers.push(
         watchInventory(() => {
@@ -441,12 +448,35 @@ export function createConversation() {
         })
       )
     const authority = scopeAuthority(
-      () => (valid() ? ws.context() : undefined),
-      Date.now() + 30 * 60 * 1000
+      () => (valid() ? (resources?.context() ?? ws.context()) : undefined),
+      expiresAt
     )
+    const scopeId = JSON.stringify([callerId, sessionId, taskId, selection.generation, scope])
+    const host = createDesktopSettingsHost(assistantConsumers, {
+      ...version,
+      scopeId,
+      current: () =>
+        valid() ? { ...version, scopeId, authorized: [], allowOriginal: selection.original } : null,
+    })
+    desktop = host
+    signal.addEventListener('abort', host.dispose, { once: true })
+    if (selection.original && keys.includes('launchpadBackgroundImage')) {
+      ensure(await host.requestOriginal(), 'unavailable')
+    }
+    const snapshot = await host.observe(keys)
+    if (projection)
+      ensure(snapshot.effective?.showHiddenIconsEntry === projection.hidden, 'conflict')
     const local = isLayout(choice) ? await readClassification(inventory, context) : undefined
     ensure(valid(), 'cancelled')
+    const measure: import('../plans').LayoutPipeline['measure'] = async (draft, ref) => {
+      ensure(valid(), 'cancelled')
+      const bridge = client ?? (await connect(ws, scope))
+      return bridge.measure(draft, ref)
+    }
     const ws: Workspace = createWorkspace({
+      pipeline: setup?.read
+        ? versionPipeline(setup.read, measure, !!selection.replaceDock, policy)
+        : undefined,
       classification: local?.classification,
       destinationId: selection.destinationId,
       context,
@@ -456,11 +486,7 @@ export function createConversation() {
       reserved: resolved.reserved,
       current: valid,
       ask,
-      measure: async (draft, ref) => {
-        ensure(valid(), 'cancelled')
-        const bridge = client ?? (await connect(ws, scope))
-        return bridge.measure(draft, ref)
-      },
+      measure,
       change: plan => {
         if (valid())
           update({ plan, review: undefined, protection: context.scope.protectedIds.length })
@@ -468,11 +494,32 @@ export function createConversation() {
     })
     settings = snapshot
     workspace = ws
+    if (setup) {
+      resources = attachResources(
+        ws,
+        setup,
+        authority,
+        signal,
+        valid,
+        inventory.icons
+          .filter(i => context.selectedIds.includes(i.id))
+          .map(({ id, name }) => ({ id, name })),
+        panel => update({ resources: panel })
+      )
+      update({ services: resources.services })
+    }
     verify = async () =>
       valid() &&
       (plain ||
         ((await readPreferencePolicy()).revision === policy.revision &&
-          equal(snapshot, await observeSettings(port, keys, version)) &&
+          equal(snapshot, await host.observe(keys)) &&
+          (!resources ||
+            ((await peekSetting('launchpadGridViewMode')) === mode &&
+              (await resources.before()))) &&
+          (choice.kind !== 'versions' ||
+            (!!projection &&
+              (await requestInventory(projection)).identity === inventory.identity &&
+              equal(inventory.layout, await readLayoutStrict(inventory.mode)))) &&
           (!isLayout(choice) ||
             (equal(inventory.layout, await readLayoutStrict(inventory.mode)) &&
               projection !== undefined &&
@@ -499,38 +546,7 @@ export function createConversation() {
     ) {
       update({ webConsumed: true })
       const categories = local.categories
-      const items: Candidate[] = inventory.icons.flatMap(i => {
-        if (
-          !checkScope(context.scope, 'web.lookup', [i.id]).ok ||
-          i.launch_arguments ||
-          !(
-            i.item_type === 'executable' ||
-            (i.item_type === 'shortcut' && /\.exe$/i.test(i.target_path))
-          )
-        )
-          return []
-        const candidate: Candidate = {
-          objectId: i.id,
-          name: i.name,
-          visibility: 'unverified',
-          application: true,
-        }
-        if (!reviewable(candidate)) return []
-        return [candidate]
-      })
-      // A display name alone is not proof of public identity. Keep this local
-      // verification separate from W06's exact recipient/query authorization.
-      const options = items.flatMap(item => {
-        const product = identify({ ...item, visibility: 'public-app' })
-        return product
-          ? [
-              {
-                id: item.objectId,
-                label: `${item.name} · ${product.vendor} · ${product.hosts[0]} (${item.objectId})`,
-              },
-            ]
-          : []
-      })
+      const { items, options } = webCandidates(inventory, context)
       if (options.length && webSettings.config().mode !== 'off') {
         const response = await ask(
           {
@@ -592,6 +608,7 @@ export function createConversation() {
   ): Promise<Turn> {
     ensure(
       !state.busy &&
+        !resources?.busy() &&
         !state.pending &&
         !state.review &&
         canContinue(selection, state.selection) &&
@@ -642,6 +659,10 @@ export function createConversation() {
           turn = undefined
           update({ active: false })
           if (!success || controller.signal.aborted) {
+            if (resources) {
+              release()
+              return
+            }
             state.web?.task.stop()
             await client?.clear()
             update({ shown: false })
@@ -699,7 +720,19 @@ export function createConversation() {
     const scope = epoch,
       abort = new AbortController()
     grant?.signal.addEventListener('abort', () => abort.abort(), { once: true })
+    ensure(!grant?.signal.aborted, 'cancelled')
+    const port = desktop?.port ?? desktopEffectsPort(assistantConsumers)
+    if (
+      !desktop &&
+      selected(plan).some(
+        d =>
+          d.kind === 'setting' &&
+          ['launchpadBackgroundImage', 'launchpadBackgroundSource'].includes(d.key)
+      )
+    )
+      return update({ error: 'wallpaperExpired' })
     const result = await approve({
+      resources: state.services?.ports(plan),
       plan,
       direction,
       separate: scopes,
@@ -712,13 +745,18 @@ export function createConversation() {
     if (scope !== epoch) return
     const latest = unwrap(await history.get(plan))
     update({ plan: latest, error: result.ok ? undefined : result.reason })
+    resources?.settle(result)
     if (
       !result.ok &&
       selected(plan).some(d => d.kind === 'setting' && shortcuts.some(k => k === d.key))
     )
       update({ shortcuts: await port.read(shortcuts) })
     if (
-      selected(plan).some(d => d.kind === 'action') &&
+      selected(plan).some(
+        d =>
+          d.kind === 'action' &&
+          !/^(entry\.|resources\.categories|library\.(?!apply))/.test(d.capabilityId)
+      ) &&
       ['applied', 'undone', 'partial', 'failed'].includes(latest.state)
     )
       await emitTo('main', LAUNCHPAD_LAYOUT_RESET_EVENT, { placeNewIcons: false })
@@ -729,43 +767,29 @@ export function createConversation() {
       plan.context.sessionId === session && plan.context.callerId === callerId && !state.active,
       'denied'
     )
+    if (
+      state.plan?.planId === plan.planId &&
+      state.plan.revision === plan.revision &&
+      state.plan.state === 'applied' &&
+      desktop
+    )
+      return
     release()
     const latest = unwrap(await history.get(plan))
     if (!['preview', 'cancelled'].includes(latest.state)) {
+      if (resourceAction(latest)) {
+        const auth = scopeAuthority(
+          () => (state.plan === latest && !state.pending ? latest.context : undefined),
+          Date.now() + 1800000
+        )
+        update({ services: resourceServices(auth) })
+      }
       update({ plan: latest })
       return
     }
     const ctx = latest.context
-    const row = findRecord(await desktopJournal.read(), latest)
-    const mode = row.preview?.mode ?? row.suspended?.mode ?? ctx.layoutMode
-    const choice: Choice = ctx.scope.operations.includes('layout.arrange')
-      ? ctx.containerId
-        ? {
-            kind: ctx.containerId.startsWith('folder:')
-              ? 'folder'
-              : ctx.selectedIds.length
-                ? 'selection'
-                : 'background',
-            source: ctx.source,
-            layoutMode: mode,
-            containerId: ctx.containerId,
-            selectedIds: ctx.selectedIds,
-            entryId: crypto.randomUUID(),
-          }
-        : { kind: 'all', layoutMode: mode }
-      : { kind: 'settings' }
-    const destination = latest.diffs.find(
-      d => d.kind === 'action' && d.capabilityId === 'group.move'
-    )
-    choose(choice, {
-      locked: ctx.locked,
-      destinationId:
-        choice.kind === 'folder' || choice.kind === 'selection'
-          ? destination?.kind === 'action'
-            ? destination.targetIds[2]
-            : undefined
-          : undefined,
-    })
+    ensure(!resourceAction(latest), 'expired')
+    choose(...(await previousChoice(latest)))
     ensure(
       (await readPreferencePolicy()).revision === Number(ctx.baseline.split(':')[0]),
       'conflict'
@@ -802,6 +826,25 @@ export function createConversation() {
     },
     entry,
     choose,
+    async openResources(kind: 'resources' | 'versions') {
+      const layoutMode = await peekSetting('launchpadGridViewMode')
+      ensure(layoutMode, 'missing')
+      choose(
+        kind === 'versions'
+          ? {
+              kind,
+              source: 'chat',
+              layoutMode,
+              containerId: `library:${layoutMode}`,
+              selectedIds: [],
+            }
+          : { kind, source: 'chat', layoutMode, containerId: null, selectedIds: [] }
+      )
+    },
+    async localResources() {
+      release()
+      await prepare(state.selection, session, crypto.randomUUID())
+    },
     release,
     switchSession,
     begin,
@@ -819,7 +862,7 @@ export function createConversation() {
       const selection = state.selection
       const layout = await readLayoutStrict('scroll')
       ensure(state.selection === selection && 'selectedIds' in selection.choice, 'conflict')
-      const ids = selection.choice.selectedIds
+      const ids: readonly string[] = selection.choice.selectedIds
       const groups = layout?.scrollGroups ?? []
       update({
         destinations: candidates({ layout, mode: 'scroll', icons: [] }).filter(
@@ -838,6 +881,7 @@ export function createConversation() {
       if (state.plan?.state === 'preview' && workspace)
         update({ plan: unwrap(await workspace.plans.cancel(state.plan)) })
       await refresh()
+      if (resources) release()
       workspace = undefined
     },
     async remember(name: string, category: Category) {
@@ -911,10 +955,18 @@ export function createConversation() {
       const read = async () => unwrap(await history.history(id))
       update({ busy: true })
       try {
-        if (!(await confirmUnchanged(message, await read(), read, current)) || !current())
-          return false
+        const rows = await read()
+        if (!(await confirmUnchanged(message, rows, read, current)) || !current()) return false
         unwrap(await history.clear(id, true))
         if (id === session) release()
+        for (const { plan } of rows)
+          if (resourceAction(plan)) {
+            const services = resourceServices(scopeAuthority(() => undefined, 0))
+            for (const d of plan.diffs) {
+              services.categories.clear(d.id, plan.context)
+              await services.entries.forget(`entry-undo:${d.id}`)
+            }
+          }
         return true
       } finally {
         update({ busy: false })

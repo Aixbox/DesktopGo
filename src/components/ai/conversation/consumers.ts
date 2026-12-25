@@ -58,12 +58,17 @@ export function mainConsumers(
 export function mountAssistantConsumers(preview: () => boolean) {
   let active = true,
     stop: (() => void) | undefined
-  void import('../../../stores/iconStore')
-    .then(({ useIconStore }) => {
+  void Promise.all([import('../../../stores/iconStore'), import('../effects/main')])
+    .then(([{ useIconStore }, { extendMainConsumers }]) => {
       if (active) {
         const offLibrary = listenInventory(useIconStore.getState, useIconStore.subscribe)
+        const base = mainConsumers(useIconStore.getState, preview, () => active)
         const offValues = listenAssistantConsumers(
-          mainConsumers(useIconStore.getState, preview, () => active)
+          afterPreview(
+            extendMainConsumers(base, () => active && !preview()),
+            preview,
+            () => active
+          )
         )
         stop = () => {
           offLibrary()
@@ -77,6 +82,30 @@ export function mountAssistantConsumers(preview: () => boolean) {
   return () => {
     active = false
     stop?.()
+  }
+}
+// Clear travels via Tauri, not this channel. Wait outside W05's synchronous
+// formal guard, including for fields that bypass the W08 base consumer.
+export function afterPreview(
+  values: DesktopConsumers,
+  preview: () => boolean,
+  active: () => boolean
+): DesktopConsumers {
+  async function wait() {
+    const deadline = Date.now() + 1200
+    while (active() && preview() && Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    if (!active() || preview()) throw Error('unavailable')
+  }
+  return {
+    async effective(key) {
+      await wait()
+      return values.effective(key)
+    },
+    async refresh(keys) {
+      await wait()
+      await values.refresh(keys)
+    },
   }
 }
 // Main-window hook. No value is accepted from the caller: refresh only reloads from storage.
@@ -101,7 +130,18 @@ export function listenAssistantConsumers(consumers: DesktopConsumers) {
     const keys: SettingKey[] = data.keys
     try {
       if (data.refresh) await consumers.refresh(keys)
-      const value = data.refresh ? null : publicValue(keys[0], await consumers.effective(keys[0]))
+      const observed = data.refresh ? null : await consumers.effective(keys[0])
+      const proof =
+        observed && typeof observed === 'object' && 'resourceId' in observed
+          ? observed.resourceId
+          : null
+      const value = data.refresh
+        ? null
+        : keys[0] === 'launchpadBackgroundImage' &&
+            typeof proof === 'string' &&
+            /^render:[a-f0-9]{64}$/.test(proof)
+          ? { resourceId: proof }
+          : publicValue(keys[0], observed)
       if (live) port.postMessage({ id: data.id, value, ok: data.refresh || value !== null })
     } catch {
       if (live) port.postMessage({ id: data.id, ok: false })

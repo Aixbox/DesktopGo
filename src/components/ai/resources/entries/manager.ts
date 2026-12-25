@@ -46,7 +46,7 @@ export interface EntryHost {
   stage(diff: ActionDiff, request: ExecutionRequest): Promise<Result<PlanRef>>
   // Trusted UI only, never a model or CLI callback.
   confirm(review: EntryReview, signal: AbortSignal): Promise<boolean>
-  changed(): void
+  changed(placeNewIcons?: boolean): void
 }
 const keyFor = (d: ActionDiff) => `entry-undo:${d.id}`
 const same = (a: ActionDiff, b: ActionDiff) =>
@@ -330,7 +330,7 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       return !committed && conflict(e) ? refuse('conflict') : started ? manual(d) : refuse('failed')
     } finally {
       active.delete(d.id)
-      if (started) host.changed()
+      if (started) host.changed(committed && (p.kind === 'import' || p.kind === 'websiteAdd'))
     }
   }
   async function compensate(ref: string, req: ExecutionRequest): Promise<Result<ActionEffect>> {
