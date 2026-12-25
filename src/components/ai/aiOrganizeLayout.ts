@@ -56,17 +56,12 @@ export const buildAiOrganizeLayoutWrite = ({
   })
   return {
     scope,
-    scrollGroups: prependNewAiFoldersToFirstScrollGroup(scrollGroups, items, baselineLayout),
+    scrollGroups: placeNewAiFolders(scrollGroups, items, baselineLayout),
   }
 }
 
-/**
- * AI 重组后新建的文件夹应出现在布局最前面。normalizeScrollGroups 的恢复逻辑会把
- * 旧槽位/旧分组里没有的 id 追加到最后一个网格（也就是「整理结果跑到最后一页」的
- * 滚动模式版本），这里把本次新建的文件夹统一前置到第一个网格开头，与分页模式的
- * 「新文件夹在前」一致；用户已有的文件夹不在本次新建集合里，保持原位。
- */
-const prependNewAiFoldersToFirstScrollGroup = (
+// Prefer the source of the first child; only unplaced imports fall back to the first grid.
+const placeNewAiFolders = (
   scrollGroups: ScrollGroupMeta[],
   items: GridItem[],
   baselineLayout: PersistedLayout | null
@@ -74,21 +69,27 @@ const prependNewAiFoldersToFirstScrollGroup = (
   const baselineFolderIds = new Set(
     (baselineLayout?.items ?? []).filter(item => item.type === 'folder').map(item => item.id)
   )
-  const newFolderIds = items
-    .filter(item => item.kind === 'folder' && !baselineFolderIds.has(item.id))
-    .map(getId)
-  if (newFolderIds.length === 0 || scrollGroups.length === 0) return scrollGroups
-
-  const newFolderIdSet = new Set(newFolderIds)
-  const stripped = scrollGroups.map(group => ({
-    ...group,
-    itemIds: group.itemIds.filter(itemId => !newFolderIdSet.has(itemId)),
-  }))
-  stripped[0] = {
-    ...stripped[0],
-    itemIds: [...newFolderIds, ...stripped[0].itemIds],
+  const owner = new Map<string, number>()
+  baselineLayout?.scrollGroups?.forEach((group, index) => {
+    group.itemIds.forEach(id => owner.set(id, index))
+  })
+  for (const item of baselineLayout?.items ?? []) {
+    if (item.type !== 'folder') continue
+    const index = owner.get(`folder:${item.id}`)
+    if (index !== undefined) item.children.forEach(id => owner.set(id, index))
   }
-  return stripped
+  const inserted = scrollGroups.map(() => [] as string[])
+  for (const item of items) {
+    if (item.kind !== 'folder' || baselineFolderIds.has(item.id)) continue
+    const source = item.children.find(child => owner.has(child.key))
+    inserted[source ? owner.get(source.key)! : 0].push(getId(item))
+  }
+  const added = new Set(inserted.flat())
+  if (!added.size) return scrollGroups
+  return scrollGroups.map((group, index) => ({
+    ...group,
+    itemIds: [...inserted[index], ...group.itemIds.filter(id => !added.has(id))],
+  }))
 }
 
 export const prepareOrganizedLayout = ({
