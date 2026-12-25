@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
-import { prepareLayoutPayloadForApply } from './layoutLibrary.ts'
+import { assertCurrent, impactText } from './versions.ts'
 import { parsePersistedLayoutStrict } from '../icon-grid/services/layoutStore.ts'
 
 test('library preview keeps edits local, discards cancelled and late versions, and applies exactly the visible order', async () => {
@@ -40,9 +40,19 @@ test('library preview keeps edits local, discards cancelled and late versions, a
     },
     '@/lib/i18n': { translate: text => text },
     '@/components/ui/toast': { useToast: () => ({ success() {}, error: assert.fail }) },
+    './messages': { libraryText: text => text },
+    './versions': {
+      assertCurrent,
+      impactText,
+      readVersion: async (scope, { id }) => {
+        if (id === 'late') await late.promise
+        return {
+          detail: { scope, id, payload: baseline },
+          layout: parsePersistedLayoutStrict(baseline, scope),
+        }
+      },
+    },
     './layoutLibrary': {
-      getLayoutVersion: async id => (id === 'late' ? late.promise : { payload: baseline }),
-      prepareLayoutPayloadForApply,
       setLayoutHistoryPaused() {},
       saveLayoutVersion: async entry => history.push(entry.payload),
     },
@@ -64,6 +74,12 @@ test('library preview keeps edits local, discards cancelled and late versions, a
     exports,
     require: name => modules[name],
     document: { querySelector: () => null },
+    window: {
+      confirm: text => {
+        assert.match(text, /缺失跳过/)
+        return true
+      },
+    },
   })
   const render = () => {
     cursor = 0

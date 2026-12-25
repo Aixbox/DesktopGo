@@ -50,6 +50,7 @@ function createDrawer({ collapsed = false, scrollWidth = 1600, clientWidth = 400
     '@/components/ui/toast': { useToast: () => ({ error: noop }) },
     '@/stores/iconStore': { useIconStore: select => select({ icons: [] }) },
     './layoutLibrary': {},
+    './VersionActions': {},
     './LayoutHoverPreview': {},
     './LayoutThumbnailView': {},
     './useLayoutHoverPreview': {},

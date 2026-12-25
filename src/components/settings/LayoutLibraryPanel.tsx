@@ -3,7 +3,9 @@ import { History, Pencil, Save, Trash2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/toast'
-import { readLayoutPayload } from '@/components/icon-grid/services/layoutStore'
+import { VersionActions } from '../layout-library/VersionActions'
+import { saveNamed } from '../layout-library/versions'
+import { libraryText as t } from '../layout-library/messages'
 import { LayoutNameDialog } from '@/components/layout-library/LayoutNameDialog'
 import { LayoutHoverPreview } from '@/components/layout-library/LayoutHoverPreview'
 import { LayoutThumbnailView } from '@/components/layout-library/LayoutThumbnailView'
@@ -14,7 +16,7 @@ import {
   formatLayoutVersionTime,
   listLayoutVersions,
   renameLayoutVersion,
-  saveLayoutVersion,
+  type LayoutLibraryScope,
   type LayoutVersionMeta,
 } from '@/components/layout-library/layoutLibrary'
 
@@ -27,6 +29,8 @@ export function LayoutLibraryPanel() {
   const [versions, setVersions] = useState<LayoutVersionMeta[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<DialogState>(null)
+  const [scope, setScope] = useState<LayoutLibraryScope>('paged')
+  const [refresh, setRefresh] = useState(0)
   const loading = versions === null
   // 列表里的缩略图只有几十像素宽，悬停时弹一张放大的看细节。
   const hoverPreview = useLayoutHoverPreview()
@@ -44,15 +48,20 @@ export function LayoutLibraryPanel() {
     [toast]
   )
 
-  const reload = useCallback(() => {
-    void listLayoutVersions('paged')
-      .then(setVersions)
-      .catch(error => reportError(translate('加载布局库失败，请重试。'), error))
-  }, [reportError])
-
+  const reload = () => setRefresh(n => n + 1)
   useEffect(() => {
-    reload()
-  }, [reload])
+    let disposed = false
+    void listLayoutVersions(scope)
+      .then(rows => {
+        if (!disposed) setVersions(rows)
+      })
+      .catch(error => {
+        if (!disposed) reportError(translate('加载布局库失败，请重试。'), error)
+      })
+    return () => {
+      disposed = true
+    }
+  }, [reportError, refresh, scope])
 
   // 设置页是独立窗口，图标库要自己拉一次，不然缩略图全是占位块。
   const fetchIcons = useIconStore(state => state.fetchIcons)
@@ -66,15 +75,13 @@ export function LayoutLibraryPanel() {
     void hydrateSettings()
   }, [hydrateSettings])
 
-  const allVersions = versions ?? []
+  const allVersions = versions?.filter(v => v.scope === scope) ?? []
   const savedVersions = allVersions.filter(version => version.kind === 'saved')
   const historyVersions = allVersions.filter(version => version.kind === 'auto')
 
   const handleSaveCurrent = async (name: string) => {
     try {
-      const payload = await readLayoutPayload('paged')
-      if (!payload) throw new Error(translate('当前布局为空'))
-      await saveLayoutVersion({ kind: 'saved', name, payload })
+      await saveNamed(scope, name)
       setDialog(null)
       reload()
       toast.success(translate('已保存布局「{name}」。', { name }), {
@@ -89,7 +96,7 @@ export function LayoutLibraryPanel() {
   const handleRename = async (name: string) => {
     if (dialog?.mode !== 'rename') return
     try {
-      await renameLayoutVersion(dialog.version.id, name)
+      await renameLayoutVersion(dialog.version.id, name, dialog.version)
       setDialog(null)
       reload()
     } catch (error) {
@@ -104,7 +111,7 @@ export function LayoutLibraryPanel() {
     if (!confirmed) return
     setBusy(true)
     try {
-      await deleteLayoutVersion(version.id)
+      await deleteLayoutVersion(version.id, version)
       reload()
     } catch (error) {
       reportError(translate('删除布局失败'), error)
@@ -121,8 +128,25 @@ export function LayoutLibraryPanel() {
             {translate('布局库')}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {translate('保存当前的分页布局，随时在启动台里预览并应用。')}
+            {t('分别保存分页和侧栏布局，在启动台预览并应用。')}
           </p>
+          <div className="mt-3 flex gap-2">
+            {(['paged', 'scroll'] as const).map(mode => (
+              <Button
+                key={mode}
+                size="sm"
+                aria-pressed={scope === mode}
+                disabled={busy}
+                variant={scope === mode ? 'default' : 'outline'}
+                onClick={() => {
+                  hoverPreview.hide()
+                  setScope(mode)
+                }}
+              >
+                {mode === 'paged' ? translate('分页网格') : translate('侧栏分组')}
+              </Button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-2.5">
@@ -166,6 +190,12 @@ export function LayoutLibraryPanel() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
+                    <VersionActions
+                      scope={scope}
+                      version={version}
+                      versions={allVersions}
+                      reload={reload}
+                    />
                     <Button
                       size="sm"
                       variant="ghost"
@@ -234,6 +264,12 @@ export function LayoutLibraryPanel() {
                     {version.name?.trim() || formatLayoutVersionTime(version.createdAt)}
                   </span>
                 </div>
+                <VersionActions
+                  scope={scope}
+                  version={version}
+                  versions={allVersions}
+                  reload={reload}
+                />
                 <span className="shrink-0 text-xs text-muted-foreground">
                   {translate('{count} 个图标', { count: version.iconCount })}
                 </span>
@@ -253,7 +289,7 @@ export function LayoutLibraryPanel() {
           description={
             dialog.mode === 'rename'
               ? translate('换个好记的名字，启动台的布局库里会同步显示。')
-              : translate('给当前的分页布局起个名字，之后可以在布局库里一键应用。')
+              : t('给这份布局起个名字。')
           }
           initialName={dialog.mode === 'rename' ? (dialog.version.name ?? '') : ''}
           confirmLabel={translate('保存')}
