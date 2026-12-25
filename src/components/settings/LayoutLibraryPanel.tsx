@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { History, Pencil, Save, Trash2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { Button } from '@/components/ui/button'
@@ -11,8 +11,8 @@ import { LayoutHoverPreview } from '@/components/layout-library/LayoutHoverPrevi
 import { LayoutThumbnailView } from '@/components/layout-library/LayoutThumbnailView'
 import { useLayoutHoverPreview } from '@/components/layout-library/useLayoutHoverPreview'
 import { useIconStore } from '@/stores/iconStore'
+import { deleteConfirmedVersion } from '../layout-library/useLayoutLibraryController'
 import {
-  deleteLayoutVersion,
   formatLayoutVersionTime,
   listLayoutVersions,
   renameLayoutVersion,
@@ -32,6 +32,14 @@ export function LayoutLibraryPanel() {
   const [scope, setScope] = useState<LayoutLibraryScope>('paged')
   const [refresh, setRefresh] = useState(0)
   const loading = versions === null
+  const deletionPending = useRef(false)
+  const viewRevision = useRef(0)
+  useLayoutEffect(() => {
+    const view = viewRevision
+    return () => {
+      view.current++
+    }
+  }, [scope, refresh, versions])
   // 列表里的缩略图只有几十像素宽，悬停时弹一张放大的看细节。
   const hoverPreview = useLayoutHoverPreview()
   // 缩略图要按 id 取真实图标，列表本身不带图。
@@ -105,17 +113,17 @@ export function LayoutLibraryPanel() {
   }
 
   const handleDelete = async (version: LayoutVersionMeta) => {
-    if (busy) return
-    const label = version.name?.trim() || formatLayoutVersionTime(version.createdAt)
-    const confirmed = window.confirm(translate('确定删除布局「{name}」吗？', { name: label }))
-    if (!confirmed) return
+    if (deletionPending.current) return
+    deletionPending.current = true
+    const view = viewRevision.current
     setBusy(true)
     try {
-      await deleteLayoutVersion(version.id, version)
-      reload()
+      if (await deleteConfirmedVersion(scope, version, () => viewRevision.current === view))
+        reload()
     } catch (error) {
       reportError(translate('删除布局失败'), error)
     } finally {
+      deletionPending.current = false
       setBusy(false)
     }
   }
