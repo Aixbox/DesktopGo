@@ -1,10 +1,71 @@
 import test from 'node:test'
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks'
+import { desktopEntries } from './service.ts'
+import { prepare } from './prepare.ts'
 import assert from 'node:assert/strict'
 import { createPlanCoordinator } from '../../plans/index.ts'
 import { createCapabilityRegistry, success, refuse } from '../../contracts/index.ts'
 import { createEntryManager } from './manager.ts'
 import { entryInfo, entryKinds, libraryTarget } from './catalog.ts'
 import { runEntryBatch, createEntryConfirmation } from './review.ts'
+
+test('desktop adapter uses one scoped read for rename, no thumbnail refresh, and preserves sources', async t => {
+  globalThis.window = {}
+  const version = 'a'.repeat(64)
+  const calls = []
+  mockIPC(async (command, args) => {
+    calls.push([command, args])
+    if (command === 'get_icons')
+      return {
+        managed_versions: { a: version },
+        changed: [
+          {
+            id: 'a',
+            name: 'A',
+            path: 'C:\\fake.lnk',
+            item_type: 'shortcut',
+            target_path: 'C:\\fake.exe',
+            is_direct_shortcut: true,
+            icon_source: 'custom',
+            icon_base64: 'data:image/png;base64,original',
+          },
+        ],
+      }
+    if (command === 'delete_icons') return 1
+    throw new Error('unexpected command')
+  })
+  t.after(() => {
+    clearMocks()
+    delete globalThis.window
+  })
+  const result = await prepare(
+    desktopEntries,
+    'rename',
+    { targetId: 'a', value: 'B' },
+    setup().context,
+    undefined,
+    5
+  )
+  assert.ok(result.ok)
+  assert.equal(result.value.draft.generatedIconBase64, 'data:image/png;base64,original')
+  assert.equal(result.value.draft.targetPath, 'C:\\fake.lnk')
+  assert.deepEqual(calls, [
+    ['get_icons', { iconSize: 64, managedVersions: { id: 'a', purpose: 'edit' } }],
+  ])
+  await desktopEntries.read(libraryTarget)
+  assert.deepEqual(calls[1][1].managedVersions, { purpose: 'baseline' })
+  assert.throws(() => desktopEntries.remove('a', ''))
+  await desktopEntries.remove('a', version)
+  assert.deepEqual(calls[2], [
+    'delete_icons',
+    {
+      targets: [{ id: 'a' }],
+      aiManaged: true,
+      expectedVersion: version,
+      preserveSourceFiles: true,
+    },
+  ])
+})
 
 function setup() {
   const state = {
@@ -13,7 +74,7 @@ function setup() {
     grant: true,
     writes: 0,
     reviews: [],
-    calls: 0,
+    reads: [],
     icons: [
       {
         id: 'a',
@@ -66,8 +127,13 @@ function setup() {
     versions[id] = next()
   }
   const service = {
-    async read() {
-      return structuredClone({ changed: state.icons, managed_versions: versions })
+    async read(id, purpose = 'version', field) {
+      state.reads.push({ id, purpose, field })
+      const key = id === libraryTarget ? '' : id
+      return structuredClone({
+        changed: purpose === 'version' ? [] : state.icons.filter(i => i.id === id),
+        managed_versions: versions[key] ? { [key]: versions[key] } : {},
+      })
     },
     async draft(i) {
       return {
@@ -115,7 +181,7 @@ function setup() {
       const id = 'new' + counter
       state.icons.push({ id, name: d.displayName, target_path: d.targetPath })
       change(id)
-      return { managed_id: id, managed_version: versions[id] }
+      return { managed_id: id, managed_version: versions[id], managed_library: versions[''] }
     },
     async remove(id, v) {
       assert.equal(v, versions[id])
@@ -197,7 +263,11 @@ test('entries.import: separate W02 approvals, duplicate in middle, no private pa
       version: 1,
       args: { handle, targetId },
     })),
-    call => h.run('import', call.args),
+    async call => {
+      const result = await h.run('import', call.args)
+      if (result.ok) h.context.baseline = `after-import-${h.state.writes}`
+      return result
+    },
     h.req.signal
   )
   assert.deepEqual(
@@ -206,10 +276,43 @@ test('entries.import: separate W02 approvals, duplicate in middle, no private pa
   )
   assert.equal(h.state.writes, 2)
   assert.equal(h.state.reviews.length, 3)
+  assert.equal(h.context.baseline, 'after-import-2')
+  assert.deepEqual(
+    results.map(r => (r.ok ? r.value : r.partial).context.baseline),
+    ['base', 'after-import-1', 'after-import-1']
+  )
   assert.doesNotMatch(h.journal(), /Private|\.lnk|private-value/)
   h.restart()
   assert.ok((await h.commit(results[0].value, 'undo')).ok)
   assert.equal(h.state.icons.at(-1).name, 'c.lnk')
+})
+test('import choices cannot move to an unrelated baseline, revoked grant, task or concurrent library', async () => {
+  for (const change of ['baseline', 'authority', 'grant', 'task', 'caller', 'scope', 'external']) {
+    const h = setup(),
+      files = await h.manager.pick(h.context)
+    h.scope.allowedIds.push(...files.map(f => f.handle))
+    const args = i => ({ targetId: libraryTarget, handle: files[i].handle })
+    if (change !== 'baseline') assert.ok((await h.run('import', args(0))).ok)
+    h.context.baseline = 'fresh'
+    if (change === 'authority') h.context.authorizationVersion++
+    if (change === 'grant') h.state.grant = false
+    if (change === 'task') h.context.taskId = 'other'
+    if (change === 'caller') h.context.callerId = 'other'
+    if (change === 'scope') h.scope.protectedIds.push(files[2].handle)
+    if (change === 'external') h.change('b')
+    const result = await h.preview('import', args(2))
+    assert.equal(result.ok, false, change)
+    assert.equal(h.state.writes, change === 'baseline' ? 0 : 1)
+  }
+})
+
+test('rename preview and cancellation only request one edit projection, never an unscoped refresh', async () => {
+  const h = setup()
+  const result = await h.preview('rename', { targetId: 'a', value: 'Preview' })
+  assert.ok(result.ok)
+  assert.ok((await h.plans.cancel(result.value)).ok)
+  assert.deepEqual(h.state.reads, [{ id: 'a', purpose: 'edit', field: undefined }])
+  assert.equal(h.state.writes, 0)
 })
 test('entries.artwork: the picker binds an image to one target; no arbitrary path input', async () => {
   const h = setup()

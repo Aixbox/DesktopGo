@@ -7,7 +7,6 @@ export async function loadIconEditDraft(
   displayName = icon.name,
   access?: string
 ): Promise<AddIconDialogDraft> {
-  const iconSource = icon.icon_source ?? (icon.custom_icon_path ? 'custom' : 'target')
   const canonicalSource = await invoke<string>('get_icon_edit_source', {
     id: icon.id,
     access,
@@ -16,6 +15,16 @@ export async function loadIconEditDraft(
     if (access) throw error
     return ''
   })
+  return buildIconEditDraft(icon, canonicalSource, displayName)
+}
+
+/** Pure mapping for callers that already read the canonical artwork under the same lock. */
+export function buildIconEditDraft(
+  icon: DesktopIcon,
+  canonicalSource: string,
+  displayName = icon.name
+): AddIconDialogDraft {
+  const iconSource = icon.icon_source ?? (icon.custom_icon_path ? 'custom' : 'target')
   // Display URLs are not editable data. Never persist a thumbnail as the original.
   const original =
     canonicalSource || (icon.icon_base64.startsWith('data:image/') ? icon.icon_base64 : '')

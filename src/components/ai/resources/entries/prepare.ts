@@ -4,7 +4,13 @@ import type { ActionDiff } from '../../plans'
 import { entryInfo, libraryTarget, type EntryArgs, type EntryKind } from './catalog'
 import type { Draft, EntryServices, Library, Receipt } from './service'
 
+export interface ImportBatch {
+  version: string
+  baseline: string
+  advance: boolean
+}
 export interface LocalInput {
+  batch?: ImportBatch
   kind: 'import' | 'directory' | 'arguments' | 'artwork'
   targetId: string
   raw: string
@@ -12,6 +18,7 @@ export interface LocalInput {
   until: number
 }
 export interface Pending {
+  batch?: ImportBatch
   diff: ActionDiff
   version: string
   owner: string
@@ -22,8 +29,19 @@ export interface Pending {
   before: string
   after: string
 }
-export const owner = (c: OperationContext) =>
-  JSON.stringify([c.taskId, c.sessionId, c.source, c.callerId, c.authorizationVersion, c.baseline])
+export const owner = (c: OperationContext, selection = false) =>
+  JSON.stringify([
+    c.taskId,
+    c.sessionId,
+    c.source,
+    c.callerId,
+    c.authorizationVersion,
+    c.mode,
+    c.locked,
+    c.layoutMode,
+    c.containerId,
+    selection ? null : c.baseline,
+  ])
 export const validVersion = (v: unknown): v is string =>
   typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 export const clean = (s: string) => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s)
@@ -32,11 +50,7 @@ export const localPath = (s: string) =>
 export function versionOf(lib: Library, id: string) {
   const v = lib.managed_versions?.[id === libraryTarget ? '' : id]
   if (!validVersion(v)) return
-  if (
-    id !== libraryTarget &&
-    lib.changed.filter(icon => icon.id === id && !icon.hiddenEntry).length !== 1
-  )
-    return
+  if (lib.changed.length > 1 || lib.changed.some(icon => icon.id !== id || icon.hiddenEntry)) return
   return v
 }
 export function targets(kind: EntryKind, args: EntryArgs) {
@@ -63,7 +77,7 @@ export async function prepare(
     if (
       !input ||
       input.kind !== kind ||
-      input.owner !== owner(context) ||
+      input.owner !== owner(context, kind === 'import') ||
       input.targetId !== args.targetId
     )
       return refuse('denied')
@@ -74,9 +88,18 @@ export async function prepare(
     return refuse('invalid')
   const url = address(args.url ?? '')
   if (args.url !== undefined && !url) return refuse('invalid')
-  const lib = await service.read()
+  const batch = input?.batch
+  if (
+    kind === 'import' &&
+    (!batch || !context.baseline || (!batch.advance && batch.baseline !== context.baseline))
+  )
+    return refuse('conflict')
+  const lib = await service.read(
+    args.targetId,
+    creating ? 'version' : kind === 'remove' ? 'remove' : 'edit'
+  )
   const version = versionOf(lib, args.targetId)
-  if (!version) return refuse('conflict')
+  if (!version || (batch && batch.version !== version)) return refuse('conflict')
   const icon = lib.changed.find(i => i.id === args.targetId)
   if (!creating && (!icon || icon.hiddenEntry)) return refuse('protected')
   if (kind === 'websiteEdit' && icon?.item_type !== 'website') return refuse('invalid')
@@ -197,6 +220,7 @@ export async function prepare(
     before,
     after,
     restore,
+    batch,
     owner: owner(context),
     expires: input?.until ?? now + 600000,
   })

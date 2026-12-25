@@ -164,6 +164,93 @@ pub(in crate::icons) fn get_all_icon_manager_items_windows(
     .collect())
 }
 
+// Managed previews never call the normal query path. Read only the authorized
+// entry's existing cache, not its launch target or an external custom file.
+fn managed_art(base: &std::path::Path, item: &SnapshotIconItem) -> Result<String, String> {
+    if item.icon.is_empty() {
+        return Ok(String::new());
+    }
+    let id = item
+        .icon
+        .strip_prefix("icons/library/")
+        .and_then(|s| s.strip_suffix(".img"))
+        .ok_or("entry-conflict")?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err("entry-conflict".into());
+    }
+    let path = base.join(&item.icon);
+    let root = base.canonicalize().map_err(|_| "entry-conflict")?;
+    let file = path.canonicalize().map_err(|_| "entry-conflict")?;
+    if file != root.join("icons").join("library").join(format!("{id}.img")) {
+        return Err("entry-conflict".into());
+    }
+    let data = read_icon_file_as_data_uri(&file);
+    if data.is_empty() {
+        return Err("entry-conflict".into());
+    }
+    Ok(data)
+}
+
+pub(super) fn managed_projection(
+    base: &std::path::Path,
+    item: &SnapshotIconItem,
+    field: &str,
+) -> Result<crate::icons::models::DesktopIcon, String> {
+    use super::super::item::{
+        normalize_icon_text_color, resolved_icon_color, resolved_icon_source,
+    };
+    use super::super::shell_entry::is_direct_shortcut;
+    let edit = field == "edit";
+    let describe = edit || field == "remove";
+    let keep = |yes: bool, s: &str| if yes { s.to_owned() } else { String::new() };
+    if item.hidden {
+        return Err("entry-conflict".into());
+    }
+    Ok(crate::icons::models::DesktopIcon {
+        id: item.id.clone(),
+        name: keep(describe || field == "rename", &item.name),
+        path: keep(describe, &item.path),
+        target_path: keep(
+            describe || matches!(field, "websiteAdd" | "websiteEdit"),
+            &item.target_path,
+        ),
+        shell_path: String::new(),
+        drag_out_kind: None,
+        is_direct_shortcut: describe
+            && is_direct_shortcut(item, &base.join("icon-library-entries")),
+        launch_arguments: keep(edit || field == "arguments", &item.launch_arguments),
+        working_directory: keep(edit || field == "directory", &item.working_directory),
+        custom_icon_path: keep(edit || field == "artwork", &item.custom_icon_path),
+        icon_base64: if edit {
+            managed_art(base, item)?
+        } else {
+            String::new()
+        },
+        icon_source: if edit {
+            resolved_icon_source(item)
+        } else {
+            String::new()
+        },
+        icon_color: if edit {
+            resolved_icon_color(item)
+        } else {
+            String::new()
+        },
+        icon_text: keep(edit || field == "icon", &item.icon_text),
+        icon_text_color: if edit {
+            normalize_icon_text_color(&item.icon_text_color)
+        } else {
+            String::new()
+        },
+        item_type: keep(describe, &item.item_type),
+        origin: String::new(),
+    })
+}
+
 pub(in crate::icons) fn get_icon_edit_source(
     app_handle: &tauri::AppHandle,
     id: &str,

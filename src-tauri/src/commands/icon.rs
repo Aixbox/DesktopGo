@@ -9,9 +9,16 @@ pub async fn get_icons(
     icon_size: i32,
     revision: Option<String>,
     only_if_changed: Option<bool>,
-    managed_versions: Option<bool>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<Option<IconLibraryDelta>, String> {
     use tauri::Manager;
+    let tauri::ipc::InvokeBody::Json(serde_json::Value::Object(payload)) = request.body() else {
+        return Err("entry-conflict".into());
+    };
+    if payload.contains_key("managed_versions") {
+        return Err("entry-conflict".into());
+    }
+    let managed_versions = payload.get("managedVersions").cloned();
     let app_handle = window.app_handle().clone();
     let scale = window.scale_factor().unwrap_or(1.0);
     tauri::async_runtime::spawn_blocking(move || {
@@ -20,7 +27,7 @@ pub async fn get_icons(
             (icon_size, scale),
             revision,
             only_if_changed,
-            managed_versions.unwrap_or(false),
+            managed_versions,
         )
     })
     .await
@@ -327,7 +334,8 @@ pub async fn create_icon_entry(
         let mut receipt = None;
         let result = icons::create_icon_entry(app_handle, input, guard, &mut receipt)?;
         let mut response = serde_json::to_value(result).map_err(|e| e.to_string())?;
-        if let Some((id, version)) = receipt {
+        if let Some((id, version, library)) = receipt {
+            response["managed_library"] = library.into();
             response["managed_id"] = id.into();
             response["managed_version"] = version.into();
         }

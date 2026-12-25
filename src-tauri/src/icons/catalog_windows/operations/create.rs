@@ -24,7 +24,7 @@ pub(in crate::icons) fn create_icon_entry_windows(
     app_handle: &tauri::AppHandle,
     input: CreateIconEntryInput,
     expected: Option<&str>,
-    receipt: &mut Option<(String, String)>,
+    receipt: &mut Option<(String, String, String)>,
 ) -> Result<ImportDroppedPathsResult, imported_files::ImportError> {
     let _guard = lock_icon_library_for_edit()?;
     let snapshot = match expected {
@@ -90,6 +90,7 @@ pub(in crate::icons) fn create_icon_entry_windows(
             CreateOutput {
                 created_icon: &mut created_icon,
                 receipt: expected.map(|_| receipt),
+                verified: expected.map(|_| snapshot),
             },
         )
     })();
@@ -383,7 +384,8 @@ fn rollback_moved_source(error: String, moved: Option<(PathBuf, PathBuf)>) -> St
 
 struct CreateOutput<'a> {
     created_icon: &'a mut Option<String>,
-    receipt: Option<&'a mut Option<(String, String)>>,
+    receipt: Option<&'a mut Option<(String, String, String)>>,
+    verified: Option<IconSnapshot>,
 }
 
 fn write_created_entry(
@@ -396,13 +398,17 @@ fn write_created_entry(
     let CreateOutput {
         created_icon,
         receipt,
+        verified,
     } = output;
     let created_scan = match destination_path {
         Some(path) => scan_managed_shortcut(path)
             .ok_or_else(|| "Created icon entry could not be read".to_string())?,
         None => entry.scanned_item.clone(),
     };
-    let mut snapshot = load_icon_library_snapshot(app_handle)?;
+    let mut snapshot = match verified {
+        Some(snapshot) => snapshot,
+        None => load_icon_library_snapshot(app_handle)?,
+    };
     let display_order = max_snapshot_display_order(&snapshot).saturating_add(1);
     let mut item = build_snapshot_item(
         app_handle,
@@ -423,10 +429,15 @@ fn write_created_entry(
         None if entry.origin == "new" => None,
         None => Some(Record::for_icon(&item, Action::Import)),
     };
-    if let Some(output) = receipt {
-        *output = Some((item.id.clone(), super::delta::fingerprint(&item)?));
-    }
     snapshot.icons.push(item);
+    if let Some(output) = receipt {
+        let item = snapshot.icons.last().ok_or("entry-conflict")?;
+        *output = Some((
+            item.id.clone(),
+            super::delta::fingerprint(item)?,
+            super::delta::library_version(&snapshot)?,
+        ));
+    }
     write_icon_snapshot(app_handle, IconSource::Library, &snapshot)?;
     if let Some(event) = event {
         record(app_handle, vec![event], &snapshot.icons);

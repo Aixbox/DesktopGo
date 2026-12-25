@@ -27,6 +27,7 @@ import {
   targets,
   validVersion,
   versionOf,
+  type ImportBatch,
   type LocalInput,
   type Pending,
 } from './prepare'
@@ -71,21 +72,48 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
   const pending = new Map<string, Pending>()
   const active = new Set<string>()
   const now = () => host.authority.now()
-  function issue(kind: LocalInput['kind'], targetId: string, raw: string, c: OperationContext) {
+  function issue(
+    kind: LocalInput['kind'],
+    targetId: string,
+    raw: string,
+    c: OperationContext,
+    batch?: ImportBatch
+  ) {
     for (const [id, i] of inputs) if (i.until <= now()) inputs.delete(id)
     const handle = `selection-${crypto.randomUUID()}`
-    inputs.set(handle, { kind, targetId, raw, owner: owner(c), until: now() + 600000 })
+    inputs.set(handle, {
+      kind,
+      targetId,
+      raw,
+      batch,
+      owner: owner(c, kind === 'import'),
+      until: now() + 600000,
+    })
     return { handle, targetId }
   }
-  async function pick(c: OperationContext, targetId = libraryTarget, artwork = false) {
+  async function pick(context: OperationContext, targetId = libraryTarget, artwork = false) {
+    const c = structuredClone(context)
     const importing = targetId === libraryTarget
+    if (
+      c.mode === 'suggest' ||
+      !checkScope(c.scope, entryInfo(importing ? 'import' : artwork ? 'artwork' : 'directory').id, [
+        targetId,
+      ]).ok
+    )
+      throw new Error('denied')
     const paths = [...new Set(await service.pick(!importing && !artwork, artwork))]
     if (artwork && (importing || paths.some(p => !/\.(png|jpe?g|webp|ico)$/i.test(p))))
       throw new Error('invalid')
     if (paths.length > 100 || (!importing && paths.length > 1) || paths.some(p => !localPath(p)))
       throw new Error('invalid')
+    let batch: ImportBatch | undefined
+    if (importing && paths.length) {
+      const version = versionOf(await service.read(libraryTarget), libraryTarget)
+      if (!version) throw new Error('entry-conflict')
+      batch = { version, baseline: c.baseline, advance: false }
+    }
     return paths.map(raw => ({
-      ...issue(importing ? 'import' : artwork ? 'artwork' : 'directory', targetId, raw, c),
+      ...issue(importing ? 'import' : artwork ? 'artwork' : 'directory', targetId, raw, c, batch),
       label: raw.split('\\').pop() || raw,
     }))
   }
@@ -105,13 +133,26 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
           const allowed = checkScope(request.context.scope, entryInfo(kind).id, targets(kind, args))
           if (!allowed.ok) return allowed
           const local = inputs.get(args.handle ?? '')
-          const result = await prepare(service, kind, args, request.context, local, now())
+          const result = await prepare(service, kind, args, request.context, local, now()).catch(
+            e => refuse(conflict(e) ? 'conflict' : 'unavailable')
+          )
           if (!result.ok) return result
           if (request.signal.aborted || (args.handle && inputs.get(args.handle) !== local))
             return refuse('cancelled')
           if (args.handle) inputs.delete(args.handle)
           for (const [id, p] of pending) if (p.expires <= now()) pending.delete(id)
           const p = result.value
+          if (p.batch) {
+            // A fresh context can be accepted only once per own committed import,
+            // with the exact library fingerprint returned inside its native lock.
+            if (
+              p.batch.version !== p.version ||
+              (!p.batch.advance && p.batch.baseline !== request.context.baseline)
+            )
+              return refuse('conflict')
+            p.batch.baseline = request.context.baseline
+            p.batch.advance = false
+          }
           pending.set(p.diff.id, p)
           try {
             const ref = await host.stage(structuredClone(p.diff), request)
@@ -150,7 +191,7 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       if (
         p.owner !== owner(req.context) ||
         !same(p.diff, d) ||
-        versionOf(await service.read(), d.targetIds[0]) !== p.version
+        versionOf(await service.read(d.targetIds[0]), d.targetIds[0]) !== p.version
       )
         return refuse('conflict')
     } else if (direction === 'undo') {
@@ -162,7 +203,7 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
         !same(receipt.diff, d) ||
         receipt.planId !== row.plan.planId ||
         receipt.revision !== row.plan.revision ||
-        versionOf(await service.read(), receipt.id) !== receipt.version
+        versionOf(await service.read(receipt.id), receipt.id) !== receipt.version
       )
         return refuse('conflict')
     }
@@ -209,7 +250,8 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       return refuse('conflict')
     if (!authorized(req, d, false)) return refuse('denied')
     active.add(d.id)
-    let started = false
+    let started = false,
+      committed = false
     try {
       const { planId, revision } = req.confirmation!
       const target = d.targetIds[0]
@@ -229,27 +271,34 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
         ))
       )
         return refuse('cancelled')
-      if (versionOf(await service.read(), target) !== p.version || pending.get(d.id) !== p)
+      if (versionOf(await service.read(target), target) !== p.version || pending.get(d.id) !== p)
         return refuse('conflict')
       if (p.expires <= now()) return refuse('expired')
       if (!authorized(req, d, false)) return refuse('denied')
       pending.delete(d.id)
       started = true
       let id = target,
-        version = ''
+        version = '',
+        nextLibrary = ''
       if (p.kind === 'remove') {
         if ((await service.remove(id, p.version)) !== 1) return refuse('conflict')
-        if ((await service.read()).changed.some(i => i.id === id)) return manual(d)
+        committed = true
+        if ((await service.read(id)).managed_versions[id] !== undefined) return manual(d)
       } else {
         if (target === libraryTarget) {
           const result = await service.create(p.draft, p.version)
           if (result.duplicate_count) return refuse('conflict')
           id = result.managed_id
           version = result.managed_version
+          nextLibrary = result.managed_library
+          if (p.batch && !validVersion(nextLibrary)) return manual(d)
         } else version = await service.update(id, p.draft, p.version)
-        const lib = await service.read()
-        if (!id || !validVersion(version) || versionOf(lib, id) !== version) return manual(d)
-        const icon = lib.changed.find(i => i.id === id)!
+        committed = true
+        if (!id || id === libraryTarget || !validVersion(version)) return manual(d)
+        const lib = await service.read(id, 'check', p.kind)
+        if (versionOf(lib, id) !== version) return manual(d)
+        const icon = lib.changed.find(i => i.id === id)
+        if (!icon) return manual(d)
         if (
           (p.kind === 'rename' && icon.name !== p.after) ||
           (p.kind === 'arguments' && (icon.launch_arguments ?? '') !== p.after) ||
@@ -272,9 +321,13 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
         diff: d,
         restore: p.restore,
       })
+      if (p.batch) {
+        p.batch.version = nextLibrary
+        p.batch.advance = true
+      }
       return success({ diffId: d.id, state: 'applied', compensationRef: ref })
     } catch (e) {
-      return conflict(e) ? refuse('conflict') : started ? manual(d) : refuse('failed')
+      return !committed && conflict(e) ? refuse('conflict') : started ? manual(d) : refuse('failed')
     } finally {
       active.delete(d.id)
       if (started) host.changed()
@@ -323,7 +376,7 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
     active.add(d.id)
     let started = false
     try {
-      const lib = await service.read()
+      const lib = await service.read(r.id, r.restore ? 'edit' : 'remove')
       if (versionOf(lib, r.id) !== r.version) return refuse('conflict')
       const icon = lib.changed.find(i => i.id === r.id)!
       if (
@@ -350,10 +403,10 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       started = true
       if (draft) {
         const v = await service.update(r.id, { ...draft, ...r.restore }, r.version)
-        if (!validVersion(v) || versionOf(await service.read(), r.id) !== v) return manual(d)
+        if (!validVersion(v) || versionOf(await service.read(r.id), r.id) !== v) return manual(d)
       } else if (
         (await service.remove(r.id, r.version)) !== 1 ||
-        (await service.read()).changed.some(i => i.id === r.id)
+        (await service.read(r.id)).managed_versions[r.id] !== undefined
       )
         return manual(d)
       await service.receipt(ref, null)
@@ -385,7 +438,7 @@ export function createEntryManager(host: EntryHost, service: EntryServices = des
       receipt.caller !== req.context.callerId ||
       !same(receipt.diff, d) ||
       !validVersion(receipt.version) ||
-      versionOf(await service.read(), receipt.id) !== receipt.version
+      versionOf(await service.read(receipt.id), receipt.id) !== receipt.version
     )
       return unknown
     return { diffId: d.id, state: 'applied', compensationRef: keyFor(d) }

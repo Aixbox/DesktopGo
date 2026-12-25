@@ -30,7 +30,7 @@ pub fn get_icons(
     (icon_size, scale): (i32, f64),
     revision: Option<String>,
     only_if_changed: Option<bool>,
-    managed_versions: bool,
+    managed_versions: Option<serde_json::Value>,
 ) -> Result<Option<IconLibraryDelta>, String> {
     #[cfg(windows)]
     return catalog_windows::operations::icon_delta(
@@ -233,7 +233,7 @@ pub fn create_icon_entry(
     app_handle: tauri::AppHandle,
     input: CreateIconEntryInput,
     expected: Option<String>,
-    receipt: &mut Option<(String, String)>,
+    receipt: &mut Option<(String, String, String)>,
 ) -> Result<ImportDroppedPathsResult, crate::imported_files::ImportError> {
     #[cfg(windows)]
     {

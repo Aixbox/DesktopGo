@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
-import { loadIconEditDraft } from '../../../icons/iconEdit'
+import { buildIconEditDraft } from '../../../icons/iconEdit'
+import { libraryTarget, type EntryKind } from './catalog'
 import type { AddIconDialogDraft } from '../../../icons/addIconDialogState'
 import type { DesktopIcon } from '../../../../types'
 import { createTextIconDataUri } from '../../../../lib/textIcon'
@@ -34,14 +35,23 @@ export interface Receipt extends PlanRef {
   > | null
 }
 export interface EntryServices {
-  read(): Promise<Library>
+  read(
+    id: string,
+    purpose?: 'edit' | 'remove' | 'version' | 'check',
+    field?: EntryKind
+  ): Promise<Library>
   draft(icon: DesktopIcon): Promise<Draft>
   pick(directory: boolean, artwork?: boolean): Promise<string[]>
   render(text: string): string
   create(
     input: Draft,
     expected: string
-  ): Promise<{ managed_id: string; managed_version: string; duplicate_count: number }>
+  ): Promise<{
+    managed_id: string
+    managed_version: string
+    managed_library: string
+    duplicate_count: number
+  }>
   update(id: string, input: Draft, expected: string): Promise<string>
   remove(id: string, expected: string): Promise<number>
   receipt(key: string, write?: Receipt | null): Promise<Receipt | undefined>
@@ -67,8 +77,15 @@ function fields(d: Draft) {
   }
 }
 export const desktopEntries: EntryServices = {
-  read: () => invoke('get_icons', { iconSize: 64, managedVersions: true }),
-  draft: icon => loadIconEditDraft(icon),
+  read: (id, purpose = 'version', field) =>
+    invoke('get_icons', {
+      iconSize: 64,
+      managedVersions:
+        id === libraryTarget
+          ? { purpose: 'baseline' }
+          : { purpose, id, ...(field ? { field } : {}) },
+    }),
+  draft: async icon => buildIconEditDraft(icon, icon.icon_base64),
   async pick(directory, artwork) {
     const paths = await open({
       multiple: !directory && !artwork,
