@@ -185,6 +185,16 @@ pub fn update_search_shortcut(
     )
 }
 
+// Mirrors startup.rs: only Windows has a registry backend; debug builds reject writes.
+#[tauri::command]
+pub fn get_launch_on_startup_access() -> Option<&'static str> {
+    match (cfg!(windows), cfg!(debug_assertions)) {
+        (true, false) => Some("read-write"),
+        (true, true) => Some("read-only"),
+        (false, _) => None,
+    }
+}
+
 #[tauri::command]
 pub fn get_launch_on_startup_enabled(app_handle: tauri::AppHandle) -> Result<bool, String> {
     crate::read_launch_on_startup_enabled(&app_handle)

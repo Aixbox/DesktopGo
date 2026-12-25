@@ -21,12 +21,14 @@ import {
 } from '../settings/index'
 
 export const shortcuts = ['launchpadShortcut', 'searchShortcut'] as const
-export const isShortcut = (key: SettingKey) => shortcuts.some(k => key === k)
+export const isShortcut = (key: SettingKey): key is (typeof shortcuts)[number] =>
+  shortcuts.some(k => key === k)
 export type Value = PublicSettings[SettingKey]
 export interface Observation {
   saved: Value
   effective: Value | null
   restart?: boolean
+  readOnly?: boolean
 }
 export type Observations = Partial<Record<SettingKey, Observation>>
 export interface Change {
@@ -113,6 +115,7 @@ export async function observeSettings(
     if (e !== null) Object.assign(effective, { [k]: e })
     if (
       !state ||
+      state.readOnly ||
       s === null ||
       (e === null && needsLive(k) && !(k === 'windowMode' && state.restart))
     )
@@ -187,6 +190,7 @@ export function createSettingsEffects(
         state = live[key]
       requireState(
         state &&
+          !state.readOnly &&
           (!needsLive(key) || state.effective !== null || (key === 'windowMode' && state.restart)),
         'unavailable'
       )
@@ -223,9 +227,20 @@ export function createSettingsEffects(
       : state === 'restored' || state === 'skipped'
         ? (d.effective ?? (isShortcut(d.key) ? null : live?.saved))
         : publicValue(d.key, live?.effective)
+    // Only explicit null from a successful pair read proves absence. A missing
+    // observation, failed IPC or the saved preference alone cannot prove it.
+    const unregistered =
+      (state === 'restored' || state === 'skipped') &&
+      isShortcut(d.key) &&
+      d.effective === null &&
+      live?.effective === null &&
+      same(d.key, live.saved, d.saved)
+        ? { key: d.key, saved: d.saved }
+        : undefined
     return {
       diffId: d.id,
       setting: d.key,
+      ...(unregistered ? { unregistered } : {}),
       state,
       actual: value == null ? null : { [d.key]: value },
       ...(applied ? { compensationRef: refs.get(d.id) } : {}),

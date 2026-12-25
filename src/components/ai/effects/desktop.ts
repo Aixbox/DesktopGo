@@ -44,8 +44,6 @@ const isWallpaper = (key: SettingKey) => wallpaper.some(k => k === key)
 export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
   async function observe(k: SettingKey) {
     if (k === 'desktopTileEnabled') return getDesktopTileEnabled()
-    if (k === 'launchOnStartup' && !(await invoke<boolean>('is_file_dialog_search_supported')))
-      return null
     const command = commands[k]
     return command ? invoke(command) : ui.effective(k)
   }
@@ -75,6 +73,21 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
             isWallpaper(k) ? wall?.saved[k as keyof typeof wall.saved] : await peekSetting(k)
           )
           if (saved === null) return
+          if (k === 'launchOnStartup') {
+            const access = await invoke<string | null>('get_launch_on_startup_access').catch(
+              () => null
+            )
+            const enabled =
+              access === 'read-only' || access === 'read-write'
+                ? await observe(k).catch(() => null)
+                : null
+            states[k] = {
+              saved,
+              effective: publicValue(k, enabled),
+              readOnly: access !== 'read-write',
+            }
+            return
+          }
           const observed = isWallpaper(k)
             ? wall?.effective?.[k as keyof typeof wall.saved]
             : await observe(k).catch(() => null)
@@ -116,7 +129,11 @@ export function desktopEffectsPort(ui: DesktopConsumers): EffectsPort {
     const keys = changes.map(c => c.key)
     const live = await read(keys)
     for (const { key, before } of changes)
-      if (!equal(live[key]?.saved, before.saved) || !equal(live[key]?.effective, before.effective))
+      if (
+        live[key]?.readOnly ||
+        !equal(live[key]?.saved, before.saved) ||
+        !equal(live[key]?.effective, before.effective)
+      )
         throw new StaleEffect()
     const { key, before, after } = changes[0]
     guard()

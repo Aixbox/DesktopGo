@@ -20,6 +20,18 @@ import { operation, targets, type ActionDiff } from './planning'
 export interface ActionEffect extends ItemOutcome {
   compensationRef?: string
   actual?: SettingEffect['actual']
+  /** Host-only evidence: the registrar returned a saved preference and no active binding. */
+  unregistered?: { key: 'launchpadShortcut' | 'searchShortcut'; saved: string }
+}
+
+export function matchesOriginalSetting(d: SettingDiff, result: ActionEffect) {
+  if ((d.key === 'launchpadShortcut' || d.key === 'searchShortcut') && d.effective === null)
+    return (
+      result.actual === null &&
+      result.unregistered?.key === d.key &&
+      result.unregistered.saved === d.saved
+    )
+  return equal(result.actual?.[d.key], d.effective ?? d.saved)
 }
 export interface ActionExecutor {
   /** Recheck object version atomically; return only after reading the effective state. */
@@ -308,13 +320,9 @@ export async function restore(
       if (receipt.layout) await undoLayout(row.preview!, receipt.layout)
       else {
         const executor = first.kind === 'setting' ? host.settings! : host.actions!
-        const result = unwrap(await executor.compensate(receipt.ref!, request))
+        const result = unwrap<ActionEffect>(await executor.compensate(receipt.ref!, request))
         ensure(result.state === 'restored' && result.diffId === first.id, 'partial')
-        if (first.kind === 'setting')
-          ensure(
-            equal((result as SettingEffect).actual?.[first.key], first.effective ?? first.saved),
-            'partial'
-          )
+        if (first.kind === 'setting') ensure(matchesOriginalSetting(first, result), 'partial')
       }
       for (const d of diffs) status(row, d, 'restored')
       row.receipts = row.receipts.filter(r => r !== receipt)

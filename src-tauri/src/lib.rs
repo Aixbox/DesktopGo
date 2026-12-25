@@ -355,6 +355,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         is_file_dialog_search_supported,
         close_settings_window,
         sync_window_persistent_state,
+        commands::get_launch_on_startup_access,
         get_launch_on_startup_enabled,
         update_launch_on_startup_enabled,
         ai::list_ai_models,
