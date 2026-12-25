@@ -1,5 +1,9 @@
 import { getCurrentLanguage } from '../../../lib/i18n/language'
 import { checkDraft } from '../draftLayout'
+import { checkPreferenceWrite, readPreferencePolicy } from '../preferences/index'
+import { changedLayoutImpacts } from '../preferences/layoutImpacts'
+
+export interface CliLease { callerId: string; check: () => void }
 import {
   refuse,
   success,
@@ -50,7 +54,8 @@ export async function adoptLayout(
   original: PersistedLayout | null,
   draft: PersistedLayout,
   source: 'cli' | 'chat',
-  sessionId?: string
+  sessionId?: string,
+  lease?: CliLease
 ) {
   const icons = snapshot.icons.map(i => i.key)
   checkDraft(draft, icons)
@@ -75,7 +80,7 @@ export async function adoptLayout(
   const context: OperationContext = {
     taskId: ref.planId,
     sessionId: sessionId ?? ref.planId,
-    callerId: `desktopgo:${source}`,
+    callerId: lease?.callerId ?? `desktopgo:${source}`,
     source,
     layoutMode: snapshot.scope,
     containerId: null,
@@ -132,8 +137,16 @@ export async function adoptLayout(
       },
     },
   }
+  if (source === 'cli') {
+    row.cliPolicyRevision = (await readPreferencePolicy()).revision
+    ensure(Number.isSafeInteger(row.cliPolicyRevision), 'unavailable')
+  }
   return unwrap(
     await transaction<PlanRef>(desktopJournal, async (journal, save) => {
+      if (source === 'cli') {
+        unwrap(await checkPreferenceWrite(row.cliPolicyRevision!, changedLayoutImpacts(row.preview!)))
+        lease?.check()
+      }
       retain(journal, structuredClone(row), 32)
       await save()
       return success(ref)
@@ -149,7 +162,8 @@ export async function executeLayout(
   source: 'cli' | 'chat',
   undo: boolean,
   live: () => Promise<OrganizeSnapshot>,
-  visible?: () => PersistedLayout
+  visible?: () => PersistedLayout,
+  lease?: CliLease
 ) {
   const identity = { planId: ref.planId, revision: ref.revision }
   const deadline = Date.now() + confirmationLifetime
@@ -170,7 +184,7 @@ export async function executeLayout(
   )
   ensure(
     plan.context.source === source &&
-      plan.context.callerId === `desktopgo:${source}` &&
+      plan.context.callerId === (lease?.callerId ?? `desktopgo:${source}`) &&
       plan.context.taskId === identity.planId,
     'denied'
   )
@@ -209,6 +223,18 @@ export async function executeLayout(
     if (source === 'chat' && !equal(visible?.(), preview.draft)) throw changed()
   }
   const layout = await readLayoutStrict(preview.mode)
+  const check = async () => {
+    if (source !== 'cli') return
+    ensure(!original.backupRequired && Number.isSafeInteger(original.cliPolicyRevision), 'denied')
+    const inverse = undo && after ? await checkUndoLayout(preview, after) : null
+    const pair = inverse?.restored
+      ? { mode: preview.mode, original: inverse.live, draft: inverse.restored }
+      : preview
+    unwrap(await checkPreferenceWrite(original.cliPolicyRevision!, changedLayoutImpacts(pair)))
+    lease?.check()
+    ensure(Date.now() < expiresAt, 'expired')
+  }
+  await check()
   const summary = layoutSummary(snapshot, preview.original, preview.draft)
   ensure(summary, 'invalid')
   const details = `${message('变更前')}\n${undo ? summary.after : summary.before}\n\n${message('变更后')}\n${undo ? summary.before : summary.after}`
@@ -224,6 +250,7 @@ export async function executeLayout(
   const approval =
     (source === 'chat' && !undo) || (await confirmed(`${prompt}\n${details}`, expiresAt))
   if (!approval) throw new Error(message('已取消应用。'))
+  await check()
   const direction = undo ? 'undo' : 'submit'
   const unchanged = async () =>
     equal(await live(), snapshot) &&
@@ -234,6 +261,7 @@ export async function executeLayout(
   let consumed = false
   let revalidated = false
   const coordinator = createPlanCoordinator({
+    beforeWrite: check,
     authority: {
       now: Date.now,
       current: ({ context }) => {
@@ -271,6 +299,7 @@ export async function executeLayout(
       )
         return refuse('denied')
       if (!(await unchanged())) return refuse('cancelled')
+      await check()
       revalidated = true
       return success({ capability, targetIds: diff.targetIds })
     },

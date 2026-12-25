@@ -1,4 +1,7 @@
+#[cfg(windows)]
 mod catalog;
+#[cfg(windows)]
+mod identity;
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]

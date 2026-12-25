@@ -49,7 +49,9 @@ async function setup(t) {
     delete globalThis.window
     setLayoutHistoryPaused(false)
   })
+  const memory = { revision: 0, entries: [] }
   mockIPC(async (command, args) => {
+    if (command === 'ai_memory' && args.action === 'policy') return structuredClone(memory)
     if (command === 'plugin:dialog|confirm') {
       prompts.push(args.message)
       dialog.opened.resolve()
@@ -127,6 +129,7 @@ async function setup(t) {
   calls.length = 0
   return {
     run,
+    memory,
     show,
     apply,
     undo,
@@ -150,7 +153,7 @@ test('CLI revocation invalidates an open approval and never exposes a layout in 
   const pending = await run('result', { planId })
   assert.equal(pending.state, 'preview')
   assert.equal(pending.recoverable, false)
-  assert.deepEqual(pending.approvals, [])
+  assert.equal('approvals' in pending, false)
   assert.ok(pending.expiresAt > Date.now())
   assert.doesNotMatch(JSON.stringify(pending), /Editors|draft|context|callId/)
   assert.equal((await run('revoke', { planId })).revoked, true)
@@ -160,6 +163,36 @@ test('CLI revocation invalidates an open approval and never exposes a layout in 
   await assert.rejects(apply())
   await assert.rejects(run('result', { planId: crypto.randomUUID() }), /missing/)
   assert.deepEqual(await readLayoutStrict('paged'), before)
+})
+
+for (const topic of ['folders', 'layout']) {
+  for (const restoring of [false, true]) {
+    test(`CLI ${restoring ? 'undo' : 'submit'} rejects ${topic} protection during review`, async t => {
+      const { memory, apply, undo, show } = await setup(t)
+      if (restoring) {
+        const accepted = await show(apply)
+        accepted.resolve(true)
+        await accepted.result
+      }
+      const before = await readLayoutStrict('paged')
+      const pending = await show(restoring ? undo : apply)
+      memory.entries = [{ topic, choice: 'protect', paused: false }]
+      memory.revision++
+      pending.resolve(true)
+      await assert.rejects(pending.result, /conflict/)
+      assert.deepEqual(await readLayoutStrict('paged'), before)
+    })
+  }
+}
+
+test('CLI list and get expose neither private entries nor targets', async t => {
+  const { session, run } = await setup(t)
+  session.icons.push({ id: 'web', name: 'Example', item_type: 'website', path:'https://example.org/?tab=demo.url', target_path: 'https://example.org/?tab=demo' }, {id:'private', name:'secret', item_type:'app', path:'C:\\Synthetic\\secret', target_path:'C:\\Synthetic\\secret.exe', hidden:true})
+  for (const action of ['list','get']) {
+    const response = await run(action)
+    assert.doesNotMatch(JSON.stringify(response), /private|secret|tab=demo|target_leaf/)
+    assert.equal(response.icons.length, 4)
+  }
 })
 
 test('Tauri confirm capability only grants confirmation to trusted windows', () => {
@@ -198,7 +231,7 @@ test('async CLI approval: pending has no journal lock; false, rejected and truth
   const applied = await run('result', { planId })
   assert.equal(applied.state, 'applied')
   assert.equal(applied.recoverable, true)
-  assert.equal(applied.approvals[0].direction, 'submit')
+  assert.equal('approvals' in applied, false)
   await assert.rejects(run('revoke', { planId }), /conflict/)
   second.resolve(true)
   await assert.rejects(second.result, /变更/)
@@ -217,7 +250,7 @@ test('async CLI approval: pending has no journal lock; false, rejected and truth
   const restored = await run('result', { planId })
   assert.equal(restored.state, 'undone')
   assert.equal(restored.recoverable, false)
-  assert.equal(restored.approvals.at(-1).direction, 'undo')
+  assert.equal('approvals' in restored, false)
   assert.deepEqual((await readLayoutStrict('paged')).slots, before.slots)
   await assert.rejects(undo(), /expired/)
 })

@@ -43,6 +43,7 @@ for (const scope of ['paged', 'scroll']) {
     let created = false
     let writes = 0
     mockIPC((command, args) => {
+      if (command === 'ai_memory') return { revision: 0, entries: [] }
       if (command === 'create_icon_entry') {
         assert.equal(args.aiManaged, true)
         assert.equal(args.expectedVersion, 'a'.repeat(64))

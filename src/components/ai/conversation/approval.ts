@@ -59,6 +59,8 @@ export async function approve(input: {
   storage?: JournalStorage
   signal: AbortSignal
   checkPolicy?: typeof checkPreferenceWrite
+  /** CLI host supplies fresh, caller-bound authority, never a dialog or a grant from chat. */
+  cliAuthority?: (expiresAt: number) => Authority
   verify: () => Promise<boolean>
 }) {
   const {
@@ -82,11 +84,13 @@ export async function approve(input: {
       (!input.resources || plan.diffs.length !== 1 || context.mode !== 'collaborate'))
   )
     return refuse('confirmation-required')
+  if ((context.source === 'cli') !== Boolean(input.cliAuthority)) return refuse('denied')
   let backedUp = false
   if (direction === 'submit') {
     const row = (await (storage ?? desktopJournal).read()).records.find(
       r => r.plan.planId === plan.planId
     )
+    if (row?.backupRequired && input.cliAuthority) return refuse('confirmation-required')
     if (row?.backupRequired && row.plan.state === 'preview') {
       if (!equal(row.plan, plan) || !equal(current(), context) || signal.aborted)
         return refuse('conflict')
@@ -97,7 +101,7 @@ export async function approve(input: {
     }
   }
   const expiresAt = Date.now() + 60000
-  const authority = scopeAuthority(current, expiresAt)
+  const authority = input.cliAuthority?.(expiresAt) ?? scopeAuthority(current, expiresAt)
   const consumed = new Set<string>()
   authority.consume = check => {
     const args = check.args as { direction: string; diff: PlanDiff }
@@ -124,7 +128,7 @@ export async function approve(input: {
   async function beforeWrite() {
     // Resource confirmations can stay open across several awaits (picker, Web Lock or dialog).
     // Recheck the caller's private catalog/visibility binding after those waits too.
-    if (input.resources) ensure(await verify(), 'conflict')
+    if (input.resources || input.cliAuthority) ensure(await verify(), 'conflict')
     unwrap(await policy())
     ensure(!signal.aborted && Date.now() < expiresAt && equal(current(), context), 'denied')
   }

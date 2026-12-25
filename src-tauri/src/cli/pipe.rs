@@ -17,6 +17,7 @@ fn parse(data: &[u8]) -> Result<(&str, Value), String> {
             | "apply"
             | "restore"
             | "capabilities"
+            | "call"
             | "result"
             | "revoke"
     ) {
@@ -28,6 +29,18 @@ fn parse(data: &[u8]) -> Result<(&str, Value), String> {
         "list" | "capabilities" => &["cursor", "limit"],
         "validate" | "preview" => &["version", "groups"],
         "get" => &[],
+        "call" => &[
+            "apiVersion",
+            "action",
+            "id",
+            "version",
+            "args",
+            "planId",
+            "revision",
+            "query",
+            "cursor",
+            "limit",
+        ],
         _ => &["planId"],
     };
     if fields.keys().any(|key| !allowed.contains(&key.as_str())) {
@@ -63,13 +76,20 @@ async fn receive(client: &mut NamedPipeServer) -> io::Result<Vec<u8>> {
 async fn handle(app: tauri::AppHandle, mut client: NamedPipeServer) -> io::Result<()> {
     let data = receive(&mut client).await?;
     let result = match parse(&data) {
-        Ok(("capabilities", input)) => {
-            let cursor = input.get("cursor").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let limit = input.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
-            Ok(super::catalog::list(cursor, limit))
+        Ok((command, input)) => {
+            let path = super::install::executable(&app.package_info().name)?;
+            if let Some(caller) = super::identity::caller(&client, &path) {
+                crate::layout_bridge::dispatch(
+                    &app,
+                    "cli",
+                    serde_json::json!({"caller":caller,"command":command,"input":input}),
+                )
+                .await
+            } else {
+                Err("denied".into())
+            }
         }
-        Ok((action, input)) => crate::layout_bridge::dispatch(&app, action, input).await,
-        Err(error) => Err(error),
+        Err(_) => Err("invalid".into()),
     };
     respond(client, result).await
 }
@@ -80,7 +100,7 @@ async fn respond(mut client: NamedPipeServer, result: super::Reply) -> io::Resul
             output["apiVersion"] = Value::from(super::catalog::API_VERSION);
             (1, output.to_string())
         }
-        Err(error) => (0, error),
+        Err(error) => (0, super::catalog::failure(&error).to_string()),
     };
     client.write_u32_le((text.len() + 1) as u32).await?;
     client.write_u8(status).await?;
@@ -208,7 +228,9 @@ mod tests {
                 assert_eq!(json["apiVersion"], 1);
             } else {
                 assert!(output.stdout.is_empty());
-                assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), "过期");
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "unavailable");
+                assert_eq!(error["status"], "verify");
             }
         }
         std::fs::remove_file(discovery).unwrap();

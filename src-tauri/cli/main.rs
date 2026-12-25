@@ -5,6 +5,7 @@ use std::process::ExitCode;
 const HELP: &str = r#"DesktopGo CLI - JSON output, requires DesktopGo running
   desktopgo-cli icons list [--cursor N] [--limit 1..200]
   desktopgo-cli layout get
+  desktopgo-cli capabilities call --file -
   desktopgo-cli layout validate --file plan.json
   desktopgo-cli layout preview --file -
   desktopgo-cli layout apply --plan-id ID
@@ -59,7 +60,8 @@ fn request(args: &[String], command: &str) -> Result<String, String> {
         }
         ["layout", "get"] => Ok("get\n{}".into()),
 
-        ["layout", action @ ("validate" | "preview"), "--file", path] => {
+        ["layout", action @ ("validate" | "preview"), "--file", path]
+        | ["capabilities", action @ "call", "--file", path] => {
             let reader: Box<dyn Read> = if *path == "-" {
                 Box::new(io::stdin())
             } else {
@@ -163,8 +165,8 @@ fn run() -> Result<(), String> {
         ),
         Some("--version" | "-V") => println!("{command} {}", env!("CARGO_PKG_VERSION")),
         _ => {
-            let (ok, response) = exchange(&executable, &request(&args, command)?)
-                .map_err(|error| format!("Open {product} and retry: {error}"))?;
+            let input = request(&args, command).map_err(|_| "invalid")?;
+            let (ok, response) = exchange(&executable, &input).map_err(|_| "unavailable")?;
             if !ok {
                 return Err(response);
             }
@@ -178,7 +180,15 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            match error.as_str() {
+                "invalid" => eprintln!(
+                    r#"{{"apiVersion":1,"code":"invalid","status":"not-executed","next":"check-help"}}"#
+                ),
+                text if text.starts_with('{') => eprintln!("{text}"),
+                _ => eprintln!(
+                    r#"{{"apiVersion":1,"code":"unavailable","status":"verify","next":"check-result-before-retry"}}"#
+                ),
+            }
             ExitCode::FAILURE
         }
     }
