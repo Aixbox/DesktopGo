@@ -10,6 +10,8 @@ const AI_ICON_CATEGORIES_KEY = 'desktopgo.ai.icon-categories.v1'
 
 /** 用户层的完整状态：自定义/覆盖条目 + 被删除的内置条目名（墓碑）。 */
 export interface AiIconCategoryState {
+  /** Present on persisted reads, including structured clones passed through W06. */
+  revision?: number
   entries: AiIconCategoryEntry[]
   deletedBuiltinNames: string[]
 }
@@ -22,41 +24,90 @@ export type AiIconCategoryRow = AiIconCategoryEntry & {
   uid: string
 }
 
-/** 读取用户层状态（兼容旧格式：无墓碑字段视为空）。 */
-export async function loadAiIconCategoryState(): Promise<AiIconCategoryState> {
-  const raw = await invoke<string | null>('get_layout_payload', { key: AI_ICON_CATEGORIES_KEY })
-  if (!raw) return { entries: [], deletedBuiltinNames: [] }
+export interface CategorySnapshot extends AiIconCategoryState {
+  revision: number
+  /** Opaque CAS acknowledgement. Never a user name, icon ID or access token. */
+  lastChange?: string
+  /** Explicit labels survive even when they contain no rules. */
+  labels: string[]
+}
 
-  try {
-    const parsed = JSON.parse(raw) as { entries?: unknown; deletedBuiltinNames?: unknown }
-    const entries = Array.isArray(parsed.entries)
-      ? parsed.entries
-          .filter(
-            (entry): entry is { name: string; category: string } =>
-              typeof entry === 'object' &&
-              entry !== null &&
-              typeof (entry as { name?: unknown }).name === 'string' &&
-              typeof (entry as { category?: unknown }).category === 'string'
-          )
-          .map(entry => ({ name: entry.name.trim(), category: entry.category.trim() }))
-          .filter(entry => entry.name.length > 0 || entry.category.length > 0)
-      : []
-    const deletedBuiltinNames = Array.isArray(parsed.deletedBuiltinNames)
-      ? parsed.deletedBuiltinNames
-          .filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
-          .map(name => name.trim())
-      : []
-    return { entries, deletedBuiltinNames }
-  } catch {
-    return { entries: [], deletedBuiltinNames: [] }
+export async function loadCategorySnapshot(): Promise<CategorySnapshot> {
+  const raw = await invoke<string | null>('get_layout_payload', { key: AI_ICON_CATEGORIES_KEY })
+  if (raw === null) return { entries: [], deletedBuiltinNames: [], labels: [], revision: 0 }
+  const parsed = JSON.parse(raw) as {
+    revision?: number
+    lastChange?: string
+    labels?: unknown
+    entries?: unknown
+    deletedBuiltinNames?: unknown
+  }
+  const { revision = 0, labels = [] } = parsed
+  if (
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !Array.isArray(labels) ||
+    !labels.every(label => typeof label === 'string') ||
+    !Array.isArray(parsed.entries) ||
+    !Array.isArray(parsed.deletedBuiltinNames ?? [])
+  )
+    throw new Error('invalid-category-state')
+  const entries = parsed.entries.map(entry => {
+    if (
+      typeof entry?.name !== 'string' ||
+      typeof entry?.category !== 'string' ||
+      !entry.name.trim() ||
+      !entry.category.trim()
+    )
+      throw new Error('invalid-category-state')
+    return { name: entry.name.trim() as string, category: entry.category.trim() as string }
+  })
+  const deletedBuiltinNames = ((parsed.deletedBuiltinNames ?? []) as unknown[]).map(name => {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('invalid-category-state')
+    return name.trim()
+  })
+  return { entries, deletedBuiltinNames, labels, revision, lastChange: parsed.lastChange }
+}
+
+export async function loadAiIconCategoryState() {
+  const { entries, deletedBuiltinNames, revision } = await loadCategorySnapshot()
+  return { entries, deletedBuiltinNames, revision }
+}
+
+/** Bind replacement arrays to the caller's own read, never to another read in this WebView.
+ * W06 already owns its Web Lock; native CAS closes the read/write gap without re-entering it. */
+export async function saveAiIconCategoryState(
+  state: AiIconCategoryState,
+  expectedRevision: number
+): Promise<void> {
+  if (!Number.isSafeInteger(expectedRevision)) throw new Error('conflict')
+  const snapshot = await loadCategorySnapshot()
+  if (snapshot.revision !== expectedRevision) throw new Error('conflict')
+  await saveCategorySnapshot({
+    revision: expectedRevision,
+    labels: snapshot.labels,
+    entries: state.entries,
+    deletedBuiltinNames: state.deletedBuiltinNames,
+  })
+}
+
+/** One optimistic editor per read. A failed write fences all already queued replacements
+ * until the editor is reloaded; never rebase a stale full array onto a newer revision. */
+export function createCategoryEditor(initialRevision: number) {
+  let revision = initialRevision
+  let pending = Promise.resolve()
+  return (next: AiIconCategoryState) => {
+    const copy = structuredClone(next)
+    pending = pending.then(async () => {
+      await saveAiIconCategoryState(copy, revision)
+      revision++
+    })
+    return pending
   }
 }
 
-/**
- * 保存用户层。同名（忽略大小写）条目去重保留最后一条、与后端合并语义一致；
- * 空条目不入库（仅留在本地编辑中）。墓碑按内置表原名记录。
- */
-export async function saveAiIconCategoryState(state: AiIconCategoryState): Promise<void> {
+/** Native SQLite CAS also covers windows outside the Web Locks namespace. */
+export async function saveCategorySnapshot(state: CategorySnapshot): Promise<void> {
   const deduped = new Map<string, AiIconCategoryEntry>()
   for (const entry of state.entries) {
     const name = entry.name.trim()
@@ -67,10 +118,17 @@ export async function saveAiIconCategoryState(state: AiIconCategoryState): Promi
 
   await invoke('set_layout_payload', {
     key: AI_ICON_CATEGORIES_KEY,
+    expectedRevision: state.revision,
     payload: JSON.stringify({
+      revision: state.revision + 1,
+      lastChange: state.lastChange,
+      labels: state.labels,
       entries: [...deduped.values()],
       deletedBuiltinNames: state.deletedBuiltinNames,
     }),
+  }).catch(error => {
+    if (error === '布局已更改，请重新预览。' || error === 'conflict') throw new Error('conflict')
+    throw error
   })
 }
 

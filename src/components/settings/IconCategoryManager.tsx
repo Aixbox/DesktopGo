@@ -5,7 +5,7 @@ import {
   loadAiIconCategoryState,
   loadBuiltinIconCategories,
   mergeIconCategoryRows,
-  saveAiIconCategoryState,
+  createCategoryEditor,
   type AiIconCategoryEntry,
   type AiIconCategoryRow,
 } from '@/lib/aiIconCategories'
@@ -139,7 +139,15 @@ function CategoryRow({ row, onNameChange, onCategoryChange, onDelete, onRestore 
  * 所有变更即改即存，与「保存配置」按钮相互独立。
  */
 export function IconCategoryManager() {
+  const [generation, reload] = useState(0)
+  return <CategoryEditor key={generation} onReload={() => reload(n => n + 1)} />
+}
+
+function CategoryEditor({ onReload }: { onReload: () => void }) {
   useI18n()
+  const writer = useRef<ReturnType<typeof createCategoryEditor> | null>(null)
+  const sequence = useRef(0)
+  const [failure, setFailure] = useState<'conflict' | 'failed'>()
   const toast = useToast()
   const [loading, setLoading] = useState(true)
   const [builtins, setBuiltins] = useState<AiIconCategoryEntry[]>([])
@@ -155,22 +163,27 @@ export function IconCategoryManager() {
   const confirmTimer = useRef<number | null>(null)
 
   useEffect(() => {
+    let active = true
     void (async () => {
       try {
         const [builtinTable, state] = await Promise.all([
           loadBuiltinIconCategories(),
           loadAiIconCategoryState(),
         ])
+        if (!active) return
+        writer.current = createCategoryEditor(state.revision)
         setBuiltins(builtinTable)
         setUserEntries(state.entries)
         setDeletedNames(state.deletedBuiltinNames)
-      } catch (e) {
-        console.error('Failed to load AI icon categories:', e)
+      } catch {
+        if (active) setFailure('failed')
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     })()
     return () => {
+      active = false
+      writer.current = null
       if (confirmTimer.current) window.clearTimeout(confirmTimer.current)
     }
   }, [])
@@ -198,17 +211,21 @@ export function IconCategoryManager() {
 
   /** 更新本地状态并持久化（空条目只在本地，不入库）。 */
   const apply = (nextEntries: AiIconCategoryEntry[], nextDeleted: string[]) => {
+    const save = writer.current
+    if (!save) return
+    sequence.current++
     setUserEntries(nextEntries)
     setDeletedNames(nextDeleted)
-    void saveAiIconCategoryState({ entries: nextEntries, deletedBuiltinNames: nextDeleted }).catch(
-      (e: unknown) => {
-        console.error('Failed to save AI icon categories:', e)
-        toast.error(translate('保存图标分类失败：{error}', { error: String(e) }), {
-          key: 'icon-category-mgr',
-          title: translate('图标分类知识库'),
-        })
-      }
-    )
+    void save({ entries: nextEntries, deletedBuiltinNames: nextDeleted }).catch((e: unknown) => {
+      if (writer.current !== save) return
+      writer.current = null
+      const conflict = e instanceof Error && e.message === 'conflict'
+      setFailure(conflict ? 'conflict' : 'failed')
+      toast.error(translate(conflict ? '数据已更改，请重新开始。' : '设置保存失败，请稍后重试。'), {
+        key: 'icon-category-mgr',
+        title: translate('图标分类知识库'),
+      })
+    })
   }
 
   /** 破坏性操作的统一入口：执行变更并提供「撤销」。 */
@@ -220,13 +237,16 @@ export function IconCategoryManager() {
     const prevEntries = userEntries
     const prevDeleted = deletedNames
     apply(nextEntries, nextDeleted)
+    const edit = sequence.current
     toast.info(message, {
       key: 'icon-category-mgr',
       title: translate('图标分类知识库'),
       duration: 6000,
       action: {
         label: translate('撤销'),
-        onClick: () => apply(prevEntries, prevDeleted),
+        onClick: () => {
+          if (sequence.current === edit) apply(prevEntries, prevDeleted)
+        },
       },
     })
   }
@@ -412,6 +432,17 @@ export function IconCategoryManager() {
     }
     setConfirmReset(false)
     withUndo([], [], translate('已恢复默认知识库'))
+  }
+
+  if (failure) {
+    return (
+      <div role="alert" className="flex items-center gap-2 text-sm">
+        {translate(failure === 'conflict' ? '数据已更改，请重新开始。' : '操作失败，请稍后重试。')}
+        <Button variant="outline" size="sm" onClick={onReload}>
+          {translate('重新加载')}
+        </Button>
+      </div>
+    )
   }
 
   if (loading) {
