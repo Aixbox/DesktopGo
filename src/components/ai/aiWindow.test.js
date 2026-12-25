@@ -265,7 +265,7 @@ test('AI opens once in an independent webview and then restores the same window'
     }
   }
   const { useOpenAiWindow } = renderModule('./useOpenAiWindow.ts', {
-    react: { useCallback: callback => callback, useRef: current => ({ current }) },
+    react: { useEffect: () => {}, useCallback: callback => callback, useRef: current => ({ current }) },
     '../ui/toast': { useToast: () => ({ error: assert.fail }) },
     '@tauri-apps/api/webviewWindow': { WebviewWindow },
     '@tauri-apps/api/core': {
@@ -279,7 +279,7 @@ test('AI opens once in an independent webview and then restores the same window'
   await Promise.all([open(), open()])
   await open()
   assert.deepEqual(calls, [
-    ['create_ai_window', 'DesktopGo · AI 智能整理'],
+    ['create_ai_window', 'DesktopGo · AI 助手'],
     'restore',
     'show',
     ['activate_window', 'ai'],

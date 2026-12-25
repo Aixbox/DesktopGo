@@ -69,7 +69,8 @@ test('folder menu moves size choices into the shared submenu and preserves the f
   const { OuterFolderTile } = load('./OuterFolderTile.tsx', {
     react: { memo: value => value },
     '../../../lib/i18n': { translate: text => text },
-    '../../../stores/iconStore': { useIconStore: selector => selector({ titleLineCount: 'two' }) },
+    '../../ai/preview/entry': {},
+    '../../ai/preview/store': { useIconStore: selector => selector({ titleLineCount: 'two' }) },
     '../../ui/menu': menu,
     '../../icons/FocusedItemMenu': { FocusedItemMenu: 'FocusedItemMenu' },
     '../model': model,
@@ -125,6 +126,7 @@ test('icon menu exposes resizing only for resizable tiles and retains the native
           return false
         },
       },
+      '../ai/preview/entry': {},
       '@/stores/iconStore': {
         useIconStore: () => ({
           iconContextMenuMode: 'custom',

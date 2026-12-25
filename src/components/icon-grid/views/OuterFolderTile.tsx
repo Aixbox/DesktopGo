@@ -5,7 +5,8 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { translate } from '../../../lib/i18n'
-import { useIconStore } from '../../../stores/iconStore'
+import { askAssistant } from '../../ai/preview/entry'
+import { useIconStore } from '../../ai/preview/store'
 import { MenuItem, MenuSeparator } from '../../ui/menu'
 import { FocusedItemMenu } from '../../icons/FocusedItemMenu'
 import { getGridItemSpan, type FolderItem, type FolderSize, type GridSpan } from '../model'
@@ -113,6 +114,9 @@ function OuterFolderTileComponent({
         </div>
       }
     >
+      <MenuItem onSelect={() => askAssistant('folder', `folder:${folder.id}`)}>
+        {translate('AI 助手')}
+      </MenuItem>
       <MenuItem
         className="px-3 py-2 text-foreground/85 focus:bg-accent focus:text-foreground"
         onSelect={() => {

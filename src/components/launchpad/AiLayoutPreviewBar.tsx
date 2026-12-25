@@ -1,17 +1,28 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LayoutGrid } from 'lucide-react'
-import { translate } from '@/lib/i18n'
+import { getCurrentLanguage, translate } from '@/lib/i18n'
 import { Button } from '../ui/button'
 import { useToast } from '../ui/toast'
+
+import { previewMessages } from '../ai/preview/entry'
 
 interface AiLayoutPreviewBarProps {
   id: string
   planNumber?: number
+  onApply?: () => void
+  disabled?: boolean
   onDismiss: () => void
   onEdit: () => void
 }
 
-export function AiLayoutPreviewBar({ id, planNumber, onDismiss, onEdit }: AiLayoutPreviewBarProps) {
+export function AiLayoutPreviewBar({
+  id,
+  planNumber,
+  onDismiss,
+  onEdit,
+  onApply,
+  disabled,
+}: AiLayoutPreviewBarProps) {
   const toast = useToast()
   const apply = async () => {
     try {
@@ -46,8 +57,17 @@ export function AiLayoutPreviewBar({ id, planNumber, onDismiss, onEdit }: AiLayo
       >
         {translate('继续调整')}
       </Button>
-      <Button size="sm" className="rounded-full [text-shadow:none]" onClick={apply}>
-        {translate('应用布局')}
+      <Button
+        size="sm"
+        className="rounded-full [text-shadow:none]"
+        disabled={disabled}
+        onClick={onApply ?? apply}
+      >
+        {onApply
+          ? getCurrentLanguage() === 'en'
+            ? previewMessages.确认方案
+            : '确认方案'
+          : translate('应用布局')}
       </Button>
     </div>
   )

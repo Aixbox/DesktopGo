@@ -15,7 +15,7 @@ let store = { iconSize: 'medium', titleLineCount: 'two' }
 const modules = {
   'react/jsx-runtime': require('react/jsx-runtime'),
   'framer-motion': { motion: { span: 'span' } },
-  '../../../stores/iconStore': { useIconStore: select => select(store) },
+  '../../ai/preview/store': { useIconStore: select => select(store) },
   '../../../types': types,
   '../domain/folderPreviewMetrics': metrics,
   './folderVisualPolicy': policy,

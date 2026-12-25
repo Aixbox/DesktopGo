@@ -35,6 +35,7 @@ import { measureLayoutPerformance } from '../domain/layoutPerformance'
 import { createLayoutDimensionsTracker } from '../state/layoutDimensionsTracker'
 import { IMPORT_HIGHLIGHT_MS } from '../constants'
 import { getFolderLayoutProfile } from '../domain/folderLayout'
+import { gridProbe, initialPage } from '../../ai/preview/measurement'
 import { durableDock, forLayoutWrite } from '../domain/dockPersistence'
 import { hydrateHotseatEntries } from '../domain/hotseatLayout'
 import { useWidgetResizeHandler } from './useWidgetResizeHandler'
@@ -189,7 +190,7 @@ export function usePagedIconGridLayout({
     let cancelled = false
 
     const hydrate = async () => {
-      if (!hydratedRef.current && icons.length === 0) return
+      if (!hydratedRef.current && icons.length === 0 && !previewLayout) return
 
       let persisted: PersistedLayout | null = null
       const hydrationSource = resolveLayoutHydrationSource({
@@ -363,6 +364,13 @@ export function usePagedIconGridLayout({
   }, [icons, layoutDimensionsTracker, layoutResetToken, previewLayout])
 
   useEffect(() => () => clearImportHighlightTimer(), [])
+  useEffect(() => {
+    if (!layoutReady || !previewLayout) return
+    const page = initialPage(previewLayout)
+    if (page <= 0) return
+    const frame = requestAnimationFrame(() => setCurrentPage(page))
+    return () => cancelAnimationFrame(frame)
+  }, [layoutReady, previewLayout])
 
   useEffect(() => {
     itemsRef.current = items
@@ -437,6 +445,7 @@ export function usePagedIconGridLayout({
 
   useEffect(() => {
     currentPageRef.current = currentPage
+    if (containerRef.current?.dataset) containerRef.current.dataset.aiPage = `page-${currentPage}`
   }, [currentPage])
 
   useEffect(() => {
@@ -461,7 +470,9 @@ export function usePagedIconGridLayout({
       )
       const measuredPageSize = Math.max(1, measuredColumns * measuredRows)
       const locked = lockedGeometryRef.current
-      const isLocked = locked !== null && isSamePagedLayoutConfiguration(locked.key, geometryKey)
+      const report = gridProbe(previewLayout)
+      const isLocked =
+        !report && locked !== null && isSamePagedLayoutConfiguration(locked.key, geometryKey)
 
       if (
         !isLocked &&
@@ -476,6 +487,13 @@ export function usePagedIconGridLayout({
 
       const finalColumns = isLocked ? locked.columns : measuredColumns
       const finalRows = isLocked ? locked.rows : measuredRows
+      report?.({
+        geometryKey,
+        width: element.clientWidth,
+        height: element.clientHeight,
+        columns: finalColumns,
+        rows: finalRows,
+      })
       if (!isLocked) {
         lockedGeometryRef.current = { key: geometryKey, columns: finalColumns, rows: finalRows }
       }
@@ -525,6 +543,7 @@ export function usePagedIconGridLayout({
     dockEnabled,
     geometryKey,
     itemLayoutSignature,
+    previewLayout,
     layoutHydrationTick,
     iconSize,
     rowHeight,

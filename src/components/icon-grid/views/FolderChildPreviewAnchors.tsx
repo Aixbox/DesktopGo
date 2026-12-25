@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { useIconStore } from '../../../stores/iconStore'
+import { useIconStore } from '../../ai/preview/store'
 import {
   getIconGridTitleHeight,
   ICON_GRID_TILE_PADDING_Y,

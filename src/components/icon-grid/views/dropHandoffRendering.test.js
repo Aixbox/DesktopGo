@@ -49,7 +49,7 @@ const modules = {
     }),
   },
   '../scroll/useScrollGroupWheel': { useScrollGroupWheel: noop },
-  '../../../stores/iconStore': { useIconStore: select => select({ titleLineCount: 'two' }) },
+  '../../ai/preview/store': { useIconStore: select => select({ titleLineCount: 'two' }) },
   '../../../lib/i18n': { translate: value => value },
   '@/lib/i18n': { translate: value => value, useI18n: noop },
   '@/components/ui/native-scroll-area': { NativeScrollArea: 'scroll' },

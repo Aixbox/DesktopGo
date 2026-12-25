@@ -1,7 +1,7 @@
 import { Icon } from '../../Icon'
 import type { IconItem, GridSpan } from '../model'
 import { useGridItemResizeActions } from '../hooks/gridItemResizeContext'
-import { useIconStore } from '../../../stores/iconStore'
+import { useIconStore } from '../../ai/preview/store'
 import { ICON_SIZE_CONFIG } from '../../../types'
 import { getIconTileMetrics } from './iconTileMetrics'
 

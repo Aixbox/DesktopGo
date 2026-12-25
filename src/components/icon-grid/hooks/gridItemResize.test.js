@@ -278,7 +278,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
   }
   const { ResizableIcon } = load('../views/ResizableIcon.tsx', {
     '../../Icon': { Icon: 'Icon' },
-    '../../../stores/iconStore': { useIconStore },
+    '../../ai/preview/store': { useIconStore },
     '../../../types': types,
     '../views/iconTileMetrics': metrics,
     './iconTileMetrics': metrics,
@@ -302,7 +302,7 @@ test('workspace icon wires size actions and renders its handle outside the activ
     './launchpad/useRunningAppStates': {
       useRunningAppState: id => (id === 'running-app' ? 'foreground' : undefined),
     },
-    '../stores/iconStore': { useIconStore },
+    './ai/preview/store': { useIconStore },
     './icons/useIconRename': { useIconRename: () => ({ isRenaming: false }) },
     './icons/IconContextMenu': { IconContextMenu: 'ContextMenu' },
     './icon-grid/views/IconResizeHandle': { IconResizeHandle: 'Handle' },

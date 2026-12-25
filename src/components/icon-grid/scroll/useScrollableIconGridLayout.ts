@@ -49,6 +49,7 @@ import { compactOuterSlotsWithinPages } from './scrollTopLevelLayout'
 import { normalizeScrollGroups, placeItemsInScrollGroup } from './scrollGroupLayout'
 import { measureLayoutPerformance } from '../domain/layoutPerformance'
 import { GRID_GAP, IMPORT_HIGHLIGHT_MS } from '../constants'
+import { gridProbe, initialPage } from '../../ai/preview/measurement'
 import { durableDock, forLayoutWrite } from '../domain/dockPersistence'
 import { hydrateHotseatEntries } from '../domain/hotseatLayout'
 import { getFolderLayoutProfile } from '../domain/folderLayout'
@@ -200,7 +201,7 @@ export function useScrollableIconGridLayout({
     const hydrationEnvironment = readLayoutHydrationEnvironment()
 
     const hydrate = async () => {
-      if (!hydratedRef.current && icons.length === 0) return
+      if (!hydratedRef.current && icons.length === 0 && !previewLayout) return
       let persisted: PersistedLayout | null = null
       const hydrationSource = resolveLayoutHydrationSource({
         hydrated: hydratedRef.current,
@@ -330,6 +331,7 @@ export function useScrollableIconGridLayout({
       setDockKeys(nextDockKeys)
       setHotseatEntries(nextHotseatEntries)
       setScrollGroups(nextScrollGroups)
+      if (previewLayout) setCurrentPage(initialPage(previewLayout))
       hydratedRef.current = true
       hydratedLayoutResetTokenRef.current = layoutResetToken
       setLayoutHydrationTick(tick => tick + 1)
@@ -513,6 +515,14 @@ export function useScrollableIconGridLayout({
       ) {
         captureScrollGridItemPositions()
       }
+      if (hydratedRef.current && width > 0 && height > 0)
+        gridProbe(previewLayout)?.({
+          geometryKey,
+          width,
+          height,
+          columns: finalColumns,
+          rows: finalRows,
+        })
       latestColumnsRef.current = finalColumns
       setItemWidth(columnWidth)
       setItemHeight(rowHeight)
@@ -565,6 +575,7 @@ export function useScrollableIconGridLayout({
     dockEnabled,
     geometryKey,
     itemLayoutSignature,
+    previewLayout,
     launchpadGridViewMode,
     layoutHydrationTick,
     onInitialGridReady,

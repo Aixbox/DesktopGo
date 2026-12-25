@@ -1,4 +1,7 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useMemo } from 'react'
+import { PreviewSettings } from '../ai/preview/store'
+import type { GridTarget } from '../ai/preview/protocol'
+const legacyOverlay = {}
 import { Import, Plus, RefreshCw, Wand2 } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import type { DesktopIcon, LaunchpadGridViewMode } from '@/types'
@@ -25,6 +28,8 @@ interface LaunchpadIconAreaProps {
   gridViewMode: LaunchpadGridViewMode
   layoutResetToken: number
   previewLayout?: PersistedLayout
+  previewSettings?: GridTarget
+  previewLocked?: boolean
   onPreviewChange?: (layout: PersistedLayout) => void
   sidebarCompact: boolean
   onSidebarCompactChange: (compact: boolean) => void
@@ -46,7 +51,9 @@ export function LaunchpadIconArea({
   onInitialGridReady,
   loading,
   error,
-  icons,
+  icons: source,
+  previewSettings,
+  previewLocked,
   onRetry,
   gridViewMode,
   layoutResetToken,
@@ -61,11 +68,31 @@ export function LaunchpadIconArea({
   interactionLocked = false,
   paginationBottom = 0,
 }: LaunchpadIconAreaProps) {
+  const previewing = !!previewLayout
+  const icons = useMemo(
+    () => (previewing ? source.map(icon => ({ ...icon, drag_out_kind: null })) : source),
+    [previewing, source]
+  )
   const runningAppStates = useRunningAppStates(icons)
   const iconArea = (
     <div
       className="relative flex h-full min-h-0 items-center justify-center"
       data-layout-preview={previewLayout ? 'true' : undefined}
+      inert={previewLocked}
+      onKeyDownCapture={
+        previewLayout
+          ? event => {
+              if (
+                ['ContextMenu', 'F10', 'F2', 'Delete'].includes(event.key) ||
+                (event.ctrlKey && ['v', 'x'].includes(event.key.toLowerCase()))
+              ) {
+                event.preventDefault()
+                event.stopPropagation()
+              }
+            }
+          : undefined
+      }
+      onDragStartCapture={previewLayout ? event => event.preventDefault() : undefined}
       onContextMenuCapture={
         previewLayout
           ? event => {
@@ -115,7 +142,7 @@ export function LaunchpadIconArea({
             {translate('重试')}
           </Button>
         </div>
-      ) : icons.length === 0 ? (
+      ) : icons.length === 0 && !previewLayout ? (
         <div className="flex max-w-md flex-col items-center gap-4 px-6 text-center">
           <div className="flex h-28 w-44 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-foreground/30 bg-background/35 text-foreground/55 backdrop-blur-sm">
             <Import className="h-6 w-6" />
@@ -203,8 +230,26 @@ export function LaunchpadIconArea({
   )
   return (
     <RunningAppStatesContext.Provider value={runningAppStates}>
-      {iconArea}
-      {onCloseDrawer && <LaunchpadDrawer onClose={onCloseDrawer} />}
+      <PreviewSettings.Provider value={previewLayout ? (previewSettings ?? legacyOverlay) : null}>
+        {iconArea}
+        {onCloseDrawer && (
+          <div
+            className="contents"
+            onClickCapture={
+              previewLayout
+                ? e => {
+                    if ((e.target as Element).closest('[data-selection-key]')) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                    }
+                  }
+                : undefined
+            }
+          >
+            <LaunchpadDrawer onClose={onCloseDrawer} />
+          </div>
+        )}
+      </PreviewSettings.Provider>
     </RunningAppStatesContext.Provider>
   )
 }

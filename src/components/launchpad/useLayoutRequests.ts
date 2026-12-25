@@ -87,7 +87,9 @@ export function useLayoutRequests(
   useEffect(() => {
     const main = getCurrentWindow()
     const closed = main.listen('desktopgo:ai-closed', dismiss)
-    const editing = () => locked.current || document.querySelector('[data-icon-dragging="true"]')
+    const editing = () =>
+      locked.current ||
+      document.querySelector('[data-icon-dragging="true"], [data-plan-preview="true"]')
     const focus = main.onFocusChanged(({ payload: focused }) => {
       if (!focused && !editing()) flushEdit()
     })
@@ -151,8 +153,8 @@ export function useLayoutRequests(
             const source = request.input.sourcePreview
             if (
               source &&
-              source.id === current.current?.id &&
-              source.revision !== (current.current.previewRevision ?? 0)
+              (source.id !== current.current?.id ||
+                source.revision !== (current.current.previewRevision ?? 0))
             ) {
               throw new Error('预览已手动调整，请基于最新布局重试。')
             }
