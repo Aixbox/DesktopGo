@@ -1,0 +1,20 @@
+[
+  { "name": "DBeaver", "vendor": "DBeaver Corp", "hosts": ["dbeaver.io", "dbeaver.com"] },
+  { "name": "Blender", "vendor": "Blender Foundation", "hosts": ["blender.org"] },
+  { "name": "Inkscape", "vendor": "Inkscape Project", "hosts": ["inkscape.org"] },
+  { "name": "Krita", "vendor": "KDE", "hosts": ["krita.org"] },
+  { "name": "GIMP", "vendor": "GIMP Team", "hosts": ["gimp.org"] },
+  { "name": "Audacity", "vendor": "Muse Group", "hosts": ["audacityteam.org"] },
+  { "name": "OBS Studio", "vendor": "OBS Project", "hosts": ["obsproject.com"] },
+  { "name": "Postman", "vendor": "Postman", "hosts": ["postman.com"] },
+  { "name": "IntelliJ IDEA", "vendor": "JetBrains", "hosts": ["jetbrains.com"] },
+  { "name": "PyCharm", "vendor": "JetBrains", "hosts": ["jetbrains.com"] },
+  { "name": "Visual Studio Code", "vendor": "Microsoft", "hosts": ["code.visualstudio.com"] },
+  { "name": "Steam", "vendor": "Valve", "hosts": ["store.steampowered.com"] },
+  { "name": "Git", "vendor": "Git Project", "hosts": ["git-scm.com"] },
+  { "name": "Zotero", "vendor": "Corporation for Digital Scholarship", "hosts": ["zotero.org"] },
+  { "name": "Obsidian", "vendor": "Obsidian", "hosts": ["obsidian.md"] },
+  { "name": "KeePassXC", "vendor": "KeePassXC Team", "hosts": ["keepassxc.org"] },
+  { "name": "VLC media player", "vendor": "VideoLAN", "hosts": ["videolan.org"] },
+  { "name": "Wireshark", "vendor": "Wireshark Foundation", "hosts": ["wireshark.org"] }
+]
