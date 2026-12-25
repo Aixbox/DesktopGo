@@ -339,6 +339,7 @@ fn with_invoke_handler(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
         commands::get_file_dialog_search_enabled,
         commands::get_window_persistent_enabled,
         commands::get_live_window_mode,
+        commands::get_drag_out_hide_policy,
         get_launchpad_shortcut_status,
         commands::get_search_shortcut_status,
         take_launchpad_shortcut_notice,

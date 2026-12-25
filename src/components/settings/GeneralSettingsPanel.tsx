@@ -7,7 +7,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useIconStore } from '@/stores/iconStore'
 import { useDrawerMode } from '@/components/hidden-icons/useLaunchpadEntries'
 import { translate, useI18n } from '@/lib/i18n'
-import { getSetting, setSetting } from '@/lib/settingsStore'
+import { getSetting, peekSetting, setSetting } from '@/lib/settingsStore'
+import { subscribeSettings } from '../ai/effects/sync'
 import type { ShortcutKey } from '@/lib/launchpadShortcut'
 import { DEFAULT_LAUNCHPAD_OPEN_FOCUS_TARGET } from '@/lib/launchpadOpenFocus'
 import { useDesktopTileMode } from '@/lib/useDesktopTileMode'
@@ -161,6 +162,60 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
       }
     })()
   }, [toast])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const icons = [
+      'iconSize',
+      'iconCornerRadius',
+      'iconOpacity',
+      'windowMode',
+      'titleLineCount',
+      'dockEnabled',
+      'iconContextMenuMode',
+      'launchpadGridViewMode',
+    ] as const
+    return subscribeSettings(
+      [
+        ...icons,
+        'windowPersistent',
+        'launchOnStartup',
+        'launchpadOpenFocusTarget',
+        'fileDialogSearchEnabled',
+      ],
+      async (keys, current) => {
+        for (const key of keys) {
+          if (!current()) return
+          if (key === 'launchOnStartup') {
+            if (isSavingLaunchOnStartup) continue
+            const enabled = await invoke<boolean>('get_launch_on_startup_enabled')
+            if (current()) setLaunchOnStartupEnabled(enabled)
+          } else if (key === 'windowPersistent' || key === 'fileDialogSearchEnabled') {
+            const enabled = await invoke<boolean | null>(
+              key === 'windowPersistent'
+                ? 'get_window_persistent_enabled'
+                : 'get_file_dialog_search_enabled'
+            )
+            if (current() && typeof enabled === 'boolean')
+              (key === 'windowPersistent'
+                ? setWindowPersistentEnabled
+                : setFileDialogSearchEnabled)(enabled)
+          } else if (key === 'launchpadOpenFocusTarget') {
+            const value = await peekSetting(key)
+            if (current() && value !== null) setLaunchpadOpenFocusTarget(value)
+          } else if (icons.some(k => k === key)) {
+            const value = await peekSetting(key)
+            if (
+              current() &&
+              value !== null &&
+              useIconStore.getState()[key as (typeof icons)[number]] !== value
+            )
+              useIconStore.setState({ [key]: value })
+          }
+        }
+      }
+    )
+  }, [isSavingLaunchOnStartup])
 
   const handleIconSize = (value: IconSize) => {
     void setSetting('iconSize', value).catch(e => console.error('Failed to save icon size:', e))
@@ -502,24 +557,26 @@ export function GeneralSettingsPanel({ onReopenOnboarding }: { onReopenOnboardin
         </SettingGroup>
       </section>
 
-      {fileDialogSearchSupported && <section aria-labelledby="settings-file-dialog-heading">
-        <div className="mb-4 border-b border-border/70 pb-3">
-          <h2 id="settings-file-dialog-heading" className="text-base font-semibold">
-            {translate('文件对话框')}
-          </h2>
-        </div>
-        <SettingGroup>
-          <ToggleRow
-            settingId="file-dialog-search"
-            title={translate('标准文件对话框伴随搜索')}
-            description={translate(
-              '在可识别的 Windows 标准打开、另存为和选择文件夹窗口下显示搜索框。无法验证导航时可复制目标目录路径。'
-            )}
-            checked={fileDialogSearchEnabled}
-            onChange={handleFileDialogSearchEnabled}
-          />
-        </SettingGroup>
-      </section>}
+      {fileDialogSearchSupported && (
+        <section aria-labelledby="settings-file-dialog-heading">
+          <div className="mb-4 border-b border-border/70 pb-3">
+            <h2 id="settings-file-dialog-heading" className="text-base font-semibold">
+              {translate('文件对话框')}
+            </h2>
+          </div>
+          <SettingGroup>
+            <ToggleRow
+              settingId="file-dialog-search"
+              title={translate('标准文件对话框伴随搜索')}
+              description={translate(
+                '在可识别的 Windows 标准打开、另存为和选择文件夹窗口下显示搜索框。无法验证导航时可复制目标目录路径。'
+              )}
+              checked={fileDialogSearchEnabled}
+              onChange={handleFileDialogSearchEnabled}
+            />
+          </SettingGroup>
+        </section>
+      )}
 
       <section aria-labelledby="settings-import-heading">
         <div className="mb-4 border-b border-border/70 pb-3">

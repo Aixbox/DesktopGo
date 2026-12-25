@@ -38,6 +38,8 @@ export interface Change {
 }
 export interface EffectsPort {
   read(keys: readonly SettingKey[]): Promise<Observations>
+  /** Grant/resource check before any item of a plan is written. */
+  available?(changes: readonly Change[], restoring: boolean): boolean
   /** One setting, or the entire shortcut/wallpaper pair. Check again at the mutation. */
   write(changes: readonly Change[], guard: () => void, restoring: boolean): Promise<void>
 }
@@ -125,7 +127,9 @@ export async function observeSettings(
   return { ...version, saved, effective, unavailable, restartRequired }
 }
 function needsLive(k: SettingKey) {
-  return !isShortcut(k) && ['system', 'window'].includes(describeSetting(k).category)
+  // Only an explicit null binding from a successful registrar read is actionable.
+  // Ordinary appearance/UI fields need the actual mounted consumer before writing.
+  return !isShortcut(k)
 }
 
 /** Bind to one immutable selection. Recreate after restart from W02's trusted row and receipts. */
@@ -191,10 +195,18 @@ export function createSettingsEffects(
       requireState(
         state &&
           !state.readOnly &&
-          (!needsLive(key) || state.effective !== null || (key === 'windowMode' && state.restart)),
+          (!needsLive(key) ||
+            publicValue(key, state.effective) !== null ||
+            (key === 'windowMode' && state.restart)),
         'unavailable'
       )
       if (!d) return { key, before: state, after: state }
+      if (
+        !restoring &&
+        !isShortcut(key) &&
+        !['system', 'window'].includes(describeSetting(key).category)
+      )
+        requireState(same(key, state.saved, state.effective))
       const old = original(d),
         target = goal(d, state.restart)
       if (restoring && key === 'windowMode' && old.effective === null && !state.restart)
@@ -211,6 +223,7 @@ export function createSettingsEffects(
         ids.every(list => list.every(Boolean)) && !ids[0].some(id => ids[1].includes(id))
       )
     }
+    if (port.available) requireState(port.available(changes, restoring), 'unavailable')
     return changes
   }
   function result(

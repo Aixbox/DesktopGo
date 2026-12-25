@@ -2,7 +2,7 @@
 //! 这里把用户选定的原始图片额外另存一份，供「调整取景」始终基于原图无损重新取景。
 
 use base64::Engine as _;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::storage_profile::app_local_data_path;
 
@@ -75,8 +75,20 @@ pub async fn save_background_original(
 
 #[tauri::command]
 pub async fn load_background_original(app_handle: AppHandle) -> Result<Option<String>, String> {
+    let profile = app_handle.state::<crate::storage_profile::Profile>();
+    let root = crate::storage_profile::scoped_dir(&profile.local_root);
+    read_original(&root)
+}
+
+fn read_original(root: &std::path::Path) -> Result<Option<String>, String> {
     for (mime, extension) in SUPPORTED_MIME_EXTENSIONS {
-        let path = original_path(&app_handle, extension)?;
+        let path = root.join(format!("{ORIGINAL_FILE_STEM}.{extension}"));
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_file() || metadata.len() > MAX_ORIGINAL_BYTES as u64 {
+            continue;
+        }
         if let Ok(bytes) = std::fs::read(&path) {
             if bytes.is_empty() {
                 continue;
@@ -104,6 +116,15 @@ pub async fn clear_background_original(app_handle: AppHandle) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reading_an_absent_original_does_not_initialize_the_profile() {
+        let root =
+            std::env::temp_dir().join(format!("desktopgo-no-profile-{}", std::process::id()));
+        assert!(!root.exists());
+        assert_eq!(read_original(&root).unwrap(), None);
+        assert!(!root.exists());
+    }
 
     #[test]
     fn parse_data_uri_extracts_mime_and_payload() {

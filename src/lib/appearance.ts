@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { getSetting } from './settingsStore'
+import { getSetting, peekSetting, type SettingValueMap } from './settingsStore'
 import { applyFolderMaterial } from './folderMaterialAppearance'
 import type { FolderMaterial } from './folderMaterialPolicy'
 import {
@@ -68,6 +68,8 @@ export type AppearanceSettings = {
   accentColor: string
   folderMaterial: FolderMaterial
   backgroundImage: string
+  /** Local provenance of the installed image; never forwarded as raw metadata. */
+  backgroundSource?: string
   /** 背景蒙版浓度百分比，越大越接近纯色底。 */
   backgroundOverlay: number
   /** 背景模糊强度百分比，渲染时换算为模糊半径。 */
@@ -123,6 +125,13 @@ export function applyPanelAppearance({
   applyFolderMaterial(folderMaterial)
 }
 
+// Reflect only successfully applied values, not the saved preferences. An external
+// style change or preview invalidates the corresponding DOM evidence.
+let appliedAppearance: AppearanceSettings | undefined
+export function currentAppearance() {
+  return appliedAppearance && { ...appliedAppearance }
+}
+
 export function applyAppearance(appearance: AppearanceSettings): void {
   applyPanelAppearance(appearance)
   const { backgroundImage, backgroundOverlay, backgroundBlur, labelTone } = appearance
@@ -148,29 +157,53 @@ export function applyAppearance(appearance: AppearanceSettings): void {
   }
 }
 
-export async function getSavedPanelAppearance(): Promise<PanelAppearance> {
+/** Preview painting deliberately does not replace the committed consumer. */
+export function installAppearance(appearance: AppearanceSettings) {
+  applyAppearance(appearance)
+  appliedAppearance = { ...appearance }
+}
+
+export async function getSavedPanelAppearance(read = getSetting): Promise<PanelAppearance> {
   const [accentColor, folderMaterial, selectedForegroundTone] = await Promise.all([
-    getSetting('themeAccentColor'),
-    getSetting('folderMaterial'),
-    getSetting('selectedForegroundTone'),
+    read('themeAccentColor'),
+    read('folderMaterial'),
+    read('selectedForegroundTone'),
   ])
   return { accentColor, folderMaterial, selectedForegroundTone }
 }
 
-export async function getSavedAppearance(): Promise<AppearanceSettings> {
-  const [panel, backgroundImage, backgroundOverlay, backgroundBlur, labelTone] = await Promise.all([
-    getSavedPanelAppearance(),
-    getSetting('launchpadBackgroundImage'),
-    getSetting('launchpadBackgroundOverlay'),
-    getSetting('launchpadBackgroundBlur'),
-    getSetting('launchpadLabelTone'),
-  ])
-  return { ...panel, backgroundImage, backgroundOverlay, backgroundBlur, labelTone }
+async function existingSetting<K extends keyof SettingValueMap>(key: K) {
+  const value = await peekSetting(key)
+  if (value === null) throw new Error('Appearance not initialized')
+  return value
+}
+
+/** Preview reads must never initialize or migrate the settings store. */
+export async function getSavedAppearance(
+  read: typeof getSetting = existingSetting
+): Promise<AppearanceSettings> {
+  const [panel, backgroundImage, backgroundOverlay, backgroundBlur, labelTone, backgroundSource] =
+    await Promise.all([
+      getSavedPanelAppearance(read),
+      read('launchpadBackgroundImage'),
+      read('launchpadBackgroundOverlay'),
+      read('launchpadBackgroundBlur'),
+      read('launchpadLabelTone'),
+      read('launchpadBackgroundSource'),
+    ])
+  return {
+    ...panel,
+    backgroundImage,
+    backgroundOverlay,
+    backgroundBlur,
+    labelTone,
+    backgroundSource,
+  }
 }
 
 export async function applySavedAppearance(): Promise<AppearanceSettings> {
-  const appearance = await getSavedAppearance()
-  applyAppearance(appearance)
+  const appearance = await getSavedAppearance(getSetting)
+  installAppearance(appearance)
   return appearance
 }
 

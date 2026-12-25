@@ -14,7 +14,9 @@ import {
   DEFAULT_LAUNCHPAD_SHORTCUT,
   DEFAULT_SEARCH_SHORTCUT,
   getSetting,
+  peekSetting,
 } from '@/lib/settingsStore'
+import { subscribeSettings } from '../ai/effects/sync'
 import { cn } from '@/lib/utils'
 import { useShortcutCapture } from './useShortcutCapture'
 import {
@@ -47,7 +49,7 @@ interface ShortcutSettingProps {
   setRecording: (key: ShortcutKey | null) => void
 }
 
-function useShortcutSetting(key: ShortcutKey) {
+function useShortcutSetting(key: ShortcutKey, recording: boolean) {
   const definition = shortcuts[key]
   const [saved, setSaved] = useState(definition.defaultKey)
   const [draft, setDraft] = useState(formatShortcutForInput(definition.defaultKey))
@@ -78,6 +80,16 @@ function useShortcutSetting(key: ShortcutKey) {
   const changed = normalizeShortcutDraftText(draft) !== formatShortcutForInput(saved)
   const unavailable = Boolean(status?.unavailable.length)
   const busy = saving || loading
+  useEffect(() => {
+    if (typeof document === 'undefined' || busy || recording || changed) return
+    return subscribeSettings([key], async (_, current) => {
+      const [preference, live] = await Promise.all([peekSetting(key), getShortcutStatus(key)])
+      if (!current() || preference === null) return
+      setSaved(preference)
+      setDraft(formatShortcutForInput(preference))
+      setStatus(live)
+    })
+  }, [busy, changed, key, recording])
 
   const save = async () => {
     if (busy) return
@@ -208,7 +220,7 @@ function useShortcutRecording(
 
 export function ShortcutSettingCard(props: ShortcutSettingProps) {
   const { shortcutKey, settingId, recording, setRecording } = props
-  const editor = useShortcutSetting(shortcutKey)
+  const editor = useShortcutSetting(shortcutKey, recording)
   const { input, onKeyDown, onKeyUp, doubleCtrl, toggleRecording, restoreDefault } =
     useShortcutRecording(props, editor)
   return (
