@@ -78,7 +78,7 @@ test('tile mode exposes exit and center controls and removes ordinary window act
   const controls = buttons(true)
   assert.deepEqual(
     controls.map(button => button.props['aria-label']),
-    ['退出桌面磁贴模式', '定位到桌面中心', '打开 AI 整理']
+    ['退出桌面磁贴模式', '定位到桌面中心', '打开 AI 助手']
   )
   assert.equal(controls[0].props['aria-pressed'], true)
   assert.equal(controls[0].props.children.props.children.type, 'Wallpaper')
@@ -89,7 +89,7 @@ test('normal mode keeps the tile entry separate from pinning and disables pendin
   const controls = buttons(false, true)
   assert.deepEqual(
     controls.map(button => button.props['aria-label']),
-    ['开启桌面磁贴模式', '打开 AI 整理', '置顶窗口', '最小化', '关闭窗口']
+    ['开启桌面磁贴模式', '打开 AI 助手', '置顶窗口', '最小化', '关闭窗口']
   )
   assert.equal(controls[0].props.disabled, true)
   assert.equal(controls[0].props['aria-pressed'], false)
@@ -101,7 +101,7 @@ test('an open AI window has an accented control in regular and desktop tile mode
   assert.equal(buttons(false)[1].props['aria-pressed'], false)
   aiOpen = true
   for (const tile of [false, true]) {
-    const control = buttons(tile).find(button => button.props.title.includes('AI 整理已打开'))
+    const control = buttons(tile).find(button => button.props.title.includes('AI 助手已打开'))
     assert.equal(control.props['aria-pressed'], true)
     assert.match(control.props.className, /accent-tonal/)
     assert.equal(control.props.disabled, false)

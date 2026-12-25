@@ -221,7 +221,7 @@ export function AiSettingsPanel() {
         <h2 className="text-lg font-semibold">{translate('AI 助手')}</h2>
         <p className="text-sm text-muted-foreground">
           {translate(
-            '选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，或通过「自定义服务商」接入其他兼容接口。保存后，在启动台空白处右键选择「AI 整理」。'
+            '选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，或通过「自定义服务商」接入其他兼容接口。保存后，在启动台空白处右键选择「AI 助手」。'
           )}
         </p>
       </div>

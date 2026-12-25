@@ -73,10 +73,10 @@ export const EN_ONBOARDING_MESSAGES: Record<string, string> = {
   整理后: 'After',
   '每个图标在网格中单独显示。': 'Each icon has its own place in the grid.',
   '网格里的图标已按用途归入文件夹。': 'Icons in the grid are grouped into folders by purpose.',
-  'AI 整理示例': 'AI organization example',
+  'AI 助手示例': 'AI Assistant example',
   '让 AI 帮你整理图标': 'Organize icons with AI',
-  '右键点击启动台空白处，选择「AI 整理」。让助手按用途归类图标，在预览里微调，满意后点击「应用布局」。':
-    'Right-click an empty area and select AI organize. Ask the assistant to group icons by purpose, adjust the preview, then click Apply layout.',
+  '右键点击启动台空白处，选择「AI 助手」。让助手按用途归类图标，在预览里微调，满意后点击「应用布局」。':
+    'Right-click an empty area and select AI Assistant. Ask the assistant to group icons by purpose, adjust the preview, then click Apply layout.',
   '内置 AI 助手': 'Built-in AI assistant',
   配置模型: 'Configure model',
   '当前模型：{model}': 'Current model: {model}',

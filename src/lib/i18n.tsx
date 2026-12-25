@@ -784,7 +784,7 @@ const EN_MESSAGES: Record<string, string> = {
   '当前更新没有附带发布说明。': 'This update does not include release notes.',
   'AI 助手': 'AI Assistant',
   'AI 智能整理': 'AI Smart Organize',
-  '打开 AI 整理': 'Open AI organize',
+  '打开 AI 助手': 'Open AI Assistant',
   '收起 AI 整理': 'Collapse AI organize',
   'AI 整理模式': 'AI organize mode',
   '正在生成整理预览，右侧侧栏可查看过程。':

@@ -124,7 +124,7 @@ export const EN_AI_MESSAGES: Record<string, string> = {
   同步预览中: 'Syncing preview',
   '启动台正忙，请稍后点击“在启动台预览”。':
     'Launchpad is busy. Try “Preview in launchpad” again shortly.',
-  'AI 整理已打开，点击切换到对话': 'AI organize is open. Click to switch to chat.',
+  'AI 助手已打开，点击切换到对话': 'AI Assistant is open. Click to switch to chat.',
   预览: 'Preview',
   '已选第 {index} 版': 'Version {index} selected',
   '该方案与当前布局模式不兼容，请重新生成。':
@@ -198,8 +198,8 @@ export const EN_AI_MESSAGES: Record<string, string> = {
     'Start from the current preview and keep my manual edits. Inspect the grid, correct obvious grouping mistakes and shorten long folder names. Adjust only affected areas to bring related items together and align edges. Compare spacing and last rows with the original plan and create a new preview.',
   '正在生成新的整理方案…': 'Generating a new organization plan…',
   模型配置: 'Model settings',
-  '选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，或通过「自定义服务商」接入其他兼容接口。保存后，在启动台空白处右键选择「AI 整理」。':
-    'Choose an OpenAI, Anthropic Claude or DeepSeek preset, or select "Custom provider" for another compatible API. Save, then right-click an empty area of the launchpad and choose "AI organize".',
+  '选择 OpenAI、Anthropic Claude 或 DeepSeek 预设，或通过「自定义服务商」接入其他兼容接口。保存后，在启动台空白处右键选择「AI 助手」。':
+    'Choose an OpenAI, Anthropic Claude or DeepSeek preset, or select "Custom provider" for another compatible API. Save, then right-click an empty area of the launchpad and choose "AI Assistant".',
   '模型接入配置（预设或自定义）': 'Model connection (preset or custom)',
   '填写 OpenAI 官方地址或兼容网关地址，按服务商支持的协议选择 Responses API 或 Chat Completions。':
     'Enter the official OpenAI URL or a compatible gateway URL. Select Responses API or Chat Completions according to your provider.',

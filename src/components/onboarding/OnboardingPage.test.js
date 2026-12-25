@@ -156,7 +156,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 
 test('seven setup topics lead from appearance to quick import with optional AI actions', async () => {
   const { render, click, commands, saves } = mountGuide()
-  const topics = ['外观', '布局', '图标', '快捷键', '搜索', 'AI 整理', '导入']
+  const topics = ['外观', '布局', '图标', '快捷键', '搜索', 'AI 助手', '导入']
   for (const [index, label] of topics.entries()) {
     if (index) click('下一步')
     const page = render()
@@ -175,7 +175,7 @@ test('seven setup topics lead from appearance to quick import with optional AI a
         ['Alt', 'Space']
       )
     }
-    if (label === 'AI 整理') {
+    if (label === 'AI 助手') {
       assert.ok(page.some(item => item.type === 'cli' && item.compact))
       const folders = () => render().filter(item => item.className === 'preview-folder')
       assert.equal(folders().length, 5)

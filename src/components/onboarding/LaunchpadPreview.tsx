@@ -319,7 +319,7 @@ const previewLabels: Record<GuideStep['id'], string> = {
   icons: '拖入文件示例',
   shortcuts: '打开启动台时',
   search: '独立搜索框预览',
-  ai: 'AI 整理示例',
+  ai: 'AI 助手示例',
   import: '快捷导入示例',
 }
 

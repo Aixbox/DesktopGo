@@ -119,7 +119,7 @@ export function LaunchpadWindowControls({
       </div>
       <div className="launchpad-glass-panel-strong flex items-center rounded-xl border border-border/80 px-1.5 py-1">
         <WindowControlButton
-          label={translate(aiOpen ? 'AI 整理已打开，点击切换到对话' : '打开 AI 整理')}
+          label={translate(aiOpen ? 'AI 助手已打开，点击切换到对话' : '打开 AI 助手')}
           active={aiOpen}
           onClick={onToggleAi}
         >

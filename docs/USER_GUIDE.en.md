@@ -27,7 +27,7 @@ On first launch, use the tabs at the top to jump between seven steps.
 3. **Icons** — Choose whether to move files when you drop them into the launchpad and select the destination folder. By default, DesktopGo adds shortcuts and leaves the files in place.
 4. **Shortcut** — Record or type a shortcut, set launch on startup, and choose what gets focus when the launchpad opens.
 5. **Search** — Set a shortcut for standalone search that differs from the launchpad shortcut. You can also enable search below standard Windows Open, Save As and Select Folder dialogs to switch folders quickly.
-6. **AI organize** — Compare example layouts. Select **Configure model** for the built-in assistant, save in Settings, and close Settings to continue. For an external agent, install DesktopGo CLI. Both actions are optional and take effect immediately.
+6. **AI Assistant** — Compare example layouts. Select **Configure model** for the built-in assistant, save in Settings, and close Settings to continue. For an external agent, install DesktopGo CLI. Both actions are optional and take effect immediately.
 7. **Import** — Select **Save and choose apps** to open Quick import and pick the apps to add.
 
 Unsaved choices carry over between steps. Select **Save and open** at any time to apply them or **Skip setup** to discard unsaved choices.
@@ -160,13 +160,19 @@ While previewing a saved layout or an AI draft, you can open folders, change pag
 
 The settings page has a matching "Layout library" page: save, rename, delete, plus a read-only history list.
 
-### 🤖 AI assistant
+### 🤖 AI Assistant
+
+Right-click an empty area of the launchpad and choose **AI Assistant**. If you skipped model setup during onboarding, configure it later in Settings. External agents connect through DesktopGo CLI. Installing the CLI neither configures a chat model nor grants permission to write.
+
+Check the scope first. Try “Organize just this group and leave the Dock alone.” Use suggestion mode for analysis or collaboration mode for drafts. Closing a preview does not undo an applied change. For reversible plans, review the version and differences in conversation history before undoing. If the baseline changed, preview again. System actions require separate confirmation.
+
+Open **Settings → AI Assistant** for usage across conversations. `/usage` covers just the current conversation. Web classification is off by default and requires an optional component and separate permission. You can decline search and still classify locally; cloud chat is not offline.
 
 In **Settings → AI Assistant → Model connection**, choose an OpenAI, Anthropic Claude or DeepSeek preset, or select **Custom provider** for another compatible API. The assistant works without the CLI. Leave token limits blank to use provider metadata, the built-in catalog or fallback estimates, or override them per model. Providers determine actual cache hits, and cached input still occupies context space.
 
 For **Custom provider**, enter the base URL and API key from your provider. Select the protocol listed in its documentation: OpenAI Chat Completions (default), OpenAI Responses or Anthropic Messages. Choose **Fetch models** or enter a model ID manually, then select **Test connection** and **Save config**. AI organize requires a model that supports streaming and tool calls.
 
-For **DeepSeek**, check that the base URL is `https://api.deepseek.com` or a compatible gateway you trust, then enter your own API key. Keep the default `deepseek-flash`, choose **Fetch models** to select an available model such as `deepseek-v4-pro`, or enter the ID of a model that supports tool calls. Select **Save config** to start using AI organize. DeepSeek uses streaming Chat Completions automatically. Enter a new key whenever you switch providers.
+For **DeepSeek**, check that the base URL is `https://api.deepseek.com` or a compatible gateway you trust, then enter your own API key. Keep the default `deepseek-flash`, choose **Fetch models** to select an available model such as `deepseek-v4-pro`, or enter the ID of a model that supports tool calls. Select **Save config** to start using AI Assistant. DeepSeek uses streaming Chat Completions automatically. Enter a new key whenever you switch providers.
 
 The AI button in the top-right corner of the launchpad is highlighted with a dot while chat is open. Click it to return to chat. Ask the assistant to move a specific icon, edit a folder or change the Dock. Each new plan is selected and previewed automatically. Dragging icons in the preview, editing groups and using layout shortcuts update the selected draft in the conversation. Choose **Apply layout** to update the live layout.
 
@@ -176,7 +182,7 @@ In paged mode, the assistant can read names, tile sizes and occupied cells on ea
 
 When shortcut ranking is enabled, the layout uses repeated launches from search locally. Launch counts and timestamps are not sent to the model. Without history, it uses the existing order.
 
-To rearrange an existing draft without regrouping, preview it, expand the plan and choose **Four zones** or **Folders only on page one**. The latter moves individual shortcuts and widgets to later pages and keeps the Dock intact. **Compact layout** puts folders first and fills gaps from page one. In scroll mode, **Smart layout** reorders each named grid separately. You can also ask the assistant to move a whole folder or check the contents of same-name folders before merging them. Open **Settings → AI assistant → View system prompt** to inspect the model’s rules and your custom prompt. The assistant organizes launchpad entries, not the original files on disk.
+To rearrange an existing draft without regrouping, preview it, expand the plan and choose **Four zones** or **Folders only on page one**. The latter moves individual shortcuts and widgets to later pages and keeps the Dock intact. **Compact layout** puts folders first and fills gaps from page one. In scroll mode, **Smart layout** reorders each named grid separately. You can also ask the assistant to move a whole folder or check the contents of same-name folders before merging them. Open **Settings → AI Assistant → View system prompt** to inspect the model’s rules and your custom prompt. The assistant organizes launchpad entries, not the original files on disk.
 
 | Command | Action |
 | --- | --- |

@@ -40,10 +40,10 @@ export const guideSteps = [
   },
   {
     id: 'ai',
-    label: 'AI 整理',
+    label: 'AI 助手',
     title: '让 AI 帮你整理图标',
     introduction:
-      '右键点击启动台空白处，选择「AI 整理」。让助手按用途归类图标，在预览里微调，满意后点击「应用布局」。',
+      '右键点击启动台空白处，选择「AI 助手」。让助手按用途归类图标，在预览里微调，满意后点击「应用布局」。',
   },
   {
     id: 'import',
