@@ -16,7 +16,37 @@ function emitThemeModeSync(mode: ThemeMode) {
 /**
  * 根据 ThemeMode 设置应用到 <html> 元素上的 dark class
  */
+let appliedMode: ThemeMode | undefined
+let projected = false,
+  version = 0
+export function observedThemeMode() {
+  if (!appliedMode || projected) return undefined
+  const dark =
+    appliedMode === 'system'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : appliedMode === 'dark'
+  return document.documentElement.classList.contains('dark') === dark ? appliedMode : undefined
+}
 export function applyTheme(mode: ThemeMode) {
+  paintTheme(mode)
+  appliedMode = mode
+  version++
+}
+// Temporary projections must never acknowledge a change to the formal consumer.
+export function previewTheme(mode: ThemeMode) {
+  const root = document.documentElement,
+    previous = root.classList.contains('dark'),
+    start = version
+  paintTheme(mode)
+  projected = true
+  const next = root.classList.contains('dark')
+  return () => {
+    projected = false
+    if (version === start && root.classList.contains('dark') === next)
+      root.classList.toggle('dark', previous)
+  }
+}
+function paintTheme(mode: ThemeMode) {
   const effectiveMode = mode
   const root = document.documentElement
 
