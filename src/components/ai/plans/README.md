@@ -1,0 +1,9 @@
+# DesktopGo 方案接入（契约 v1）
+
+`plans/index.ts` 导出 `createPlanCoordinator(host, { pipeline })`，在可信应用宿主创建。不要把整个实例、`PlanRecord`、预览布局或执行请求暴露为模型工具或管道参数。仅 DesktopGo CLI 可由本地桥接层代表已验证的调用方请求应用。旧 `organizeService` 已把 CLI 的 `preview/apply/restore` 和聊天 `commit` 接入同一日志和写入器；旧 CLI 的变更另需本地确认。旧网站导入独立提示，撤销布局不删除网站。
+
+- W04/W10/W03：`create(context, { changes, layoutIds })`，传公开脱敏差异及其中需要一次布局写入的动作 ID。`pipeline.measure(settings, ref)` 临时测量目标设置；`pipeline.build({context,ref,settings,measurement,selected,previous})` 读取目标模式原布局，返回 `mode, original, draft, actions`。仅返回仍生效的布局动作；`previous.draft` 已包含最新拖动，重算要保留不冲突的编辑。无变化 `create` 返回 `success(null)`。
+- W08/W10：用 `get(ref)` 读卡片，`preview(ref)` 取临时布局，`edit(manualEdit)`、`revise(ref, { changes, remove, select, deselect })` 返回新版本；用 `revise(ref, { context: freshContext, remeasure: true })` 在冲突后重新规划。`cancel` 保留草稿，`reopen` 创建新版本。示例：`{planId:'p1',revision:1}` 拖回 Git → 修订 2；撤回主题 → 修订 3，修订 1/2 的确认不再有效。见 `plans.test.js` 的 F1。
+- W01/W11：`host.resolve` 从可信目录重新验证参数、实际对象、资源版本与保护范围，返回能力元数据、全量受影响 ID、是否涉及共享模式 `crossMode`。涉及共享数据必须在任务和即时授权范围同时包含 `layout.crossMode`。`authority.current` 每次读现行授权；`authority.consume` 必须核销本机 UI 对调用方、任务、修订、对象、`args.direction` 和差异的真实批准，L4 须本人确认。`plan.confirmations` 仅是要求，不是批准。单项 `submit(ref, request)` / `undo(ref, request)`；多项分开批准后 `confirm(ref, request, approvedScopes, 'submit' | 'undo')`。不可恢复动作单独建方案，禁止与可恢复动作一并申请。自动模式只允许显式授权、可恢复且能力声明支持的 L2，CLI 不例外地必须本人批准。
+- W05/资源/场景：注入 `host.settings: SettingsExecutor` 和 `host.actions: ActionExecutor`。执行器在写入点再次校验对象版本，返回实际回读及跨重启可解析的本地 `compensationRef`，补偿也要比较写后状态避免覆盖新修改。不要把凭据或参数正文编码进引用。`host.inspect` 只查询超时操作，不允许重试写入。应用中断留下 `applying` 时仅查询结果并提示人工核对，不自动重放。
+- `history(sessionId?)` 从 SQLite 日志读取状态和审批；`clear(sessionId, true)` 仅在用户明确放弃撤销后使用。提交返回的 `planRef` 可传给 `updatePlan` 的第五个参数以写入旧会话快照。旧聊天若只提供了 `snapshotId`，用它查询 `history`。旧布局可从受信任界面用 `plans/legacy.ts` 的 `executeLayout(ref, 'chat', true, loadLiveSnapshot)` 请求撤销。中英词条 `planMessages` 可单独收录。

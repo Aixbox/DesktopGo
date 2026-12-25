@@ -8,22 +8,17 @@ import {
   hydrateItems,
   readLayoutStrict,
   serializeItems,
-  writePersistedLayout,
 } from '../icon-grid/services/layoutStore'
-import { prepareOrganizedLayout, writeAiOrganizeLayoutState } from './aiOrganizeLayout'
+import { prepareOrganizedLayout } from './aiOrganizeLayout'
+import { adoptLayout, executeLayout, message } from './plans/legacy'
+import { equal } from './plans/layout'
 import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { PersistedLayout } from '../icon-grid/model'
 import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
 import { placeAiWebsiteIcon } from './aiWebsitePlacement'
 import { replacePreviewWebsiteKeys } from './previewWebsiteKeys'
 import { checkDraft } from './draftLayout'
-import {
-  createPlanStore,
-  listIcons,
-  requireVersion,
-  validateGroups,
-  type OrganizeSnapshot,
-} from './organizePlan'
+import { listIcons, requireVersion, validateGroups, type OrganizeSnapshot } from './organizePlan'
 
 export interface LayoutRequest {
   id: string
@@ -55,9 +50,9 @@ export interface LayoutRequest {
   }
 }
 
-const plans = createPlanStore()
-
 export interface LaunchpadPreview {
+  sessionId?: string
+  snapshotId?: string
   previewRevision?: number
   version: string
   websites: AiWebsiteAddition[]
@@ -96,6 +91,10 @@ async function readState(environment: Environment) {
   const data = new TextEncoder().encode(
     JSON.stringify([
       scope,
+      layout?.revision,
+      layout?.geometryKey,
+      layout?.columns,
+      layout?.pageSize,
       inputs,
       layout?.items,
       layout?.dockKeys,
@@ -194,8 +193,42 @@ function buildPreview(
 }
 
 async function commitPreview(state: State, id: string) {
-  const preview = state.environment.currentPreview(id)
+  const preview = structuredClone(state.environment.currentPreview(id))
+  const historyId = preview.sessionId ?? preview.snapshotId
   requireVersion(state.snapshot, preview.version)
+  if (preview.scope !== state.snapshot.scope)
+    throw new Error(message('布局或图标已变更，请重新获取图标并预览。'))
+  const visible = () => {
+    const current = state.environment.currentPreview(id)
+    if (
+      current.previewRevision !== preview.previewRevision ||
+      !equal(current.layout, preview.layout) ||
+      !equal(current.websites, preview.websites)
+    )
+      throw new Error(message('布局或图标已变更，请重新获取图标并预览。'))
+    return current.layout
+  }
+  if (!preview.websites.length) {
+    const ref = await adoptLayout(state.snapshot, state.layout, preview.layout, 'chat', historyId)
+    await executeLayout(
+      ref,
+      'chat',
+      false,
+      async () => (await readState(state.environment)).snapshot,
+      visible
+    )
+    return { layout: preview.layout, planRef: ref }
+  }
+  // Website creation is a separate L3 action, never implied by layout approval.
+  const urls = preview.websites.map(site => normalizeWebsiteUrl(site.url))
+  if (
+    !urls.every(Boolean) ||
+    !window.confirm(
+      `${message('允许向两种模式共享的图标库添加以下网站？撤销布局不会删除网站。')}\n${urls.join('\n')}`
+    )
+  )
+    throw new Error(message('已取消应用。'))
+  visible()
   const created: string[] = []
   const replacements = new Map<string, string>()
   let icons = state.icons
@@ -214,12 +247,29 @@ async function commitPreview(state: State, id: string) {
       if (temporary.id !== icon.id) replacements.set(temporary.id, icon.id)
     }
     requireVersion((await readState(state.environment)).snapshot, state.snapshot.version)
-    const edited = state.environment.currentPreview(id)
-    const layout = replacePreviewWebsiteKeys(edited.layout, replacements)
-    await writePersistedLayout(layout, preview.scope, state.layout?.revision ?? 0, true)
-    return layout
+    const layout = replacePreviewWebsiteKeys(visible(), replacements)
+    // The icon store refresh happens after commit. Include only the newly resolved
+    // website handles; no URLs are copied into the durable plan journal.
+    const snapshot = async () => {
+      const live = (await readState(state.environment)).snapshot
+      const added = icons.filter(
+        icon =>
+          [...replacements.values()].includes(icon.id) && !live.icons.some(i => i.key === icon.id)
+      )
+      return { ...live, icons: [...live.icons, ...buildAiIconInputs(added, {})] }
+    }
+    const current = await snapshot()
+    requireVersion(current, state.snapshot.version)
+    const ref = await adoptLayout(current, state.layout, layout, 'chat', historyId)
+    await executeLayout(ref, 'chat', false, snapshot, () =>
+      replacePreviewWebsiteKeys(visible(), replacements)
+    )
+    return { layout, planRef: ref }
   } catch (error) {
-    if (created.length) await invoke('delete_icons', { targets: created.map(id => ({ id })) })
+    // Never delete icons after an ambiguous acknowledgement if another writer
+    // has committed a layout that might reference them.
+    if (created.length && equal(await readLayoutStrict(preview.scope), state.layout))
+      await invoke('delete_icons', { targets: created.map(id => ({ id })) })
     throw error
   }
 }
@@ -274,21 +324,26 @@ export async function organize({ action, input }: LayoutRequest, environment: En
   }
   if (action === 'apply' || action === 'restore') {
     const id = input.planId ?? ''
-    const plan = plans.resolve(id, snapshot, action === 'restore')
-    if (action === 'restore') {
-      await writePersistedLayout(plan.baseline, snapshot.scope, layout?.revision ?? 0)
-      plans.remove(id)
-    } else {
-      await writeAiOrganizeLayoutState(organizeItems(state, plan.groups, []))
-      plan.appliedVersion = (await readState(environment)).snapshot.version
-    }
+    await executeLayout(
+      { planId: id, revision: 1 },
+      'cli',
+      action === 'restore',
+      async () => (await readState(environment)).snapshot
+    )
     environment.refresh()
     return { ok: true, action, planId: id }
   }
   requireVersion(snapshot, input.version)
   if (action === 'commit') {
     if (!input.previewId) throw new Error('预览已取消。')
-    const applied = await commitPreview(state, input.previewId)
+    if (
+      input.sourcePreview &&
+      (input.sourcePreview.id !== input.previewId ||
+        input.sourcePreview.revision !==
+          (environment.currentPreview(input.previewId).previewRevision ?? 0))
+    )
+      throw new Error(message('布局或图标已变更，请重新获取图标并预览。'))
+    const { layout: applied, planRef } = await commitPreview(state, input.previewId)
     const originalFolders = new Map(
       state.items.filter(item => item.kind === 'folder').map(item => [item.id, item])
     )
@@ -305,7 +360,7 @@ export async function organize({ action, input }: LayoutRequest, environment: En
       return [{ folder_name: item.name, folder_size: item.size, icon_keys: item.children }]
     })
     environment.refresh()
-    return { ok: true, groups, layout: applied }
+    return { ok: true, groups, layout: applied, planRef }
   }
   const websites = action === 'showPreview' ? (input.websites ?? []) : []
   if (action === 'showPreview' && input.layout) {
@@ -321,7 +376,10 @@ export async function organize({ action, input }: LayoutRequest, environment: En
     return { ok: true }
   }
   if (action !== 'preview' && action !== 'validate') throw new Error('Unsupported action')
-  const planId = action === 'preview' ? plans.preview(snapshot, groups, layout) : undefined
+  const planId =
+    action === 'preview'
+      ? (await adoptLayout(snapshot, layout, buildPreview(state, groups, []).layout, 'cli')).planId
+      : undefined
   const names = new Map(snapshot.icons.map(icon => [icon.key, icon.name]))
   return {
     ok: true,

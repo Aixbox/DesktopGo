@@ -17,7 +17,8 @@ const icons = ['one', 'two', 'three', 'four'].map(id => ({
 
 for (const scope of ['paged', 'scroll']) {
   test(`${scope} CLI and chat share version checks and the real layout writer`, async context => {
-    globalThis.window = { crypto: globalThis.crypto }
+    let approved = false
+    globalThis.window = { crypto: globalThis.crypto, confirm: () => approved }
     setLayoutHistoryPaused(true)
     context.after(() => {
       setLayoutHistoryPaused(false)
@@ -105,6 +106,9 @@ for (const scope of ['paged', 'scroll']) {
     assert.equal(writes, previousWrites)
     assert.deepEqual(await readLayoutStrict(scope), baseline)
     assert.equal(refreshes, 0)
+    await assert.rejects(run('apply', { planId }), /取消/)
+    assert.deepEqual(await readLayoutStrict(scope), baseline)
+    approved = true
     await run('apply', { planId })
     const applied = await readLayoutStrict(scope)
     assert.equal(applied.items[0].name, '工具')
