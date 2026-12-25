@@ -6,14 +6,29 @@ use crate::icons::{
 #[tauri::command]
 pub async fn get_icons(
     window: tauri::Window,
-    app_handle: tauri::AppHandle,
     icon_size: i32,
     revision: Option<String>,
     only_if_changed: Option<bool>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<Option<IconLibraryDelta>, String> {
+    use tauri::Manager;
+    let tauri::ipc::InvokeBody::Json(serde_json::Value::Object(payload)) = request.body() else {
+        return Err("entry-conflict".into());
+    };
+    if payload.contains_key("managed_versions") {
+        return Err("entry-conflict".into());
+    }
+    let managed_versions = payload.get("managedVersions").cloned();
+    let app_handle = window.app_handle().clone();
     let scale = window.scale_factor().unwrap_or(1.0);
     tauri::async_runtime::spawn_blocking(move || {
-        icons::get_icons(app_handle, icon_size, scale, revision, only_if_changed)
+        icons::get_icons(
+            app_handle,
+            (icon_size, scale),
+            revision,
+            only_if_changed,
+            managed_versions,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -218,22 +233,70 @@ fn notify_visibility_change(app: &tauri::AppHandle, count: usize) {
     }
 }
 
+fn entry_guard(body: &tauri::ipc::InvokeBody) -> Result<Option<String>, String> {
+    use serde_json::Value;
+    let tauri::ipc::InvokeBody::Json(Value::Object(payload)) = body else {
+        return Err("entry-conflict".into());
+    };
+    if payload.contains_key("ai_managed") || payload.contains_key("expected_version") {
+        return Err("entry-conflict".into());
+    }
+    match (payload.get("aiManaged"), payload.get("expectedVersion")) {
+        (None, None) => Ok(None),
+        (Some(Value::Bool(true)), Some(Value::String(v)))
+            if v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Ok(Some(v.clone()))
+        }
+        _ => Err("entry-conflict".into()),
+    }
+}
+
+#[test]
+fn entry_guard_does_not_downgrade_missing_or_invalid_versions() {
+    use serde_json::json;
+    use tauri::ipc::InvokeBody::Json;
+    assert_eq!(entry_guard(&Json(json!({"input":{}}))), Ok(None));
+    for payload in [
+        json!({"aiManaged":true}),
+        json!({"aiManaged":true,"expectedVersion":null}),
+        json!({"aiManaged":true,"expectedVersion":"bad"}),
+        json!({"expectedVersion":"a".repeat(64)}),
+        json!({"ai_managed":true}),
+    ] {
+        assert!(entry_guard(&Json(payload)).is_err());
+    }
+    assert!(entry_guard(&Json(
+        json!({"aiManaged":true,"expectedVersion":"a".repeat(64)})
+    ))
+    .unwrap()
+    .is_some());
+}
+
 #[tauri::command]
 pub fn delete_icons(
     window: tauri::Window,
-    app_handle: tauri::AppHandle,
     targets: Vec<IconMutationTarget>,
     preserve_source_files: Option<bool>,
     access: Option<String>,
+    request: tauri::ipc::Request<'_>,
 ) -> Result<usize, String> {
+    use tauri::Manager;
+    let guard = entry_guard(request.body())?;
+    if guard.is_some()
+        && (targets.len() != 1 || access.is_some() || preserve_source_files != Some(true))
+    {
+        return Err("entry-conflict".into());
+    }
     if let Some(token) = &access {
         crate::hidden_icons::check(&window, token)?;
     }
     icons::delete_icons(
-        app_handle,
+        window.app_handle().clone(),
         targets,
         preserve_source_files.unwrap_or(false),
         access.is_some(),
+        guard,
     )
 }
 
@@ -260,11 +323,26 @@ pub fn import_dropped_paths(
 pub async fn create_icon_entry(
     app_handle: tauri::AppHandle,
     input: CreateIconEntryInput,
-) -> Result<ImportDroppedPathsResult, crate::imported_files::ImportError> {
+    request: tauri::ipc::Request<'_>,
+) -> Result<serde_json::Value, crate::imported_files::ImportError> {
+    let guard = entry_guard(request.body())?;
+    if guard.is_some() && input.move_source_file {
+        return Err("entry-conflict".into());
+    }
     // 移动导入可能需要跨盘复制整个文件夹，不能阻塞启动台的窗口线程。
-    tauri::async_runtime::spawn_blocking(move || icons::create_icon_entry(app_handle, input))
-        .await
-        .map_err(|error| format!("导入图标失败：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut receipt = None;
+        let result = icons::create_icon_entry(app_handle, input, guard, &mut receipt)?;
+        let mut response = serde_json::to_value(result).map_err(|e| e.to_string())?;
+        if let Some((id, version, library)) = receipt {
+            response["managed_library"] = library.into();
+            response["managed_id"] = id.into();
+            response["managed_version"] = version.into();
+        }
+        Ok(response)
+    })
+    .await
+    .map_err(|error| format!("导入图标失败：{error}"))?
 }
 
 #[tauri::command]
@@ -324,9 +402,14 @@ pub fn update_icon_entry(
     app_handle: tauri::AppHandle,
     input: icons::UpdateIconEntryInput,
     access: Option<String>,
-) -> Result<(), String> {
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, String> {
+    let guard = entry_guard(request.body())?;
+    if guard.is_some() && access.is_some() {
+        return Err("entry-conflict".into());
+    }
     let scope = crate::hidden_icons::EditAccess::new(&window, access.as_deref());
-    icons::update_icon_entry(app_handle, input, &scope)
+    icons::update_icon_entry(app_handle, input, &scope, guard)
 }
 
 #[tauri::command]

@@ -27,10 +27,10 @@ macro_rules! platform_result {
 
 pub fn get_icons(
     app_handle: tauri::AppHandle,
-    icon_size: i32,
-    scale: f64,
+    (icon_size, scale): (i32, f64),
     revision: Option<String>,
     only_if_changed: Option<bool>,
+    managed_versions: Option<serde_json::Value>,
 ) -> Result<Option<IconLibraryDelta>, String> {
     #[cfg(windows)]
     return catalog_windows::operations::icon_delta(
@@ -38,10 +38,18 @@ pub fn get_icons(
         catalog_windows::preview::display_size(icon_size, scale),
         revision.as_deref(),
         only_if_changed,
+        managed_versions,
     );
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, icon_size, scale, revision, only_if_changed);
+        let _ = (
+            app_handle,
+            icon_size,
+            scale,
+            revision,
+            only_if_changed,
+            managed_versions,
+        );
         Err("Unsupported platform".into())
     }
 }
@@ -117,6 +125,7 @@ pub fn delete_icons(
     targets: Vec<IconMutationTarget>,
     preserve_source_files: bool,
     hidden: bool,
+    expected: Option<String>,
 ) -> Result<usize, String> {
     #[cfg(windows)]
     {
@@ -125,11 +134,12 @@ pub fn delete_icons(
             &targets,
             preserve_source_files,
             hidden,
+            expected.as_deref(),
         )
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, targets, preserve_source_files, hidden);
+        let _ = (app_handle, targets, preserve_source_files, hidden, expected);
         Err("Not supported on this platform".to_string())
     }
 }
@@ -222,15 +232,21 @@ pub fn import_dropped_paths(
 pub fn create_icon_entry(
     app_handle: tauri::AppHandle,
     input: CreateIconEntryInput,
+    expected: Option<String>,
+    receipt: &mut Option<(String, String, String)>,
 ) -> Result<ImportDroppedPathsResult, crate::imported_files::ImportError> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::create_icon_entry_windows(&app_handle, input)
+        catalog_windows::operations::create_icon_entry_windows(
+            &app_handle,
+            input,
+            expected.as_deref(),
+            receipt,
+        )
     }
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
-        let _ = input;
+        let _ = (app_handle, input, expected, receipt);
         Err("Not supported on this platform".into())
     }
 }
@@ -239,14 +255,20 @@ pub fn update_icon_entry(
     app_handle: tauri::AppHandle,
     input: UpdateIconEntryInput,
     scope: &crate::hidden_icons::EditAccess<'_>,
-) -> Result<(), String> {
+    expected: Option<String>,
+) -> Result<Option<String>, String> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::update_icon_entry_windows(&app_handle, input, scope)
+        catalog_windows::operations::update_icon_entry_windows(
+            &app_handle,
+            input,
+            scope,
+            expected.as_deref(),
+        )
     }
     #[cfg(not(windows))]
     {
-        let _ = (app_handle, input, scope);
+        let _ = (app_handle, input, scope, expected);
         Err("Not supported on this platform".to_string())
     }
 }

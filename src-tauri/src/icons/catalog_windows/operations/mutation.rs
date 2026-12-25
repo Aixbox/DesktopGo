@@ -140,19 +140,27 @@ fn set_icons_hidden_state_in_snapshot_windows(
 
 fn delete_icons_in_snapshot_windows(
     app_handle: &tauri::AppHandle,
-    source: IconSource,
     id_set: &HashSet<String>,
     preserve_source_files: bool,
     hidden: bool,
+    expected: Option<&str>,
 ) -> Result<usize, String> {
     let _library = lock_icon_library_for_edit()?;
     if id_set.is_empty() {
         return Ok(0);
     }
 
-    let mut snapshot = match read_icon_snapshot(app_handle, source)? {
-        Some(snapshot) => snapshot,
-        None => return Ok(0),
+    let source = IconSource::Library;
+    let mut snapshot = match expected {
+        Some(token) => super::delta::guarded_snapshot(
+            app_handle,
+            Some(id_set.iter().next().ok_or("entry-conflict")?),
+            token,
+        )?,
+        None => match read_icon_snapshot(app_handle, source)? {
+            Some(snapshot) => snapshot,
+            None => return Ok(0),
+        },
     };
 
     let mut removed_items = Vec::new();
@@ -389,7 +397,11 @@ pub(in crate::icons) fn delete_icons_windows(
     targets: &[IconMutationTarget],
     preserve_source_files: bool,
     hidden: bool,
+    expected: Option<&str>,
 ) -> Result<usize, String> {
+    if expected.is_some() && (targets.len() != 1 || hidden || !preserve_source_files) {
+        return Err("entry-conflict".into());
+    }
     if targets.is_empty() {
         return Ok(0);
     }
@@ -398,11 +410,5 @@ pub(in crate::icons) fn delete_icons_windows(
         .iter()
         .map(|target| target.id.clone())
         .collect::<HashSet<_>>();
-    delete_icons_in_snapshot_windows(
-        app_handle,
-        IconSource::Library,
-        &id_set,
-        preserve_source_files,
-        hidden,
-    )
+    delete_icons_in_snapshot_windows(app_handle, &id_set, preserve_source_files, hidden, expected)
 }
