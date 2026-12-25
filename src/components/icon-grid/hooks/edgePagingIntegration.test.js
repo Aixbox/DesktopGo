@@ -734,7 +734,8 @@ test('short and empty grids switch once per gesture on icons or blank space with
   assert.equal(wheel(2), false)
   const icon = new Element(viewport, '[data-icon]')
   assert.equal(wheel(30, 300, { target: icon }), false)
-  assert.equal(wheel(26, 12, { target: icon }), true)
+  assert.equal(wheel(26, 12, { target: icon }), false, 'a light scroll should not change groups')
+  assert.equal(wheel(24, 12, { target: icon }), true)
   for (const delta of [95, 80, -1, 72, 50, 22, 10, 3]) assert.equal(wheel(delta, 50), false)
   assert.deepEqual(changes, [1])
   assert.equal(wheel(3, 300, { deltaMode: 1 }), true)
@@ -806,10 +807,10 @@ test('sidebar group wheel leaves nested lists, overlays, zoom and dragging alone
   render({ groupCount: 3, disabled: true })
   assert.equal(wheel(120, 300), false)
   render({ disabled: false })
-  assert.equal(wheel(30), false)
+  assert.equal(wheel(40), false)
   render({ currentPage: 1 }) // A sidebar click starts a fresh sequence.
-  assert.equal(wheel(30), false)
-  assert.equal(wheel(30), true)
+  assert.equal(wheel(40), false)
+  assert.equal(wheel(40), true)
   assert.deepEqual(changes, [2])
 })
 

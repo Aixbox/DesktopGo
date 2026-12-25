@@ -1,6 +1,8 @@
 import { WHEEL_PAGE_DELTA_THRESHOLD } from '../constants'
 
 const WHEEL_LINE_HEIGHT = 40
+// Require two normalized lines before a small scroll can switch sidebar groups.
+const SCROLL_GROUP_DELTA_THRESHOLD = 2 * WHEEL_LINE_HEIGHT
 const WHEEL_SEQUENCE_GAP_MS = 260
 const SCROLLABLE_OVERFLOW_VALUES = new Set(['auto', 'overlay', 'scroll'])
 
@@ -19,7 +21,8 @@ function isContinuous(previous: WheelPageSequence, timeStamp: number) {
 export function accumulateWheelPageInput(
   previous: WheelPageSequence | null,
   delta: number,
-  timeStamp: number
+  timeStamp: number,
+  threshold = WHEEL_PAGE_DELTA_THRESHOLD
 ): WheelPageSequence {
   const direction = Math.sign(delta)
   const magnitude = Math.abs(delta)
@@ -28,7 +31,7 @@ export function accumulateWheelPageInput(
       ? previous
       : null
   const remainingDelta = (continuous?.remainingDelta ?? 0) + magnitude
-  const reachedThreshold = remainingDelta >= WHEEL_PAGE_DELTA_THRESHOLD
+  const reachedThreshold = remainingDelta >= threshold
   const shouldStep = reachedThreshold && !continuous?.committed
 
   return {
@@ -50,7 +53,7 @@ export function accumulateScrollGroupWheelInput(
   timeStamp: number,
   viewport: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>
 ): ScrollGroupWheelSequence {
-  const input = accumulateWheelPageInput(previous, delta, timeStamp)
+  const input = accumulateWheelPageInput(previous, delta, timeStamp, SCROLL_GROUP_DELTA_THRESHOLD)
   // scrollTop can be fractional even though both heights are rounded to CSS pixels.
   const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
   const canScroll = delta < 0 ? viewport.scrollTop > 1 : remaining > 1
