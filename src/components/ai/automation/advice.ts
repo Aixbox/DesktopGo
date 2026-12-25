@@ -1,5 +1,6 @@
 import { isAiConfigReady, loadAiConfig } from '../../../lib/aiConfigStore'
-import { usagePort } from '../../../lib/aiUsage/index'
+import { withConnectionUsage } from '../../settings/aiUsage/ready'
+import { settingsText } from '../../settings/aiUsage/messages'
 import { refuse, type OperationContext } from '../contracts/index'
 import { createPiHost } from '../runtime/catalog'
 import { executePiAgent } from '../piAgent'
@@ -30,7 +31,8 @@ export async function advise(
   kind: 'model' | 'web',
   signal: AbortSignal,
   confirm: (receiver: string, query: string) => boolean | Promise<boolean>,
-  en: boolean
+  en: boolean,
+  feedback: Parameters<typeof withConnectionUsage>[2]
 ): Promise<Advice> {
   const state = read(),
     g = state.grant
@@ -93,39 +95,49 @@ export async function advise(
       return {}
     await check()
     if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
-    const host = createPiHost({
-      now: Date.now,
-      current: () => refuse('denied'),
-      consume: () => refuse('denied'),
-    })
-    let sent = false
-    const runtime = host.bind(context, {
-      budget: kind => {
-        if (kind !== 'model' || sent || !live()) return false
-        sent = true
-        return true
+    // Wait only after consent. First import may take long enough to invalidate
+    // either the selected app or the approved connection, so re-read both.
+    return withConnectionUsage(
+      async sink => {
+        await check()
+        if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
+        const host = createPiHost({
+          now: Date.now,
+          current: () => refuse('denied'),
+          consume: () => refuse('denied'),
+        })
+        let sent = false
+        const runtime = host.bind(context, {
+          budget: kind => {
+            if (kind !== 'model' || sent || !live()) return false
+            sent = true
+            return true
+          },
+        })
+        const result = await executePiAgent({
+          runtime,
+          ...piConnection(config),
+          config: { ...config, customPrompt: '' },
+          taskType: 'classify',
+          signal,
+          requestId: taskId,
+          emit: () => {},
+          onUsage: sink.record,
+          messages: [
+            {
+              role: 'user',
+              content: `Classify public software ${JSON.stringify(product.name)}. Return only one word: ${purposes.join(', ')}, unknown.`,
+            },
+          ],
+        })
+        await check()
+        if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
+        const purpose = purposeOf(result.content)
+        return { group: purpose && target(s.catalog.categories, purpose)?.name }
       },
-    })
-    const result = await executePiAgent({
-      runtime,
-      ...piConnection(config),
-      config: { ...config, customPrompt: '' },
-      taskType: 'classify',
-      signal,
-      requestId: taskId,
-      emit: () => {},
-      onUsage: e => usagePort.record(e),
-      messages: [
-        {
-          role: 'user',
-          content: `Classify public software ${JSON.stringify(product.name)}. Return only one word: ${purposes.join(', ')}, unknown.`,
-        },
-      ],
-    })
-    await check()
-    if (!equal(config, await loadAiConfig()) || !live()) throw Error('conflict')
-    const purpose = purposeOf(result.content)
-    return { group: purpose && target(s.catalog.categories, purpose)?.name }
+      settingsText(en),
+      feedback
+    )
   }
   const query = keywords(product)
   const settings = createWebSettings()
@@ -134,40 +146,49 @@ export async function advise(
     return {}
   await check()
   if (!equal(settings.config(), before)) throw Error('conflict')
-  const web = await createWebTask(settings, {
-    context,
-    purpose: 'classify',
-    noWeb: false,
-    items: [candidate],
-    categories: s.catalog.categories,
-    sessionRef: taskId,
-    signal,
-    current: live,
-    usage: usagePort,
-    english: en,
-  })
-  try {
-    const { queries } = web.consent()
-    if (queries.length) {
-      if (
-        queries.length !== 1 ||
-        queries[0].keywords !== query ||
-        !web.approve([queries[0].queryId]).ok
-      )
-        throw Error('denied')
+  // W06 can meter cache hits and skips during creation, before run().
+  return withConnectionUsage(
+    async sink => {
       await check()
-      await web.run({ context, signal, confirmation: null, callId: crypto.randomUUID() })
-    }
-    await check()
-    const info = web
-      .evidence()
-      .find(e => e.objectIds.includes(id) && (e.origin === 'web' || e.origin === 'cache'))
-    return {
-      group: s.catalog.categories.find(c => c.id === info?.categoryId)?.name,
-      sources: info?.sources,
-    }
-  } finally {
-    web.stop()
-    await web.flushUsage()
-  }
+      if (!equal(settings.config(), before)) throw Error('conflict')
+      const web = await createWebTask(settings, {
+        context,
+        purpose: 'classify',
+        noWeb: false,
+        items: [candidate],
+        categories: s.catalog.categories,
+        sessionRef: taskId,
+        signal,
+        current: live,
+        usage: sink,
+        english: en,
+      })
+      try {
+        const { queries } = web.consent()
+        if (queries.length) {
+          if (
+            queries.length !== 1 ||
+            queries[0].keywords !== query ||
+            !web.approve([queries[0].queryId]).ok
+          )
+            throw Error('denied')
+          await check()
+          await web.run({ context, signal, confirmation: null, callId: crypto.randomUUID() })
+        }
+        await check()
+        const info = web
+          .evidence()
+          .find(e => e.objectIds.includes(id) && (e.origin === 'web' || e.origin === 'cache'))
+        return {
+          group: s.catalog.categories.find(c => c.id === info?.categoryId)?.name,
+          sources: info?.sources,
+        }
+      } finally {
+        web.stop()
+        await web.flushUsage()
+      }
+    },
+    settingsText(en),
+    feedback
+  )
 }

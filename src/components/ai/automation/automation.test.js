@@ -6,7 +6,16 @@ import { readLayoutStrict, writePersistedLayout } from '../../icon-grid/services
 import { active, day, defaults, empty, grant, tick, valid } from './schedule.ts'
 import { plan, snapshot } from './planner.ts'
 import { execute, status, undo } from './execution.ts'
-import { advise, purposeOf } from './advice.ts'
+import { advise as requestAdvice, purposeOf } from './advice.ts'
+import { loadAiOrganizeSessions } from '../../../lib/aiOrganizeSessions.ts'
+import { usageAccess, UsageInitializationError } from '../../settings/aiUsage/ready.ts'
+const feedback = {
+  messages: [],
+  info: text => feedback.messages.push(['info', text]),
+  error: text => feedback.messages.push(['error', text]),
+}
+const advise = (...args) => requestAdvice(...args, feedback)
+const usageKey = ['desktopgo', 'ai', 'usage', 'v1'].join('.')
 import { managerData } from './inventory.ts'
 import { createWebSettings, defaults as limits } from '../web/settings.ts'
 import {
@@ -138,6 +147,8 @@ async function fixture(t) {
   })
   const commands = [],
     probes = []
+  const meter = { events: [], historyKey: null, writeError: false, readError: false }
+  feedback.messages = []
   const model = {
     provider: 'openai',
     compatibleProtocol: 'chat-completions',
@@ -147,6 +158,17 @@ async function fixture(t) {
   }
   mockIPC((name, { key, payload, expectedRevision, auditIds, scope, channel, request } = {}) => {
     commands.push(name)
+    if (name === 'get_layout_payload' && meter.capture) meter.historyKey = key
+    if (name === 'get_layout_payload' && key === meter.historyKey && !meter.capture) {
+      meter.events.push('history')
+      if (meter.readError) throw Error('synthetic history read failure')
+      if (meter.wait) return meter.wait().then(() => db.get(key))
+    }
+    if (key === usageKey && name === 'set_layout_payload') {
+      const rows = Object.values(JSON.parse(payload).rows)
+      meter.events.push(rows.every(row => row.kind === 'history') ? 'import' : 'live')
+      if (meter.writeError) throw Error('synthetic usage write failure')
+    }
     if (name === 'get_layout_payload') return db.get(key) ?? null
     assert.notEqual(name, 'get_icons')
     if (name === 'automation_icons') {
@@ -165,6 +187,7 @@ async function fixture(t) {
     if (name === 'plugin:store|load') return 1
     if (name === 'plugin:store|get') return [structuredClone(model), true]
     if (name === 'pi_stream') {
+      meter.events.push('model')
       assert.equal(request.body.includes('private'), false)
       assert.equal(request.body.includes('Blender'), true)
       channel.onmessage({ kind: 'head', status: 200, mime: 'text/event-stream' })
@@ -185,7 +208,12 @@ async function fixture(t) {
       return
     }
     if (name === 'ai_web_status') return { verified: true, keyConfigured: true }
-    if (name === 'ai_web_search') return { sent: true, hits: [] }
+    if (name === 'ai_web_search') {
+      meter.events.push('web')
+      if (meter.search) return meter.search()
+      return { sent: true, hits: [] }
+    }
+    if (name === 'ai_web_cancel') return
     if (auditIds) probes.push(auditIds)
     if (name === 'ai_memory') return structuredClone(policy)
     if (name === 'get_builtin_icon_categories') return { entries: builtins }
@@ -218,7 +246,7 @@ async function fixture(t) {
   const s = await snapshot(options.groups, signal())
   commands.length = 0
   probes.length = 0
-  return { commands, s, trigger, policy, invalid, rows, probes, model }
+  return { commands, s, trigger, policy, invalid, rows, probes, model, meter, db }
 }
 test('W03 dry-run: local user first, uncertainty and protection stay put, out-of-scope is advisory only', async t => {
   const { s, trigger, commands } = await fixture(t)
@@ -327,6 +355,7 @@ test('advice rejects unapproved channels and executable instructions before any 
 function browser(t) {
   const store = new Map(),
     locked = new Set()
+  let writes = Promise.resolve()
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
@@ -336,6 +365,11 @@ function browser(t) {
     value: {
       request: async (k, ...args) => {
         const fn = args.at(-1)
+        if (k === usageKey) {
+          const result = writes.then(() => fn({ name: k }))
+          writes = result.catch(() => {})
+          return result
+        }
         if (locked.has(k)) return fn(null)
         locked.add(k)
         try {
@@ -527,8 +561,48 @@ test('undo and clear require explicit async true and retain approvals only for t
   assert.deepEqual(read().history, [])
 })
 
-test('model and search IPC wait for exact true, reject stale objects and changed model destinations', async t => {
-  const { rows, commands, model } = await fixture(t)
+test('model and search: recheck approvals across shared history import, retry safely and meter sent requests once', async t => {
+  const { rows, commands, model, meter, db } = await fixture(t)
+  meter.capture = true
+  await loadAiOrganizeSessions()
+  meter.capture = false
+  db.set(
+    meter.historyKey,
+    JSON.stringify({
+      sessions: [
+        {
+          id: 'legacy',
+          messages: [
+            {
+              role: 'assistant',
+              id: 'old',
+              content: 'offline',
+              createdAt: Date.now(),
+              usage: { model: 'legacy', requests: 1, inputTokens: 17, totalTokens: 17 },
+            },
+          ],
+        },
+      ],
+    })
+  )
+  db.set(
+    usageKey,
+    JSON.stringify({
+      version: 1,
+      revision: 0,
+      updatedAt: 0,
+      imported: false,
+      rows: {},
+      cleared: {},
+      budget: { tokens: 10 },
+      notified: {},
+    })
+  )
+  const ledger = () => JSON.parse(db.get(usageKey))
+  const kinds = () =>
+    Object.values(ledger().rows)
+      .map(row => row.kind)
+      .sort()
   browser(t)
   const app = rows.pop()
   createWebSettings().configure('ask', limits, '')
@@ -580,6 +654,46 @@ test('model and search IPC wait for exact true, reject stale objects and changed
     model[key] = value
   }
   assert.deepEqual(sends(), [])
+  assert.deepEqual(meter.events, [])
+  meter.readError = true
+  for (const kind of ['model', 'web']) {
+    await assert.rejects(
+      advise('new', kind, signal(), async () => true, false),
+      UsageInitializationError
+    )
+    assert.deepEqual(sends(), [])
+    assert.deepEqual(kinds(), [])
+    assert.equal(ledger().imported, false)
+  }
+  assert.deepEqual(meter.events, ['history', 'history'])
+  meter.readError = false
+  const block = dialog(),
+    stop = new AbortController()
+  meter.wait = block.show
+  const first = advise('new', 'web', stop.signal, async () => true, false)
+  await block.shown
+  assert.deepEqual(sends(), [])
+  // The second approved request must join the same pending import, not create a
+  // live row or reuse a destination that changes during the wait.
+  const joined = Promise.withResolvers(),
+    ready = usageAccess.ready
+  const observer = t.mock.method(usageAccess, 'ready', () => {
+    const pending = ready()
+    joined.resolve()
+    return pending
+  })
+  const concurrent = advise('new', 'model', signal(), async () => true, false)
+  await joined.promise
+  observer.mock.restore()
+  const originalModel = model.model
+  model.model = 'gpt-4o'
+  stop.abort()
+  block.answer(true)
+  await Promise.all([assert.rejects(first, /conflict/), assert.rejects(concurrent, /conflict/)])
+  model.model = originalModel
+  assert.deepEqual(kinds(), ['history'])
+  assert.deepEqual(sends(), [])
+  assert.deepEqual(meter.events, ['history', 'history', 'history', 'import'])
   const modelDialog = dialog(),
     request = advise('new', 'model', signal(), modelDialog.show, false)
   await modelDialog.shown
@@ -592,6 +706,10 @@ test('model and search IPC wait for exact true, reject stale objects and changed
   webDialog.answer(true)
   await search
   assert.deepEqual(sends(), ['pi_stream', 'ai_web_search'])
+  assert.deepEqual(kinds(), ['history', 'model', 'search', 'task'])
+  assert.equal(meter.events.filter(e => e === 'import').length, 1)
+  assert.equal(feedback.messages.length, 1)
+  assert.equal(feedback.messages[0][0], 'info')
   const late = dialog(),
     afterExpiry = advise('new', 'model', signal(), late.show, false)
   await late.shown
@@ -600,11 +718,25 @@ test('model and search IPC wait for exact true, reject stale objects and changed
   late.answer(true)
   await afterExpiry
   clock.mock.restore()
+  const reply = dialog(),
+    stopWeb = new AbortController()
+  meter.search = reply.show
+  const pending = advise('new', 'web', stopWeb.signal, async () => true, false)
+  await reply.shown
+  stopWeb.abort()
+  reply.answer({ sent: true, hits: [] })
+  await assert.rejects(pending, /conflict/)
+  assert.deepEqual(kinds(), ['history', 'model', 'search', 'search', 'task'])
+  assert.equal(feedback.messages.length, 1)
+  meter.search = null
+  meter.writeError = true
+  await advise('new', 'web', signal(), async () => true, false)
+  assert.deepEqual(feedback.messages.at(-1), ['error', '部分用量未能保存。'])
   const replaced = dialog(),
     afterGrant = advise('new', 'web', signal(), replaced.show, false)
   await replaced.shown
   await authorize({ ...options, suggest: true, web: true, model: true }, signal())
   replaced.answer(true)
   await afterGrant
-  assert.deepEqual(sends(), ['pi_stream', 'ai_web_search'])
+  assert.deepEqual(sends(), ['pi_stream', 'ai_web_search', 'ai_web_search', 'ai_web_search'])
 })
