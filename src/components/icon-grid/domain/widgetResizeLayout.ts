@@ -1,6 +1,8 @@
 import type { GridItem, WidgetItem } from '../model'
 import { getId } from '../model'
 import { buildCanonicalPlacements } from './canonicalLayout'
+import { resolveOuterItemIds } from './dock'
+import { filterItemsByIds } from './gridItems'
 import { compactEmptyPages } from './slots'
 import { normalizeOuterSlots } from './topLevelLayout'
 import { commitWidgetResize, previewWidgetResize } from './widgetResize'
@@ -42,9 +44,9 @@ export const applyWidgetResizeLayout = (
     dockKeys: request.dockKeys,
     pageSize,
     columns,
-  })
-  const placement = placements.find(candidate => candidate.id === widgetId)
-  if (!placement || placement.container !== 'workspace') return null
+  }).filter(placement => placement.container === 'workspace')
+  // Dock and folder cells share numeric coordinates but not workspace occupancy.
+  if (!placements.some(placement => placement.id === widgetId)) return null
 
   const preview = previewWidgetResize({
     snapshot: { revision: request.revision, placements },
@@ -77,8 +79,12 @@ export const applyWidgetResizeLayout = (
   )
   const anchorIndex =
     nextPlacement.page * pageSize + nextPlacement.row * columns + nextPlacement.col
+  const outerItems = filterItemsByIds(
+    items,
+    resolveOuterItemIds(items.map(getId), request.dockKeys)
+  )
   const slots = compactEmptyPages(
-    normalizeOuterSlots(request.slots, items, pageSize, columns, {
+    normalizeOuterSlots(request.slots, outerItems, pageSize, columns, {
       preferredAnchorById: new Map([[widgetId, anchorIndex]]),
       spillStrategy: 'row-major-forward',
     }),

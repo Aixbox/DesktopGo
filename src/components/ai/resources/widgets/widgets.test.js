@@ -7,6 +7,7 @@ import { validatePersistedLayout } from '../../../icon-grid/domain/layoutValidat
 import { applyWidgetResizeLayout } from '../../../icon-grid/domain/widgetResizeLayout.ts'
 import { draftItems } from '../../draftLayout.ts'
 import { initializeGroupLayout } from '../../groups/baseline.ts'
+import { projectGroupLayout } from '../../groups/dockProjection.ts'
 import {
   registerWidgetCapabilities,
   widgetSchemas,
@@ -152,12 +153,7 @@ test('RES-04:widget.resize + widget.move: reject covered non-anchor cells, offer
     revision: 0,
   })
   await f.apply('widget.resize', resize)
-  // The UI helper also inserts the pinned icon in its returned outer slots. W03 durable
-  // drafts must keep pins exclusively in the Dock, not as duplicate workspace entries.
-  assert.deepEqual(
-    f.state.preview.draft.slots,
-    ui.slots.map(id => (id === 'pin' ? null : id))
-  )
+  assert.deepEqual(f.state.preview.draft.slots, ui.slots)
   assert.deepEqual(draftItems(f.state.preview.draft), ui.items)
   assert.deepEqual(f.state.preview.draft.dockKeys, ['pin'])
   assert.equal(
@@ -167,6 +163,41 @@ test('RES-04:widget.resize + widget.move: reject covered non-anchor cells, offer
   )
   f.state.protectedIds = ['page:2']
   assert.equal((await f.run('widget.delete', { widgetId })).reason, 'protected')
+})
+
+test('CAP-03: resize matches W03 projections with both a pinned icon and a pinned folder', async () => {
+  const f = setup()
+  for (const layout of [f.state.preview.draft, f.state.preview.original]) {
+    layout.items.push({
+      type: 'folder',
+      id: 'work',
+      name: 'Work',
+      children: ['one', 'two'],
+      size: '1x1',
+    })
+    layout.dockKeys = ['pin', null, 'folder:work']
+  }
+  await f.apply('widget.add', { ...add, spanX: 1 })
+  const before = f.state.preview
+  await f.apply('widget.resize', { widgetId, spanX: 2, spanY: 1 })
+  for (const enabled of [true, false]) {
+    const input = projectGroupLayout(before, enabled).value
+    const expected = projectGroupLayout(f.state.preview, enabled).value
+    const ui = applyWidgetResizeLayout({
+      ...input,
+      items: draftItems(input),
+      widgetId: 'new',
+      nextSpanX: 2,
+      nextSpanY: 1,
+      revision: 1,
+    })
+    assert.deepEqual(ui.slots, expected.slots)
+    assert.deepEqual(ui.items, draftItems(expected))
+    for (const key of ['pin', 'folder:work']) {
+      assert.equal(ui.slots.filter(id => id === key).length, enabled ? 0 : 1)
+    }
+  }
+  assert.deepEqual(f.state.preview.draft.dockKeys, ['pin', null, 'folder:work'])
 })
 
 test('RES-04:widget.configure + widget.delete preserve provider binding, redact private values, detect conflicting inverse', async () => {
