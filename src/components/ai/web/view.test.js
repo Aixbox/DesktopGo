@@ -30,6 +30,7 @@ test('Trusted consent and evidence controls render in both languages without ope
     consent: () => ({ ...F3.consent, provider: 'Exa (api.exa.ai)' }),
     progress: () => [{ queryId: 'web1', state: 'pending' }],
     remaining: () => [],
+    reviewList: () => [{ objectId: 'dbgate', name: 'DbGate' }],
     evidence: () => [F3.trusted],
   }
   for (const english of [true, false]) {
@@ -45,6 +46,10 @@ test('Trusted consent and evidence controls render in both languages without ope
     )
     assert.match(markup, /Exa \(api.exa.ai\)/)
     assert.match(markup, /DBeaver 软件用途/)
+    assert.match(markup, /DbGate/)
+    assert.match(markup, english ? /Official root domain/ : /官网主域名/)
+    assert.match(markup, english ? /Verify public app locally/ : /核实公开软件/)
+    assert.match(markup, /<button type="button" disabled=""/)
     assert.match(markup, /type="checkbox"/)
     assert.match(markup, english ? /Allow selected once/ : /仅允许所选查询/)
     assert.match(markup, english ? /Remember category/ : /记住此分类/)

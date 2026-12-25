@@ -8,6 +8,14 @@ const webText = {
     notice:
       '检索可能收费，服务商可能生成摘要。停止仅阻止后续检索，无法收回已发送的关键词。关闭检索不代表云端对话离线。',
     allow: '仅允许所选查询',
+    verify: '核实公开软件（不联网）',
+    name: '公开软件名',
+    vendor: '公开厂商或项目团队',
+    host: '官网主域名（仅本地）',
+    public: '我已核实这是公开发布的软件，不含私人或内部信息。',
+    rules: '仅限中英文、数字和空格，域名须与产品或厂商名一致。核实后另行授权，2 分钟内有效。',
+    invalid: '无法安全确认，未发送。请检查名称、厂商与官网；如无法核实请跳过。',
+    expired: '确认已失效或范围已变化，请重新发起查证。',
     skip: '跳过',
     stop: '停止检索',
     next: '查看下一批',
@@ -32,6 +40,16 @@ const webText = {
     notice:
       'Search may cost money and the provider may generate summaries. Stopping cannot recall keywords already sent. Disabling search does not make cloud chat offline.',
     allow: 'Allow selected once',
+    verify: 'Verify public app locally',
+    name: 'Public product name',
+    vendor: 'Public vendor or project team',
+    host: 'Official root domain (local only)',
+    public:
+      'I verified that this app is public and these names contain no private or internal data.',
+    rules:
+      'Use letters, Chinese characters, digits and spaces only. The domain must match the product or vendor. Search needs separate approval within two minutes.',
+    invalid: 'Not sent. Check the product, vendor and official domain or skip if unsure.',
+    expired: 'Approval expired or scope changed. Start a new lookup.',
     skip: 'Skip',
     stop: 'Stop search',
     next: 'Review next batch',
@@ -52,6 +70,68 @@ const webText = {
     remember: 'Remember category',
     choose: 'Choose category',
   },
+}
+function VerifyApp({
+  task,
+  objectId,
+  name,
+  text,
+}: {
+  task: WebTask
+  objectId: string
+  name: string
+  text: typeof webText.en
+}) {
+  const [identity, setIdentity] = useState({ name: '', vendor: '', host: '' })
+  const [confirmed, setConfirmed] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <fieldset className="space-y-2 rounded border border-border p-2">
+      <legend>
+        {name} · {text.verify}
+      </legend>
+      <p className="text-xs text-muted-foreground">{text.rules}</p>
+      {(['name', 'vendor', 'host'] as const).map(key => (
+        <label key={key} className="block">
+          {text[key]}
+          <input
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={key === 'host' ? 50 : 40}
+            className="block w-full rounded border border-border bg-background px-2"
+            value={identity[key]}
+            onChange={event => {
+              setIdentity({ ...identity, [key]: event.target.value })
+              setConfirmed(false)
+              setError('')
+            }}
+          />
+        </label>
+      ))}
+      <label className="block">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={event => setConfirmed(event.target.checked)}
+        />{' '}
+        {text.public}
+      </label>
+      <button
+        type="button"
+        disabled={!confirmed}
+        onClick={() => {
+          const result = task.verify(objectId, identity)
+          if (!result.ok) setError(result.reason === 'invalid' ? text.invalid : text.expired)
+        }}
+      >
+        {text.verify}
+      </button>
+      <button type="button" className="ml-3" onClick={() => task.skipReview(objectId)}>
+        {text.skip}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+  )
 }
 interface Props {
   task: WebTask
@@ -74,6 +154,7 @@ export function WebEvidence({
 }: Props) {
   const [, render] = useReducer(n => n + 1, 0)
   const [excluded, setExcluded] = useState<string[]>([])
+  const [expired, setExpired] = useState(false)
   const [choices, setChoices] = useState<Record<string, string>>({})
   useEffect(() => task.subscribe(render), [task])
   const text = english ? webText.en : webText.zh
@@ -102,6 +183,10 @@ export function WebEvidence({
   const batch = suggestions.filter(s => s.category).map(s => s.decision)
   return (
     <section className="space-y-3 rounded-lg border border-border p-3 text-sm">
+      {task.reviewList().map(item => (
+        <VerifyApp key={item.objectId} task={task} {...item} text={text} />
+      ))}
+      {expired && <p role="alert">{text.expired}</p>}
       {!!consent.queries.length && (
         <fieldset className="space-y-2">
           <legend className="font-medium">{consent.provider}</legend>
@@ -130,7 +215,9 @@ export function WebEvidence({
                   type="button"
                   disabled={!selected.length}
                   onClick={() => {
-                    if (task.approve(selected).ok) void task.run(request)
+                    const result = task.approve(selected)
+                    setExpired(!result.ok)
+                    if (result.ok) void task.run(request)
                   }}
                 >
                   {text.allow}

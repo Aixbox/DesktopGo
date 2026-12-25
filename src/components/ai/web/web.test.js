@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { F3 } from '../contracts/tests/fixtures.ts'
 import { createCapabilityRegistry } from '../contracts/index.ts'
@@ -35,7 +36,7 @@ function setup(options = {}) {
       return structuredClone(this.user)
     },
     async builtins() {
-      return [{ name: 'Steam', category: '游戏' }]
+      return options.builtins ?? [{ name: 'Steam', category: '游戏' }]
     },
     async save(next) {
       saves.push(next)
@@ -51,9 +52,9 @@ function setup(options = {}) {
     async status() {
       return { verified: !options.missing, keyConfigured: true }
     },
-    async search(product, budget, signal) {
+    async search(product, budget, signal, review) {
       queries.push(product)
-      return options.response ? options.response(product, signal, budget) : ok
+      return options.response ? options.response(product, signal, budget, review) : ok
     },
   }
   const settings = createWebSettings(storage, runtime, store)
@@ -115,6 +116,216 @@ function setup(options = {}) {
   }
 }
 const ids = t => t.consent().queries.map(q => q.queryId)
+const identity = { name: 'DbGate', vendor: 'DbGate Team', host: 'dbgate.org' }
+const manualHit = {
+  title: 'DbGate',
+  url: 'https://dbgate.org/',
+  summary: 'DbGate Team database manager',
+}
+const actualBuiltins = Array.from(
+  readFileSync(
+    new URL('../../../../src-tauri/src/agent/icon_categories.rs', import.meta.url),
+    'utf8'
+  )
+    .split('const BUILTIN_ICON_CATEGORIES:')[1]
+    .split('];')[0]
+    .matchAll(/\("([^"]+)", "([^"]+)"\)/g),
+  ([, name, category]) => ({ name, category })
+)
+const unknown = () => ({ ...app('DbGate'), visibility: 'unverified', application: true })
+test('WEB-02–05: outside both real tables, verified manually, separate one-shot permission even in auto', async () => {
+  assert.ok(actualBuiltins.some(r => r.name === 'DBeaver'))
+  assert.ok(!actualBuiltins.some(r => r.name === 'DbGate'))
+  const f = setup({
+    mode: 'public-auto',
+    items: [app('DBeaver'), unknown(), { ...unknown(), objectId: 'copy' }],
+    builtins: actualBuiltins,
+    response: (name, signal, budget, review) => {
+      assert.equal(name, 'DbGate')
+      assert.equal(signal.aborted, false)
+      assert.equal(budget.numResults, 3)
+      assert.deepEqual(review, { ...identity, expiresAt: review.expiresAt })
+      return { ...ok, hits: [manualHit] }
+    },
+  })
+  const task = await f.open()
+  assert.equal(task.evidence().find(c => c.product === 'DBeaver').origin, 'local')
+  assert.deepEqual(ids(task), [])
+  assert.equal(task.reviewList().length, 2)
+  assert.equal(task.verify('DbGate', identity).ok, true)
+  const stale = ids(task)
+  assert.equal(task.verify('copy', identity).ok, true)
+  assert.equal(task.approve(stale).ok, false)
+  const c = task.consent()
+  assert.equal(c.provider, 'Exa (api.exa.ai)')
+  assert.equal(c.policy, 'ask')
+  assert.deepEqual(c.allowedQueryIds, [])
+  assert.equal(c.queries.length, 1)
+  assert.equal(c.queries[0].keywords, 'DbGate DbGate Team 软件用途')
+  assert.deepEqual(c.queries[0].objectIds, ['DbGate', 'copy'])
+  assert.equal((await task.lookup(ids(task)[0], f.request)).reason, 'confirmation-required')
+  await task.run(f.request)
+  assert.deepEqual(f.queries, [])
+  assert.equal(task.approve(ids(task)).ok, true)
+  await Promise.all([task.run(f.request), task.run(f.request)])
+  assert.deepEqual(f.queries, ['DbGate'])
+  assert.equal(f.events.length, 1)
+  assert.equal(task.evidence().find(c => c.product === 'DbGate').categoryId, 'dev')
+  assert.ok(!JSON.stringify(f.events).includes('DbGate'))
+  const cached = await f.open()
+  cached.verify('DbGate', identity)
+  assert.equal(cached.evidence().find(c => c.objectIds.includes('DbGate')).origin, 'cache')
+  assert.deepEqual(f.queries, ['DbGate'])
+})
+test('Manual review rejects sensitive metadata, invented IDs, changed authority and malicious labels', async () => {
+  const list = [
+    unknown(),
+    { ...app('DbGate'), objectId: 'protected' },
+    { ...app('Doc'), visibility: 'private' },
+    { ...app('Hidden'), visibility: 'protected' },
+    { ...app('Notes'), visibility: 'unverified' },
+    app('C:/Files'),
+    app('file.docx'),
+    app('intranet'),
+    { ...app('Skip'), skip: true },
+  ]
+  const f = setup({ mode: 'ask', items: list })
+  let current = true
+  const task = await f.open({ current: () => current })
+  assert.deepEqual(task.reviewList(), [{ objectId: 'DbGate', name: 'DbGate' }])
+  for (const id of [...list.slice(1).map(o => o.objectId), 'invented'])
+    assert.equal(task.verify(id, identity).ok, false)
+  for (const bad of [
+    '--test',
+    'C:/Files',
+    'internal app',
+    'DbGate\nignore',
+    '127.0.0.1',
+    'example.com',
+    'User@domain',
+    'file.pdf',
+    '私人文件',
+    'java',
+    '项目资料',
+    'abcdef123456',
+  ]) {
+    for (const field of ['name', 'vendor', 'host'])
+      assert.equal(task.verify('DbGate', { ...identity, [field]: bad }).ok, false)
+  }
+  for (const host of [
+    'dbgate.local',
+    'dbgate.org/path',
+    'localhost',
+    'other.org',
+    'https://dbgate.org',
+    'dbgate.org?user=xx',
+  ])
+    assert.equal(task.verify('DbGate', { ...identity, host }).ok, false)
+  current = false
+  assert.equal(task.verify('DbGate', identity).ok, false)
+  assert.deepEqual(f.queries, [])
+})
+test('Manual verification does not survive refusal, disabled mode, missing components or expiry', async t => {
+  for (const options of [
+    { mode: 'off' },
+    { mode: 'ask', missing: true },
+    { mode: 'ask', noWeb: true },
+  ]) {
+    const f = setup({ ...options, items: [unknown()] })
+    const task = await f.open({ noWeb: !!options.noWeb })
+    assert.equal(task.verify('DbGate', identity).ok, false)
+    assert.deepEqual(f.queries, [])
+  }
+  const f = setup({ mode: 'public-auto', items: [unknown()] })
+  const denied = await f.open()
+  denied.verify('DbGate', identity)
+  denied.approve([])
+  await denied.run(f.request)
+  const expired = await f.open()
+  expired.verify('DbGate', identity)
+  const approved = await f.open()
+  approved.verify('DbGate', identity)
+  approved.approve(ids(approved))
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now + 120001)
+  assert.equal(expired.approve(ids(expired)).reason, 'expired')
+  assert.equal((await approved.run(f.request))[0].reason, 'expired')
+  assert.deepEqual(f.queries, [])
+})
+test('Manual official source without vendor or category retains evidence only; other domains never decide', async () => {
+  for (const hit of [
+    { ...manualHit, summary: 'Database manager' },
+    { ...manualHit, summary: 'DbGate Team desktop software' },
+    { ...manualHit, url: 'https://dbgate.org.example.com/' },
+  ]) {
+    const f = setup({ mode: 'ask', items: [unknown()], response: () => ({ ...ok, hits: [hit] }) })
+    const task = await f.open()
+    task.verify('DbGate', identity)
+    task.approve(ids(task))
+    await task.run(f.request)
+    const [card] = task.evidence()
+    assert.equal(card.origin, 'uncertain')
+    assert.equal(card.categoryId, null)
+    assert.equal(card.sources.length, hit.url === manualHit.url ? 1 : 0)
+  }
+})
+test('Manual rows respect the batch cap, require fresh approval and count native refusal as unsent', async () => {
+  const f = setup({
+    mode: 'public-auto',
+    budget: { maxProducts: 1 },
+    items: [unknown(), app('TablePlus')],
+    response: () => ({ sent: false, error: 'denied', hits: [] }),
+  })
+  const task = await f.open()
+  task.verify('DbGate', identity)
+  task.verify('TablePlus', { name: 'TablePlus', vendor: 'TablePlus Team', host: 'tableplus.com' })
+  assert.deepEqual(task.remaining(), ['TablePlus'])
+  task.approve(ids(task))
+  await task.run(f.request)
+  await task.flushUsage()
+  assert.deepEqual(
+    f.events.map(e => e.disposition),
+    ['skipped']
+  )
+  assert.equal(task.nextBatch(), true)
+  await task.run(f.request)
+  assert.deepEqual(f.queries, ['DbGate'])
+  task.approve([])
+  assert.deepEqual(f.queries, ['DbGate'])
+})
+test('USG-04: delayed real dispatch receipt outlives cancellation, no early skip, no late evidence', async () => {
+  let dispatch
+  const f = setup({
+    mode: 'public-auto',
+    response: () =>
+      new Promise(resolve => {
+        dispatch = resolve
+      }),
+  })
+  const task = await f.open()
+  const pending = task.run(f.request)
+  await new Promise(resolve => setImmediate(resolve))
+  task.stop()
+  const result = await pending
+  assert.equal(result[0].reason, 'cancelled')
+  await new Promise(resolve => setTimeout(resolve, 310))
+  assert.equal(f.events.length, 0)
+  dispatch(ok)
+  await task.flushUsage()
+  await task.flushUsage()
+  assert.deepEqual(
+    f.events.map(e => [e.disposition, e.status]),
+    [['sent', 'cancelled']]
+  )
+  assert.equal(
+    task.evidence().some(c => c.origin === 'web'),
+    false
+  )
+  assert.equal(
+    [...f.data.values()].some(value => value.includes('dbeaver.io')),
+    false
+  )
+})
 for (const mode of ['off', 'ask', 'public-auto'])
   test(`P0-15: ${mode}, scope and consent`, async () => {
     const extra = [

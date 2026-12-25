@@ -1,4 +1,5 @@
 //! Optional internal transport. No shell, Pi installation, inherited credentials, arbitrary URLs or proxy.
+mod verification;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -15,6 +16,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
+use verification::ManualReview;
 
 const PRODUCTS: &str = include_str!("../../../../src/components/ai/web/products.json");
 const ENDPOINT: &str = "https://api.exa.ai/search";
@@ -39,12 +41,29 @@ fn key() -> Option<String> {
         .ok()
         .filter(|s| !s.is_empty() && s.len() <= 512 && s.bytes().all(|c| c.is_ascii_graphic()))
 }
-fn keywords(name: &str) -> Option<String> {
-    serde_json::from_str::<Vec<Value>>(PRODUCTS)
-        .ok()?
-        .iter()
-        .find(|p| p["name"] == name)
-        .map(|_| format!("{name} 软件用途"))
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchProduct {
+    name: String,
+    review: Option<ManualReview>,
+}
+fn sample() -> SearchProduct {
+    SearchProduct {
+        name: SAMPLE.into(),
+        review: None,
+    }
+}
+fn keywords(name: &str, review: Option<&ManualReview>) -> Option<String> {
+    let catalog = serde_json::from_str::<Vec<Value>>(PRODUCTS).ok()?;
+    match catalog.iter().find(|p| {
+        p["name"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    }) {
+        Some(p) if review.is_none() && p["name"] == name => Some(format!("{name} 软件用途")),
+        None => review?.query(name),
+        _ => None,
+    }
 }
 fn matches_pin(path: &Path, pin: Option<&str>) -> bool {
     let Some(pin) = pin else { return false };
@@ -115,12 +134,13 @@ async fn request(body: &Value, sent: &mut bool) -> Result<Value, &'static str> {
 // Rust is the only transport. Even a misconfigured extension cannot choose the request body.
 async fn run(
     dir: &Path,
-    name: &str,
+    product: &SearchProduct,
     count: u8,
     probe: bool,
     sent: &mut bool,
 ) -> Result<Vec<Value>, &'static str> {
-    let query = keywords(name)
+    let review = product.review.as_ref();
+    let query = keywords(&product.name, review)
         .filter(|_| (1..=10).contains(&count))
         .ok_or("denied")?;
     let tmp = tempfile::tempdir().map_err(|_| "unavailable")?;
@@ -173,6 +193,9 @@ async fn run(
     let data = if probe {
         json!({"results":[{"title":"DBeaver","url":"https://dbeaver.io/","highlights":["Database manager"]}]})
     } else {
+        if review.is_some_and(|r| !r.current()) {
+            return Err("denied");
+        }
         request(&expected, sent).await?
     };
     let hits = reduce(&data, count.into())?;
@@ -200,7 +223,7 @@ pub async fn ai_web_status(window: tauri::WebviewWindow) -> Status {
         Ok(dir) => matches!(
             timeout(
                 Duration::from_secs(8),
-                run(&dir, SAMPLE, 3, true, &mut sent)
+                run(&dir, &sample(), 3, true, &mut sent)
             )
             .await,
             Ok(Ok(_))
@@ -227,7 +250,7 @@ pub fn ai_web_cancel(window: tauri::WebviewWindow, id: String) {
 pub async fn ai_web_search(
     window: tauri::WebviewWindow,
     id: String,
-    product: String,
+    product: SearchProduct,
     count: u8,
     timeout_ms: u64,
 ) -> Reply {
@@ -236,10 +259,14 @@ pub async fn ai_web_search(
         error: Some("denied"),
         hits: vec![],
     };
-    if !(window.label() == "ai" || (window.label() == "settings" && product == SAMPLE))
+    let Some(query) = keywords(&product.name, product.review.as_ref()) else {
+        return reply;
+    };
+    if !(window.label() == "ai"
+        || (window.label() == "settings" && product.name == SAMPLE && product.review.is_none()))
         || uuid::Uuid::parse_str(&id).is_err()
         || !(100..=30000).contains(&timeout_ms)
-        || keywords(&product).is_none()
+        || !(1..=10).contains(&count)
     {
         return reply;
     }
@@ -253,10 +280,21 @@ pub async fn ai_web_search(
         }
         active.insert(id.clone(), token.clone());
     }
-    let op = async { run(&component().await?, &product, count, false, &mut reply.sent).await };
+    let op = async {
+        if let Some(manual) = product.review.as_ref() {
+            if key().is_none() || !manual.confirm(&window, &query).await {
+                return Err("denied");
+            }
+        }
+        let search =
+            async { run(&component().await?, &product, count, false, &mut reply.sent).await };
+        timeout(Duration::from_millis(timeout_ms), search)
+            .await
+            .unwrap_or(Err("timeout"))
+    };
     let result = tokio::select! {biased;
         _=token.cancelled()=>Err("cancelled"),
-        result=timeout(Duration::from_millis(timeout_ms),op)=>result.unwrap_or(Err("timeout"))
+        result=op=>result
     };
     if let Ok(mut active) = ACTIVE.lock() {
         active.remove(&id);
@@ -275,8 +313,10 @@ mod tests {
     use super::*;
     #[test]
     fn allowlist() {
-        assert!(keywords("DBeaver").is_some());
-        assert!(keywords("DBeaver /private").is_none());
+        assert!(keywords("DBeaver", None).is_some());
+        assert!(keywords("DBeaver /private", None).is_none());
+        assert!(keywords("DbGate", None).is_none());
+        assert_eq!(ENDPOINT, "https://api.exa.ai/search");
     }
     #[tokio::test]
     async fn component_probe() {
@@ -292,7 +332,7 @@ mod tests {
         let mut sent = false;
         let result = timeout(
             Duration::from_secs(8),
-            run(&dir, SAMPLE, 3, true, &mut sent),
+            run(&dir, &sample(), 3, true, &mut sent),
         )
         .await
         .unwrap()

@@ -5,7 +5,11 @@ const dir = 'ai-web/check/'
 mkdirSync(dir, { recursive: true })
 const deps = readFileSync('../../src-tauri/Cargo.toml', 'utf8')
   .split(/\r?\n/)
-  .filter(l => /^(serde|serde_json|tauri|tokio|tokio-util|uuid|sha2|reqwest|tempfile) =/.test(l))
+  .filter(l =>
+    /^(serde|serde_json|tauri|tauri-plugin-dialog|regex|tokio|tokio-util|uuid|sha2|reqwest|tempfile) =/.test(
+      l
+    )
+  )
   .join('\n')
 writeFileSync(
   dir + 'Cargo.toml',

@@ -34,10 +34,14 @@ function launch(t) {
     write: data => child.stdin.write(JSON.stringify(data) + '\n'),
   }
 }
-for (const cancel of [false, true])
-  test(cancel ? 'stop blocked transport' : 'one isolated Exa request', async t => {
+for (const [query, cancel] of [
+  ['DBeaver 软件用途', false],
+  ['DbGate DbGate Team 软件用途', false],
+  ['DbGate DbGate Team 软件用途', true],
+])
+  test(cancel ? 'stop blocked transport' : `one isolated Exa request: ${query}`, async t => {
     const { child, lines, write, exit } = launch(t)
-    const params = { query: 'DBeaver 软件用途', numResults: 3 }
+    const params = { query, numResults: 3 }
     write(params)
     assert.deepEqual(JSON.parse((await lines.next()).value), {
       ...params,

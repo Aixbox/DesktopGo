@@ -27,6 +27,13 @@ import {
   type Proof,
 } from './evidence'
 import { provider, type Reply, type WebSettings } from './settings'
+import {
+  reviewable,
+  verifiedProduct,
+  reviewLifetime,
+  type PublicIdentity,
+  type ManualReview,
+} from './verification'
 
 export const operation = 'web.lookup'
 export interface WebTaskInput {
@@ -48,6 +55,7 @@ type Row = {
   product: Product
   objectIds: string[]
   state: State
+  review?: ManualReview
   result?: Result<readonly Evidence[]>
   job?: Promise<Result<readonly Evidence[]>>
 }
@@ -91,6 +99,7 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
   const listeners = new Set<() => void>()
   const changed = () => listeners.forEach(fn => fn())
   const knownIds = new Set<string>()
+  const reviews = new Map<string, Candidate>()
   const tr = (zh: string, english: string) => (en ? english : zh)
   let approved = new Set<string>(),
     batch: string[] = [],
@@ -102,6 +111,7 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
     settings.config().version === info.version &&
     input.current(structuredClone(context))
   const usageWrites = new Set<Promise<unknown>>()
+  const receipts = new Set<Promise<void>>()
   function record(
     id: string,
     disposition: 'sent' | 'cache' | 'skipped',
@@ -208,7 +218,7 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
             'uncertain',
             match.deleted
               ? tr('已删除的分类', 'Deleted classification')
-              : tr('请确认公开产品名', 'Verify the public product name')
+              : tr('公开身份未核实', 'Public identity unverified')
           )
         )
         if (match.deleted)
@@ -217,7 +227,16 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
           } catch {
             /* ignore unavailable cache */
           }
-        record(crypto.randomUUID(), 'skipped')
+        if (
+          !p &&
+          !match.deleted &&
+          !noWeb &&
+          info.mode !== 'off' &&
+          info.available &&
+          reviewable(item)
+        )
+          reviews.set(id, item)
+        else record(crypto.randomUUID(), 'skipped')
         continue
       }
       const key = productKey(p),
@@ -259,6 +278,100 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
   }
   nextBatch()
   if (info.mode === 'public-auto') approved = new Set(batch)
+  const reviewList = () =>
+    !live() || denied ? [] : [...reviews.values()].map(({ objectId, name }) => ({ objectId, name }))
+  function verify(objectId: string, identity: PublicIdentity): Result<null> {
+    const item = reviews.get(objectId)
+    if (
+      !item ||
+      !live() ||
+      denied ||
+      !reviewable(item) ||
+      !checkScope(context.scope, operation, [objectId]).ok
+    )
+      return refuse('denied')
+    const product = verifiedProduct(identity)
+    if (!product) return refuse('invalid')
+    const match = localMatch({ ...item, name: product.name }, catalog)
+    if (match.deleted) return refuse('denied')
+    const key = productKey(product)
+    const existing = groups.get(key)
+    if (
+      [...groups.values()].some(
+        row =>
+          row.product.manual &&
+          row.product.name.toLowerCase() === product.name.toLowerCase() &&
+          row.product.vendor.toLowerCase() === product.vendor.toLowerCase() &&
+          row.product.hosts[0] !== product.hosts[0]
+      )
+    )
+      return refuse('conflict')
+    if (
+      existing &&
+      (existing.job || approved.has(existing.id) || !['pending', 'cache'].includes(existing.state))
+    )
+      return refuse('conflict')
+    if (existing?.review && existing.review.expiresAt <= Date.now()) return refuse('expired')
+    reviews.delete(objectId)
+    const index = local.findIndex(c => c.objectIds.includes(objectId))
+    if (index !== -1) local.splice(index, 1)
+    if (match.known) {
+      local.push(
+        card(
+          [objectId],
+          product.name,
+          match.target ? (match.user ? 'user' : 'local') : 'uncertain',
+          match.user ? tr('用户指定', 'User choice') : tr('本地知识库', 'Local catalog'),
+          match.target
+        )
+      )
+    } else if (existing) {
+      existing.objectIds.push(objectId)
+      if (existing.result?.ok) {
+        existing.result = success(
+          existing.result.value.map(c => ({ ...c, objectIds: [...existing.objectIds] }))
+        )
+      } else {
+        // A changed confirmation scope gets a fresh opaque ID, invalidating stale UI approvals.
+        const old = existing.id
+        rows.delete(old)
+        existing.id = crypto.randomUUID()
+        rows.set(existing.id, existing)
+        batch = batch.map(id => (id === old ? existing.id : id))
+      }
+    } else {
+      const review = {
+        name: product.name,
+        vendor: product.vendor,
+        host: product.hosts[0],
+        expiresAt: Date.now() + reviewLifetime,
+      }
+      const row: Row = {
+        id: crypto.randomUUID(),
+        objectIds: [objectId],
+        product,
+        state: 'pending',
+        review,
+      }
+      groups.set(key, row)
+      rows.set(row.id, row)
+      const proof = settings.read(product, Date.now())
+      if (proof) {
+        row.state = 'cache'
+        row.result = success([proven(row, proof, 'cache')])
+        record(row.id, 'cache')
+      } else if (
+        batch.length < budget.maxProducts &&
+        batch.every(
+          id => rows.get(id)?.review && rows.get(id)?.state === 'pending' && !approved.has(id)
+        )
+      )
+        batch.push(row.id)
+      else if (!batch.some(id => ['pending', 'running'].includes(rows.get(id)!.state))) nextBatch()
+    }
+    changed()
+    return success(null)
+  }
   function consent(): SearchConsent {
     return {
       taskId: context.taskId,
@@ -267,8 +380,10 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
       policy:
         !live() || denied || noWeb
           ? 'denied'
-          : approved.size && info.mode === 'ask'
-            ? 'once'
+          : info.mode === 'ask' || batch.some(id => rows.get(id)?.review)
+            ? approved.size
+              ? 'once'
+              : 'ask'
             : info.mode,
       queries: batch.map(queryId => {
         const row = rows.get(queryId)!
@@ -276,6 +391,14 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
       }),
       allowedQueryIds: [...approved],
     }
+  }
+  function skipReview(id: string) {
+    if (!reviews.delete(id)) return
+    record(crypto.randomUUID(), 'skipped')
+    changed()
+  }
+  function discardReviews() {
+    for (const id of reviews.keys()) skipReview(id)
   }
   function approve(ids: readonly string[]): Result<null> {
     if (
@@ -289,10 +412,13 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
       ids.some(id => !batch.includes(id))
     )
       return refuse('denied')
+    if (ids.some(id => (rows.get(id)?.review?.expiresAt ?? Infinity) <= Date.now()))
+      return refuse('expired')
     approved = new Set(ids)
     for (const id of batch) if (!approved.has(id)) skip(rows.get(id)!, tr('已跳过', 'Skipped'))
     if (!ids.length) {
       denied = true
+      discardReviews()
       for (const row of waiting()) skip(row, tr('已跳过', 'Skipped'))
     }
     changed()
@@ -307,6 +433,7 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
     if (controller.signal.aborted) return
     approved.clear()
     controller.abort()
+    discardReviews()
     unsubscribe()
     input.signal.removeEventListener('abort', stop)
     for (const row of rows.values()) skip(row, tr('已停止', 'Stopped'))
@@ -334,29 +461,55 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
     const started = Date.now()
     row.state = 'running'
     changed()
-    const timer = setTimeout(() => abort.abort(), budget.timeoutMs)
+    // Native manual confirmation has its own deadline. Rust starts the HTTP budget only after approval.
+    const consentWait = row.review ? Math.max(0, row.review.expiresAt - Date.now()) : 0
+    const timer = setTimeout(() => abort.abort(), budget.timeoutMs + consentWait)
     let reply: Reply = { sent: false, error: 'unavailable', hits: [] }
+    let awaitingReceipt = false
     try {
       if (JSON.stringify(await settings.store.load()) !== JSON.stringify(user))
         return refuse('conflict')
       if (!valid() || signal.aborted) return refuse('cancelled')
-      const pending = settings.runtime.search(row.product.name, budget, signal)
-      // Native cancellation returns the actual dispatch bit. Bound even a broken adapter.
-      let release: ReturnType<typeof setTimeout> | undefined
-      const stopped = new Promise<Reply>(resolve => {
-        const finish = () => {
-          release = setTimeout(() => resolve({ sent: false, error: 'cancelled', hits: [] }), 250)
-        }
+      if (row.review && row.review.expiresAt <= Date.now()) return refuse('expired')
+      // An abort ends the evidence path immediately, not the native dispatch accounting.
+      // A lost IPC response is unknown, never proof of a skipped request.
+      awaitingReceipt = true
+      const pending = settings.runtime.search(row.product.name, budget, signal, row.review)
+      let finish!: () => void
+      const stopped = new Promise<null>(resolve => {
+        finish = () => resolve(null)
         if (signal.aborted) finish()
         else signal.addEventListener('abort', finish, { once: true })
       })
-      try {
-        reply = await Promise.race([pending, stopped])
-      } finally {
-        clearTimeout(release)
+      const result = await Promise.race([pending, stopped]).finally(() =>
+        signal.removeEventListener('abort', finish)
+      )
+      if (!result) {
+        const timedOut = abort.signal.aborted && valid()
+        const receipt = pending
+          .then(({ sent }) => {
+            if (typeof sent === 'boolean')
+              record(
+                row.id,
+                sent ? 'sent' : 'skipped',
+                timedOut ? 'failed' : 'cancelled',
+                started,
+                request.callId
+              )
+          })
+          .catch(() => {})
+        receipts.add(receipt)
+        void receipt.finally(() => receipts.delete(receipt))
+        return refuse(timedOut ? 'timeout' : 'cancelled')
       }
+      reply = result
+      awaitingReceipt = typeof reply.sent !== 'boolean'
       if (!valid()) return refuse('cancelled')
       if (abort.signal.aborted || reply.error === 'timeout') return refuse('timeout')
+      if (!reply.sent && reply.error === 'denied') {
+        row.state = 'skipped'
+        return refuse('denied')
+      }
       if (!reply.sent || reply.error)
         return refuse(reply.error === 'quota' ? 'budget' : (reply.error ?? 'unavailable'))
       const now = Date.now(),
@@ -389,13 +542,14 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
     } finally {
       clearTimeout(timer)
       if (row.state === 'running') row.state = valid() ? 'failed' : 'skipped'
-      record(
-        row.id,
-        reply.sent ? 'sent' : 'skipped',
-        row.state === 'skipped' ? 'cancelled' : row.state === 'failed' ? 'failed' : 'completed',
-        started,
-        request.callId
-      )
+      if (!awaitingReceipt)
+        record(
+          row.id,
+          reply.sent ? 'sent' : 'skipped',
+          row.state === 'skipped' ? 'cancelled' : row.state === 'failed' ? 'failed' : 'completed',
+          started,
+          request.callId
+        )
     }
   }
   const lookup: ClassificationPort['lookup'] = async (id, request) => {
@@ -501,6 +655,9 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
   }
   return {
     capability,
+    reviewList,
+    skipReview,
+    verify,
     lookup,
     consent,
     approve,
@@ -517,7 +674,11 @@ export async function createWebTask(settings: WebSettings, input: WebTaskInput) 
         listeners.delete(fn)
       }
     },
-    flushUsage: () => Promise.all([...usageWrites]),
+    async flushUsage() {
+      await Promise.all([...rows.values()].map(row => row.job))
+      await Promise.all([...receipts])
+      await Promise.all([...usageWrites])
+    },
     user: structuredClone(user),
   }
 }

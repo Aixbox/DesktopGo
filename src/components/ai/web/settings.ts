@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { ManualReview } from './verification'
 import {
   loadAiIconCategoryState,
   loadBuiltinIconCategories,
@@ -21,18 +22,23 @@ export type Budget = typeof defaults
 export type Policy = 'off' | 'ask' | 'public-auto'
 export type RuntimeStatus = { verified: boolean; keyConfigured: boolean }
 export type Reply = {
-  sent: boolean
+  sent: boolean | null
   error: 'unavailable' | 'denied' | 'timeout' | 'cancelled' | 'quota' | 'failed' | null
   hits: Hit[]
 }
 export interface Runtime {
   status(): Promise<RuntimeStatus>
-  search(product: string, budget: Budget, signal: AbortSignal): Promise<Reply>
+  search(
+    product: string,
+    budget: Budget,
+    signal: AbortSignal,
+    review?: ManualReview
+  ): Promise<Reply>
 }
 const unavailable = { verified: false, keyConfigured: false }
 export const nativeRuntime: Runtime = {
   status: () => invoke<RuntimeStatus>('ai_web_status').catch(() => unavailable),
-  async search(product, budget, signal) {
+  async search(product, budget, signal, review) {
     if (signal.aborted) return { sent: false, error: 'cancelled', hits: [] }
     const id = crypto.randomUUID()
     const cancel = () => void invoke('ai_web_cancel', { id }).catch(() => {})
@@ -40,12 +46,12 @@ export const nativeRuntime: Runtime = {
     try {
       return await invoke<Reply>('ai_web_search', {
         id,
-        product,
+        product: { name: product, review: review ?? null },
         count: budget.numResults,
         timeoutMs: budget.timeoutMs,
       })
     } catch {
-      return { sent: false, error: 'unavailable', hits: [] }
+      return { sent: null, error: 'unavailable', hits: [] }
     } finally {
       signal.removeEventListener('abort', cancel)
     }
@@ -223,6 +229,7 @@ export function createWebSettings(
       )
       const cancelled =
         controller.signal.aborted || signal.aborted || config().version !== info.version
+      if (result.sent === null) return false
       const event: UsageEvent = {
         kind: 'search',
         eventId: id,

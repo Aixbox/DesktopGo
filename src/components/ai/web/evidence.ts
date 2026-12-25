@@ -2,7 +2,7 @@ import type { ClassificationDecision, ClassificationEvidence } from '../contract
 import type { AiIconCategoryEntry, AiIconCategoryState } from '../../../lib/aiIconCategories'
 import products from './products.json' with { type: 'json' }
 
-export type Product = (typeof products)[number]
+export type Product = (typeof products)[number] & { manual?: true }
 export type Hit = { title: string; url: string; summary: string }
 export type Category = {
   id: string
@@ -17,6 +17,8 @@ export interface Candidate {
   name: string
   vendor?: string
   visibility: 'public-app' | 'private' | 'unverified' | 'protected'
+  /** Required for unverified entries: the host has confirmed the object is an application, not a file. */
+  application?: boolean
   skip?: boolean
   explicitCategoryId?: string
 }
@@ -38,7 +40,8 @@ export const keywords = (p: Product) =>
   products.filter(other => lower(other.name) === lower(p.name)).length === 1
     ? `${p.name} 软件用途`
     : `${p.name} ${p.vendor} 软件用途`
-export const productKey = (p: Product) => JSON.stringify([p.name, p.vendor])
+export const productKey = (p: Product) =>
+  JSON.stringify(p.manual ? [lower(p.name), lower(p.vendor), p.hosts[0]] : [p.name, p.vendor])
 const purposes = {
   database: [
     /database (?:management|manager|tool|client)|数据库(?:管理|工具|客户端)/i,
@@ -141,13 +144,13 @@ export function evaluate(p: Product, hits: Hit[], now: number) {
     )
       continue
     const url = official(p, hit.url)
+    if (url && !sources.some(s => s.url === url)) sources.push({ title, url })
+    const vendorMatches =
+      !p.manual || new RegExp(`(?:^|[^a-z0-9])${p.vendor}(?:$|[^a-z0-9])`, 'i').test(text)
     for (const k of Object.keys(purposes) as Purpose[]) {
       if (!purposes[k][0].test(text)) continue
       mentioned.add(k)
-      if (url) {
-        confirmed.add(k)
-        if (!sources.some(s => s.url === url)) sources.push({ title, url })
-      }
+      if (url && vendorMatches) confirmed.add(k)
     }
   }
   const proof: Proof | null =
