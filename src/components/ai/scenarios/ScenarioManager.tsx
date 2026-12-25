@@ -35,15 +35,33 @@ type Props = {
   ) => Promise<{ request: ExecutionRequest; scopes: readonly ConfirmationScope[] } | null>
   showLayout?: (plan: PlanRef) => void
   proposal?: { name: string; copy?: string }
+  initialPreview?: ScenarioPreview
+  reviewRequest?:PlanRef
+  captureDisabled?:boolean
   onChanged?: () => void
 }
 const toggle = <T,>(values: T[], key: T) =>
   values.includes(key) ? values.filter(v => v !== key) : [...values, key]
 const field = 'rounded-lg border border-border bg-background px-3 py-2 text-sm'
 export function ScenarioManager(props: Props) {
-  return <Manager key={JSON.stringify([props.context, props.proposal])} {...props} />
+  return (
+    <Manager
+      key={JSON.stringify([props.context, props.proposal, props.initialPreview?.plan?.planId])}
+      {...props}
+    />
+  )
 }
-function Manager({ service, context, approve, showLayout, proposal, onChanged }: Props) {
+function Manager({
+  service,
+  context,
+  approve,
+  showLayout,
+  proposal,
+  initialPreview,
+  reviewRequest,
+  captureDisabled,
+  onChanged,
+}: Props) {
   const lang = getCurrentLanguage(),
     t = scenarioMessages[lang],
     p = preferenceMessages[lang],
@@ -57,7 +75,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
     [settings, setSettings] = useState<(typeof scenarioKeys)[number][]>([]),
     [search, setSearch] = useState<(typeof preferenceKeys)[number][]>([]),
     [rules, setRules] = useState<Rules>({})
-  const [view, setView] = useState<ScenarioPreview>(),
+  const [view, setView] = useState<ScenarioPreview | undefined>(initialPreview),
     [undo, setUndo] = useState(false),
     [approved, setApproved] = useState<string[]>([])
   const [busy, setBusy] = useState(false),
@@ -91,6 +109,9 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
     }
   }, [service, reload, t, context.callerId])
   const plan = view?.plan
+  const reviewNotice=useRef<HTMLParagraphElement>(null)
+  const returned=!!plan&&reviewRequest?.planId===plan.planId&&reviewRequest.revision===plan.revision
+  useEffect(()=>{if(returned)reviewNotice.current?.focus()},[returned,reviewRequest])
   useEffect(
     () => () => {
       if (plan?.state === 'preview') void service.cancel(plan)
@@ -131,7 +152,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
     right = scenes.find(x => x.id === other)
   const save = (copy: boolean) =>
     run(async () => {
-      if (!state) return
+      if (!state||captureDisabled) return
       const result = await service.save(
         context,
         state.revision,
@@ -179,7 +200,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
         result.ok ? (undo ? t.undone : t.applied) : (t[result.reason as keyof typeof t] ?? t.failed)
       )
       setReload(x => x + 1)
-      onChanged?.()
+      if (result.ok) onChanged?.()
     })
   const label = (key: string) => {
     if (key === 'launchpadGridViewMode') return t.mode
@@ -352,7 +373,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
               size="sm"
               disabled={
                 !name.trim() ||
-                !(layout || settings.length || search.length || Object.keys(rules).length)
+                captureDisabled||!(layout || settings.length || search.length || Object.keys(rules).length)
               }
               onClick={() => save(false)}
             >
@@ -361,7 +382,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
             <Button
               size="sm"
               variant="outline"
-              disabled={!left || !name.trim()}
+              disabled={captureDisabled||!left || !name.trim()}
               onClick={() => save(true)}
             >
               {t.copy}
@@ -396,6 +417,7 @@ function Manager({ service, context, approve, showLayout, proposal, onChanged }:
               {t[code]} · {label(key)}
             </p>
           ))}
+          {returned&&pending&&<p tabIndex={-1} ref={reviewNotice} role="status">{lang==='zh'?'已退出启动台预览，尚未应用。请在此确认或取消。':'Launchpad preview closed. Nothing applied. Confirm or cancel here.'}</p>}
           {view.blocked ? t.blocked : !plan ? t.empty : pending ? t.review : null}
           {plan?.diffs.map(d => {
             const outcome = plan.outcomes.find(o => o.diffId === d.id)

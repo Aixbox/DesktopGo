@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { SettingCard, SettingGroup } from '@/components/ui/setting-components'
 import { useI18n } from '@/lib/i18n'
 import { backupError, type Summary } from './backupService'
+import { SettingsGuide } from '../ai/product/backup/SettingsGuide'
 import { useBackup } from './useBackup'
 
 const progress = {
@@ -101,6 +102,7 @@ export function BackupPanel() {
           </Button>
         </SettingCard>
       </SettingGroup>
+      <SettingsGuide />
       <BackupDialog flow={flow} />
     </section>
   )

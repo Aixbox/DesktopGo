@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { cn } from '@/lib/utils'
 import { HIDDEN_ICON_MANAGER_TAB } from '@/lib/hiddenIcons'
+import { mountBackupGate } from './ai/product/backup/gate'
+import { productTarget } from './ai/product/navigation'
 import { translate, useI18n } from '@/lib/i18n'
 import { NativeScrollArea } from '@/components/ui/native-scroll-area'
 import { WindowTitlebar } from '@/components/ui/WindowTitlebar'
@@ -65,6 +67,8 @@ const NAV_CONTENT_WIDTH: Record<SettingsNavKey, string> = {
 }
 
 function tabTarget(tab: string | null): SettingsTarget | null {
+  const product = productTarget(tab)
+  if (product) return product
   if (tab === HIDDEN_ICON_MANAGER_TAB) {
     return { navKey: 'iconManager' as const, setting: { id: tab } }
   }
@@ -76,6 +80,7 @@ function tabTarget(tab: string | null): SettingsTarget | null {
 
 export function Settings() {
   const { language } = useI18n()
+  useEffect(() => mountBackupGate(language === 'en'), [language])
   const toast = useToast()
   const initialTab = useMemo(() => new URLSearchParams(window.location.search).get('tab'), [])
   const [selectedSetting, setSelectedSetting] = useState<SettingsTarget | null>(() =>

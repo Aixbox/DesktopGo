@@ -181,7 +181,8 @@ async function exclusive<T>(run: () => Promise<Result<T>>): Promise<Result<T>> {
 export function registerModelUpdateCapabilities(
   registry: CapabilityRegistry,
   authority: Authority,
-  ports: ModelUpdatePorts = desktop
+  ports: ModelUpdatePorts = desktop,
+  beforeWrite?: () => Promise<void>
 ) {
   let disposed = false
   const snapshots = new Map<string, Snapshot>()
@@ -303,9 +304,12 @@ export function registerModelUpdateCapabilities(
         const guard = () =>
           row.expires <= authority.now() ? refuse('expired') : live(request, cap, args)
         if (row.kind === 'switch')
-          return ports.write(writer => switchModel(writer, row.fingerprint, args.target, guard))
+          return ports.write(writer =>
+            switchModel(writer, row.fingerprint, args.target, guard, beforeWrite)
+          )
         return exclusive<unknown>(async () => {
           // Native code compares and consumes the original candidate under its pending-slot lock.
+          await beforeWrite?.()
           const ready = guard()
           if (!ready.ok) return ready
           try {
@@ -394,7 +398,8 @@ async function switchModel(
   ports: AiConfigWriter,
   baseline: number[],
   target: string,
-  guard: () => Result<null>
+  guard: () => Result<null>,
+  beforeWrite?: () => Promise<void>
 ): Promise<Result<unknown>> {
   const before = await ports.load()
   if (!same(await fingerprint(before), baseline)) return refuse('conflict')
@@ -402,6 +407,7 @@ async function switchModel(
   if (!same(current, before)) return refuse('conflict')
   if (!getAiModelOptions(current).includes(target)) return refuse('conflict')
   const next = withAiReasoning({ ...current, model: target })
+  await beforeWrite?.()
   const allowed = guard()
   if (!allowed.ok) return allowed
   let saved = false
@@ -423,6 +429,8 @@ async function switchModel(
     if (saved) return success({ state: 'applied', current: profile(actual, actual.model) })
     const rollback = before
     if (!same(await ports.load(), next)) return manual
+    await beforeWrite?.()
+    if (!guard().ok) return manual
     await ports.save(rollback)
     if (same(await ports.load(), rollback))
       return { ok: false, reason: 'failed', partial: { state: 'restored' } }

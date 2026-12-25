@@ -19,7 +19,9 @@ pub(crate) use catalog_windows::app_import::{collect_registered_app_candidates, 
 #[cfg(windows)]
 pub(crate) use catalog_windows::operation_log;
 #[cfg(windows)]
-pub(crate) use catalog_windows::operations::{drag_out_icon, import_pasted_files, manual_snapshot};
+pub(crate) use catalog_windows::operations::{
+    drag_out_icon, import_pasted_files, manual_snapshot, with_search_visibility,
+};
 #[cfg(windows)]
 pub(crate) use catalog_windows::preview::{protocol as preview_protocol, remove_derivatives};
 #[cfg(windows)]

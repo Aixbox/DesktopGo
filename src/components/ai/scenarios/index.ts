@@ -66,7 +66,8 @@ export function registerScenarioCapabilities(
   registry: CapabilityRegistry,
   service: ScenarioService,
   snapshot: ScenarioState,
-  review: (intent: { name: string; copy?: string }, request: ExecutionRequest) => boolean
+  review: (intent: { name: string; copy?: string }, request: ExecutionRequest) => boolean,
+  present?: (view: import('./preview').ScenarioPreview, request: ExecutionRequest) => boolean
 ) {
   const state = structuredClone(snapshot)
   const id = str({ minLength: 42, maxLength: 42 }),
@@ -136,7 +137,7 @@ export function registerScenarioCapabilities(
         const result = await service.preview(r.context, id)
         if (!result.ok) return refuse(result.reason)
         const { plan, notices, blocked } = result.value
-        if (!(await current(r))) {
+        if (!(await current(r)) || (present && !present(result.value, r))) {
           if (plan) await service.cancel(plan)
           return refuse('cancelled')
         }

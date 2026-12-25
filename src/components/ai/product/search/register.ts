@@ -298,7 +298,8 @@ export function registerSearchCapabilities(
   async function save(
     d: ActionDiff,
     r: ExecutionRequest,
-    undo: boolean
+    undo: boolean,
+    beforeWrite?: () => Promise<void>
   ): Promise<Result<ActionEffect>> {
     const parsed = parseDiff(d)
     if (!parsed || d.capabilityId !== 'search.save') return refuse('invalid')
@@ -310,6 +311,7 @@ export function registerSearchCapabilities(
       if (profile.migrationPending && fields.some(k => k === 'maxResultsPerPage' || k === 'sortBy'))
         return refuse('unavailable')
       if (fields.some(k => profile.settings[k] !== before[k])) return refuse('conflict')
+      await beforeWrite?.()
       if (!approved(d, r)) return refuse('denied')
       await service.commit(
         fields.map(key => ({ key, expected: profile.expected(key), value: after[key]! }))
@@ -326,7 +328,11 @@ export function registerSearchCapabilities(
       return committed ? manual(d) : refuse(error === 'conflict' ? 'conflict' : 'failed')
     }
   }
-  async function open(d: ActionDiff, r: ExecutionRequest): Promise<Result<ActionEffect>> {
+  async function open(
+    d: ActionDiff,
+    r: ExecutionRequest,
+    beforeWrite?: () => Promise<void>
+  ): Promise<Result<ActionEffect>> {
     const selected = candidate(d, r.context)
     if (inFlight || !selected?.choice || !approved(d, r)) return refuse('denied')
     inFlight = selected
@@ -356,6 +362,7 @@ export function registerSearchCapabilities(
       // permission expiry/revocation. Native code independently compares identity.
       const checked = await fetchLocal(service, host.visible, r.context, selected.args)
       if (!checked.ok || checked.value.fingerprint !== fingerprint) return refuse('conflict')
+      await beforeWrite?.()
       if (!current()) return refuse('denied')
       const result = await service.open(query, indices[position], vote)
       r.signal.removeEventListener('abort', cancelVote)
@@ -377,11 +384,12 @@ export function registerSearchCapabilities(
     }
   }
   const actions: ActionExecutor = {
-    apply: (d, r) => (d.capabilityId === 'search.open' ? open(d, r) : save(d, r, false)),
-    async compensate(ref, r) {
+    apply: (d, r, guard) =>
+      d.capabilityId === 'search.open' ? open(d, r, guard) : save(d, r, false, guard),
+    async compensate(ref, r, guard) {
       const d = ((r as AuthorizationCheck).args as { diff?: ActionDiff })?.diff
       if (!d || ref !== receiptPrefix + d.id) return refuse('invalid')
-      return save(d, r, true)
+      return save(d, r, true, guard)
     },
   }
   return {

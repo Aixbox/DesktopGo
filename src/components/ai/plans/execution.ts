@@ -49,6 +49,7 @@ export interface ActionExecutor {
 export type Direction = 'submit' | 'undo'
 export interface PlanHost {
   authority: Authority
+  consumeBackup?: (plan: PlanRecord['plan'], request: ExecutionRequest) => boolean
   /** Trusted final gate, not part of a serialized request, including rollback. */
   beforeWrite?: () => Promise<void>
   /** Trusted catalog/business resolver: check args, objects, effective baseline and
@@ -139,6 +140,8 @@ export async function authorize(
   )
   if (direction === 'submit') ensure(equal(context, plan.context), 'conflict')
   ensure(!request.signal.aborted, 'cancelled')
+  if (direction === 'submit' && row.backupRequired)
+    ensure(host.consumeBackup?.(plan, request), 'confirmation-required')
   const checks = new Map<string, AuthorizationCheck>()
   if (preview && direction === 'submit') await checkLayout(preview)
   if (preview && direction === 'undo') {

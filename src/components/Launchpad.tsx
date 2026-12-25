@@ -42,6 +42,7 @@ import {
 } from '@/components/launchpad/useLaunchpadWindowController'
 import { useGridGeometryKey } from '@/components/icon-grid/hooks/useGridGeometryKey'
 import { getPagedGridGeometrySuffix } from '@/components/icon-grid/domain/pagedGridMetrics'
+import { AutomationHost } from './ai/automation'
 import { AssistantLibraryDrawer } from '@/components/ai/conversation/LibraryDrawer'
 import { libraryText } from '@/components/layout-library/messages'
 import { LayoutNameDialog } from '@/components/layout-library/LayoutNameDialog'
@@ -680,8 +681,11 @@ export function Launchpad() {
     )
   }
 
+  const editing = blocked || layoutLocked || entryPending || !!editRequestedIcon
+  const automationBusy = editing || isSearchPanelVisible || desktopTileBusy
   return (
     <ContextMenu>
+      <AutomationHost busy={automationBusy} onLayoutChanged={bumpLayoutToken} />
       {/* 自定义背景图层：位于启动台之前，因此模糊只作用于图片本身 */}
       <div className="launchpad-background-fill" aria-hidden="true" />
       <div className="launchpad-background-bleed" aria-hidden="true" />

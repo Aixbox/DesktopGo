@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import type { State } from './state'
+export type { WebPanel } from './state'
 import { emitTo } from '@tauri-apps/api/event'
 import { readClassification } from './classification'
 import { loadCategorySnapshot } from '../../../lib/aiIconCategories'
@@ -17,11 +18,10 @@ import {
   type ChangePlan,
   type Clarification,
   type ConfirmationScope,
-  type ExecutionRequest,
   type SettingKey,
 } from '../contracts'
 import { createDesktopSettingsHost } from '../effects/wallpaperHost'
-import { shortcuts, type Observations } from '../effects'
+import { shortcuts } from '../effects'
 import { desktopEffectsPort } from '../effects/desktop'
 import { createPlanCoordinator } from '../plans'
 import { ensure, unwrap, desktopJournal, findRecord, PlanError } from '../plans/journal'
@@ -29,20 +29,17 @@ import { equal } from '../plans/layout'
 import { readPreferencePolicy } from '../preferences'
 import { checkOriginal, rememberGuard, protectedTopic } from './impacts'
 import { connectLaunchpadPreview } from '../preview/client'
-import { matches } from '../preview/protocol'
 import type { PiControl, PiBinding } from '../piRuntime'
 import { gridKeys, type SettingsSnapshot } from '../settings'
-import { createWebHost, createWebSettings, type WebTask, type Category } from '../web'
-import { classificationCommand, webCandidates } from './webCandidates'
-import { previousChoice } from './reopen'
+import { createWebHost, createWebSettings, type Category } from '../web'
+import { classificationCommand, confirmWebCandidates } from './webCandidates'
+import { previousChoice, validateRestore } from './reopen'
 import { prepareResources, taskInventory, versionPipeline } from './resourceScope'
 import {
   attachResources,
   resourceAction,
   resourceServices,
   type ResourceBinding,
-  type ResourcePanel,
-  type Services,
 } from './resources'
 import { approve, scopeAuthority, selected } from './approval'
 import { assistantConsumers } from './consumers'
@@ -58,7 +55,15 @@ import {
   type Inventory,
   type Selection,
 } from './scope'
-import { createWorkspace, type Workspace } from './workspace'
+import {
+  createWorkspace,
+  type Workspace,
+  prepareProduct,
+  previewHost,
+  wantsBackup,
+  pinBackup,
+  groupingDefault,
+} from './workspace'
 
 const history = createPlanCoordinator({
   authority: scopeAuthority(() => undefined, 0),
@@ -74,34 +79,6 @@ const empty: Selection = {
   generation: 1,
 }
 type Client = Awaited<ReturnType<typeof connectLaunchpadPreview>>
-export type WebPanel = { task: WebTask; request: ExecutionRequest; categories: Category[] }
-type State = {
-  selection: Selection
-  pending?: Choice
-  options?: ReturnType<typeof candidates>
-  optionsMode?: Inventory['mode']
-  plan?: ChangePlan | null
-  history: ChangePlan[]
-  review?: 'submit' | 'undo'
-  question?: Clarification
-  web?: WebPanel
-  destinations?: ReturnType<typeof candidates>
-  adopted?: { category: Category; itemIds: string[] }[]
-  lookupOnly?: boolean
-  webConsumed?: boolean
-  busy: boolean
-  error?: string
-  active?: boolean
-  protection?: number
-  shown?: boolean
-  extra?: ReactNode
-  resources?: ResourcePanel
-  services?: Services
-  manual?: number
-  noChange?: boolean
-  progress?: string
-  shortcuts?: Observations
-}
 export type Turn = {
   runtime: PiBinding
   historyIds: readonly string[]
@@ -189,6 +166,7 @@ export function createConversation() {
       web: undefined,
       protection: undefined,
       extra: undefined,
+      product: undefined,
       resources: undefined,
       services: undefined,
       manual: undefined,
@@ -208,6 +186,7 @@ export function createConversation() {
         original: false,
         replaceDock: false,
         categories: false,
+        product: choice === state.selection.choice ? state.selection.product : undefined,
         destinationId:
           choice === state.selection.choice ? state.selection.destinationId : undefined,
         related: choice === state.selection.choice ? state.selection.related : undefined,
@@ -243,7 +222,7 @@ export function createConversation() {
     if (target === session)
       update({
         history: rows
-          .filter(r => r.plan.context.callerId === callerId)
+          .filter(r => r.plan.context.callerId === callerId && r.plan.context.source !== 'scene')
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .map(r => r.plan),
       })
@@ -287,37 +266,7 @@ export function createConversation() {
     })
   }
   async function connect(ws: Workspace, scope: number) {
-    const connection = await connectLaunchpadPreview({
-      plans: ws.plans,
-      image: desktop?.image,
-      snapshot: () => {
-        ensure(settings)
-        return settings
-      },
-      onPlan: next => {
-        if (epoch !== scope) return
-        update({ review: undefined, manual: next.revision })
-        void ws.load(next, true).catch(error)
-      },
-      onDismiss: () => {
-        if (epoch === scope) update({ shown: false, review: undefined })
-      },
-      onApply: ref => {
-        if (epoch !== scope || !state.plan || !matches(state.plan, ref)) return
-        if (state.active || state.pending) {
-          void client?.show(ref).catch(error)
-          return
-        }
-        update({ review: 'submit' })
-      },
-      onError: e => {
-        if (epoch === scope) {
-          update({ shown: false })
-          error(e)
-          void client?.clear().catch(() => {})
-        }
-      },
-    })
+    const connection = await connectLaunchpadPreview(previewHost(ws,{image:desktop?.image,snapshot(){ensure(settings);return settings}},()=>epoch===scope,()=>state,()=>client,update,error))
     if (epoch !== scope) {
       await connection.dispose()
       throw new PlanError('cancelled')
@@ -351,18 +300,27 @@ export function createConversation() {
     const live = () =>
       epoch === scope && session === sessionId && canContinue(selection, state.selection)
     ensure(live() && !state.pending, 'conflict')
-    const plain = choice.kind === 'chat'
+    const plain = choice.kind === 'chat' && !selection.product
     const mode = plain ? 'paged' : await peekSetting('launchpadGridViewMode')
     ensure(mode, 'missing')
     const policy = plain
       ? { revision: 0, entries: [], hasLegacyRules: false, deleted: [], undoTopic: null }
       : await readPreferencePolicy()
     const keys: SettingKey[] =
-      plain || choice.kind === 'resources'
+      choice.kind === 'chat' || choice.kind === 'resources'
         ? []
-        : [...new Set([...settingsFor(choice), ...(selection.related ?? []), ...gridKeys])]
+        : [
+            ...new Set([
+              ...settingsFor(choice, selection.product),
+              ...(selection.related ?? []),
+              ...gridKeys,
+            ]),
+          ]
+    const backupRequired=!!selection.backup||wantsBackup(instruction)||!!(restore&&findRecord(await desktopJournal.read(),restore).backupRequired)
     const version = {
-      baseline: restore?.context.baseline ?? `${policy.revision}:${crypto.randomUUID()}`,
+      baseline:
+        restore?.context.baseline ??
+        `${policy.revision}:${backupRequired ? 'zip:' : ''}${crypto.randomUUID()}`,
       revision: 1,
     }
     const { inventory, projection } = await taskInventory(choice, mode, live)
@@ -398,25 +356,7 @@ export function createConversation() {
       version.baseline
     )
     const context = restore?.context ?? resolved.context
-    if (restore) {
-      ensure(
-        context.layoutMode === mode &&
-          context.sessionId === sessionId &&
-          context.callerId === callerId,
-        'conflict'
-      )
-      const now = resolved.context.scope
-      // Never restore a broader scope over newly protected or removed objects.
-      for (const id of context.scope.allowedIds) {
-        if (context.scope.protectedIds.includes(id)) continue
-        ensure(!now.protectedIds.includes(id), 'protected')
-      }
-      if (isLayout(choice)) {
-        const original = await desktopJournal.read().then(journal => findRecord(journal, restore))
-        const draft = original.preview ?? original.suspended
-        if (draft) ensure(equal(draft.original, inventory.layout), 'conflict')
-      }
-    }
+    if (restore) await validateRestore(restore, resolved.context, choice, inventory)
     const modules = [...assistantModules].flatMap(module => {
       const scope = module.scope(choice)
       return scope ? [{ module, scope }] : []
@@ -485,6 +425,7 @@ export function createConversation() {
       return bridge.measure(draft, ref)
     }
     const ws: Workspace = createWorkspace({
+      backupRequired,
       pipeline: setup?.read
         ? versionPipeline(setup.read, measure, !!selection.replaceDock, policy)
         : undefined,
@@ -547,6 +488,37 @@ export function createConversation() {
       restore?.state === 'cancelled' ? unwrap(await ws.plans.reopen(restore)) : (restore ?? null),
       true
     )
+    if (selection.product) {
+      const product = await prepareProduct({
+        kind: selection.product,
+        ws,
+        authority,
+        inventory,
+        policy,
+        settings: snapshot,
+        host,
+        signal,
+        valid,
+        verify,
+        english,
+        web: () => state.web?.task,
+        show,
+        showScene: async ref => {
+          ensure(valid(), 'cancelled')
+          await (client ?? (await connect(ws, scope))).show(ref)
+        },
+        clearPreview: async () => {
+          if(epoch===scope)await client?.clear()
+        },
+        notify: () => {
+          if (valid()) update({})
+        },
+      })
+      ensure(valid(), 'cancelled')
+      ws.setProduct(product)
+      disposers.push(product.dispose)
+      update({ product })
+    }
     if (
       !restore &&
       selection.web &&
@@ -558,31 +530,14 @@ export function createConversation() {
     ) {
       update({ webConsumed: true })
       const categories = local.categories
-      const { items, options } = webCandidates(inventory, context)
-      if (options.length && webSettings.config().mode !== 'off') {
-        const response = await ask(
-          {
-            taskId,
-            questionId: crypto.randomUUID(),
-            prompt: english
-              ? 'Verify public applications (not search approval)'
-              : '核实公开软件身份（不代表允许查询）',
-            candidateIds: options.map(o => o.id),
-            options,
-            multiple: true,
-            allowSkip: true,
-            allowText: false,
-          },
-          turn?.signal ?? signal,
-          true
-        )
-        for (const item of items)
-          if (options.some(o => o.id === item.objectId)) {
-            if (response.kind === 'select' && response.optionIds.includes(item.objectId))
-              item.visibility = 'public-app'
-            else item.skip = true
-          }
-      }
+      const items = await confirmWebCandidates(
+        inventory,
+        context,
+        english,
+        webSettings.config().mode !== 'off',
+        turn?.signal ?? signal,
+        ask
+      )
       await client?.clear()
       ensure(valid() && (await verify()), 'conflict')
       const task = await webHost.begin({
@@ -607,6 +562,13 @@ export function createConversation() {
           request: { context, signal, callId: crypto.randomUUID(), confirmation: null },
         },
       })
+    }
+    if (isLayout(choice)) {
+      const pref = await groupingDefault(policy).catch(() => null)
+      if (pref)
+        ws.setPreference(
+          `Grouping default: ${pref}. Explicit requests override defaults, never protection.`
+        )
     }
     return ws
   }
@@ -640,6 +602,7 @@ export function createConversation() {
     update({ active: true, error: undefined, noChange: false, progress: undefined })
     try {
       if (workspace) {
+        if (state.plan && wantsBackup(instruction)) {workspace.lockBackup();await pinBackup(state.plan)}
         await client?.clear()
         ensure(await verify(), 'conflict')
         update({ shown: false })
@@ -671,7 +634,7 @@ export function createConversation() {
           turn = undefined
           update({ active: false })
           if (!success || controller.signal.aborted) {
-            if (resources) {
+            if (resources || state.product) {
               release()
               return
             }
@@ -743,8 +706,9 @@ export function createConversation() {
       )
     )
       return update({ error: 'wallpaperExpired' })
+    if(direction==='submit'&&requiresBackup())await pinBackup(plan)
     const result = await approve({
-      resources: state.services?.ports(plan),
+      resources: state.product?.search ?? state.services?.ports(plan),
       plan,
       direction,
       separate: scopes,
@@ -788,6 +752,15 @@ export function createConversation() {
       return
     release()
     const latest = unwrap(await history.get(plan))
+    if (latest.diffs.some(d => d.kind === 'action' && d.capabilityId.startsWith('search.'))) {
+      ensure(
+        latest.diffs.every(d => d.kind === 'action' && d.capabilityId === 'search.save'),
+        'expired'
+      )
+      choose({ kind: 'chat' }, { product: 'search' })
+      await prepare(state.selection, session, latest.context.taskId, latest)
+      return
+    }
     if (!['preview', 'cancelled'].includes(latest.state)) {
       if (resourceAction(latest)) {
         const auth = scopeAuthority(
@@ -809,7 +782,10 @@ export function createConversation() {
     await prepare(state.selection, session, ctx.taskId, latest)
     await show()
   }
+  function requiresBackup(){return !!state.selection.backup||!!workspace?.requiresBackup()}
   return {
+    requiresBackup,
+    independentBlocked:()=>state.selection.suggest||requiresBackup(),
     subscribe(fn: () => void) {
       listeners.add(fn)
       return () => {
@@ -826,6 +802,7 @@ export function createConversation() {
       const choice = state.selection.choice
       if (
         choice.kind === 'chat' &&
+        !state.selection.product &&
         /整理|图标|分组|侧栏|文件夹|排版|这里|这些|\b(organize|icons?|sidebar|folders?)\b/i.test(
           text
         )
@@ -852,6 +829,11 @@ export function createConversation() {
             }
           : { kind, source: 'chat', layoutMode, containerId: null, selectedIds: [] }
       )
+    },
+    async localProduct(english: boolean) {
+      ensure(!state.active && !state.review && session && state.selection.product, 'conflict')
+      release()
+      await prepare(state.selection, session, crypto.randomUUID(), undefined, false, english)
     },
     async localResources() {
       release()
@@ -884,6 +866,14 @@ export function createConversation() {
     },
     steer(text: string, excludeIds: string[] = []) {
       memory.clear()
+      if (wantsBackup(text)) {
+        workspace?.lockBackup()
+        if(state.plan)void pinBackup(state.plan).catch(error)
+        const choice = state.selection.choice
+        choose(choice, { backup: true })
+        update({ error: 'confirmation-required' })
+        return false
+      }
       if (webForbidden(text) || excludeIds.length) closeWeb()
       return control?.steer(crypto.randomUUID(), text, excludeIds) ?? false
     },
@@ -893,7 +883,7 @@ export function createConversation() {
       if (state.plan?.state === 'preview' && workspace)
         update({ plan: unwrap(await workspace.plans.cancel(state.plan)) })
       await refresh()
-      if (resources) release()
+      if (resources || state.product) release()
       workspace = undefined
     },
     async remember(name: string, category: Category) {
@@ -901,7 +891,7 @@ export function createConversation() {
       ensure(panel?.task.live() && panel, 'cancelled')
       await client?.clear()
       update({ shown: false })
-      const guard = () => rememberGuard(panel, name, category, verify)
+      const guard = () => {ensure(!requiresBackup(),'confirmation-required');return rememberGuard(panel, name, category, verify)}
       await guard()
       unwrap(await webSettings.remember(name, category.name, panel.task.user, guard))
     },

@@ -12,6 +12,7 @@ mod update;
 pub(crate) use create::import_pasted_files;
 pub(in crate::icons) use create::{create_icon_entries_windows, create_icon_entry_windows};
 pub(in crate::icons) use delta::icon_delta;
+pub(crate) use delta::with_search_visibility;
 pub(crate) use drag_out::drag_out_icon;
 pub(in crate::icons) use import::import_dropped_paths_windows;
 pub(crate) use mutation::manual_snapshot;

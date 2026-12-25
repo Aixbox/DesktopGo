@@ -134,7 +134,9 @@ fn local_identity(hit: &everything::SearchHit) -> Option<String> {
         .ok()?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }.ok()?;
-    if info.dwFileAttributes & BLOCKED != 0 || (info.dwFileAttributes & 0x10 != 0) != hit.is_folder
+    if info.dwFileAttributes & BLOCKED != 0
+        || (info.dwFileAttributes & 0x10 != 0) != hit.is_folder
+        || (hit.is_file && info.nNumberOfLinks != 1)
     {
         return None;
     }
@@ -155,17 +157,72 @@ fn local_identity(_: &everything::SearchHit) -> Option<String> {
     None
 }
 
-fn read_local(query: SearchQuery) -> Result<LocalPage, String> {
+#[cfg(windows)]
+use crate::icons::with_search_visibility;
+use tauri::Manager;
+#[cfg(not(windows))]
+fn with_search_visibility<T>(
+    _: &tauri::AppHandle,
+    _: impl FnOnce(&dyn Fn(&str) -> bool) -> Result<T, String>,
+) -> Result<T, String> {
+    Err("unavailable".into())
+}
+
+fn read_local(app: &tauri::AppHandle, mut query: SearchQuery) -> Result<LocalPage, String> {
     use sha2::{Digest, Sha256};
-    let mut page = everything::search_local_page(query)?;
+    let (offset, limit) = (query.offset, query.limit);
+    if !(1..=200).contains(&limit) || offset > 100_000 {
+        return Err("unavailable".into());
+    }
+    // Offset and lookahead count only visible hits. Do not echo raw totals,
+    // timings or an index into the unfiltered results. Bound the scan.
+    query.offset = 0;
+    query.limit = 200;
+    let mut visible_count = 0;
     let mut identities = Vec::new();
-    page.items.retain(|hit| {
-        if let Some(id) = local_identity(hit) {
-            identities.push(id);
-            return true;
+    let mut items = Vec::new();
+    let mut page = loop {
+        let mut batch = everything::search_local_page(query.clone()).map_err(|_| "unavailable")?;
+        let count = batch.items.len() as u32;
+        with_search_visibility(app, |allowed| {
+            for hit in batch.items.drain(..) {
+                if !allowed(&hit.path) {
+                    continue;
+                }
+                if let Some(id) = local_identity(&hit) {
+                    visible_count += 1;
+                    if visible_count > offset + limit {
+                        break;
+                    }
+                    if visible_count > offset {
+                        items.push(hit);
+                        identities.push(id);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        if visible_count > offset + limit || !batch.has_more {
+            break batch;
         }
-        false
-    });
+        if count == 0 || query.offset + count > 100_000 {
+            return Err("unavailable".into());
+        }
+        query.offset += count;
+    };
+    page.items = items;
+    page.offset = offset;
+    page.limit = limit;
+    page.has_more = visible_count > offset + limit;
+    page.total_results = visible_count;
+    page.took_ms = 0;
+    with_search_visibility(app, |allowed| {
+        if page.items.iter().all(|h| allowed(&h.path)) {
+            Ok(())
+        } else {
+            Err("conflict".into())
+        }
+    })?;
     let mut hash = Sha256::new();
     hash.update(page.total_results.to_le_bytes());
     for (hit, id) in page.items.iter().zip(&identities) {
@@ -310,11 +367,15 @@ pub async fn search_local_page(
     for_approval: Option<bool>,
 ) -> Result<LocalPage, String> {
     trusted(&window)?;
-    let mut result = tauri::async_runtime::spawn_blocking(move || read_local(query))
+    let app = window.app_handle().clone();
+    let mut result = tauri::async_runtime::spawn_blocking(move || read_local(&app, query))
         .await
         .map_err(|_| "failed")??;
     if for_approval == Some(true) {
         visible(&window)?;
+        if result.page.items.is_empty() {
+            return Err("denied".into());
+        }
         result.challenge = Some(issue(&window, result.version.clone(), None)?);
     }
     Ok(result)
@@ -347,7 +408,7 @@ pub async fn open_local_result(
     tauri::async_runtime::spawn_blocking(move || {
         // Allow the host to revoke while IPC is outstanding. Atomically consume
         // only once, even if the query failed or two submissions raced.
-        let current = read_local(query);
+        let current = read_local(window.app_handle(), query);
         let ticket = consume(&mut *TICKETS.lock().map_err(|_| "failed")?, &owner, &nonce, index)?;
         let current = current?;
         let hit = current.page.items.get(index).ok_or("conflict")?;
@@ -356,11 +417,13 @@ pub async fn open_local_result(
         }
         visible(&window)?;
         if ticket.approved_index.is_some() {
-            if local_identity(hit).as_ref() != current.identities.get(index) {
-                return Err("conflict".into());
-            }
-            tauri_plugin_opener::open_path(&hit.path, None::<&str>).map_err(|_| "failed")?;
-            return Ok(None);
+            return with_search_visibility(window.app_handle(), |allowed| {
+                if !allowed(&hit.path) || local_identity(hit).as_ref() != current.identities.get(index) {
+                    return Err("conflict".into());
+                }
+                tauri_plugin_opener::open_path(&hit.path, None::<&str>).map_err(|_| "failed")?;
+                Ok(None)
+            });
         }
         let started = Instant::now();
         let target = if hit.is_folder { "文件夹 / Folder" } else { "文件或应用 / File or app" };
@@ -374,7 +437,12 @@ pub async fn open_local_result(
         if started.elapsed() >= Duration::from_secs(90) { return Err("expired".into()); }
         trusted(&window)?;
         if window_id(&window)? != owner { return Err("expired".into()); }
-        issue(&window, ticket.version, Some(index)).map(Some)
+        with_search_visibility(window.app_handle(), |allowed| {
+            if !allowed(&hit.path) || local_identity(hit).as_ref() != current.identities.get(index) {
+                return Err("conflict".into());
+            }
+            issue(&window, ticket.version, Some(index)).map(Some)
+        })
     }).await.map_err(|_| "failed")?
 }
 

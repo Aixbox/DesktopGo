@@ -21,7 +21,7 @@ import { widgetSchemas } from '../resources/widgets/index'
 import type { ResourcePorts } from './resources'
 import { callerId } from './scope'
 import { planImpacts } from './impacts'
-import { ensure, unwrap, type PlanRecord } from '../plans/journal'
+import { ensure, unwrap, desktopJournal, type PlanRecord } from '../plans/journal'
 
 export const selected = (plan: ChangePlan) =>
   plan.diffs.filter(d => plan.selectedDiffIds.includes(d.id))
@@ -82,6 +82,20 @@ export async function approve(input: {
       (!input.resources || plan.diffs.length !== 1 || context.mode !== 'collaborate'))
   )
     return refuse('confirmation-required')
+  let backedUp = false
+  if (direction === 'submit') {
+    const row = (await (storage ?? desktopJournal).read()).records.find(
+      r => r.plan.planId === plan.planId
+    )
+    if (row?.backupRequired && row.plan.state === 'preview') {
+      if (!equal(row.plan, plan) || !equal(current(), context) || signal.aborted)
+        return refuse('conflict')
+      const { requestBackup } = await import('../product/backup/gate')
+      backedUp = await requestBackup(plan, signal)
+      if (!backedUp || signal.aborted || !equal(current(), context))
+        return refuse('confirmation-required')
+    }
+  }
   const expiresAt = Date.now() + 60000
   const authority = scopeAuthority(current, expiresAt)
   const consumed = new Set<string>()
@@ -126,6 +140,18 @@ export async function approve(input: {
   let verified = false
   const host: PlanHost = {
     authority: bridge.authority,
+    consumeBackup(p, r) {
+      if (
+        !backedUp ||
+        r.callId !== callId ||
+        !equal(p, plan) ||
+        !equal(current(), context) ||
+        signal.aborted
+      )
+        return false
+      backedUp = false
+      return true
+    },
     beforeWrite,
     actions: input.resources?.actions,
     inspect: input.resources?.inspect,

@@ -2,6 +2,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type KeyboardEvent as ReactKeyboardEvent,
   type MutableRefObject,
@@ -11,6 +12,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Check, ChevronDown, Gauge, SendHorizontal, Sparkles, Square, X } from 'lucide-react'
 import { translate } from '@/lib/i18n'
 import { AiModelList } from './AiModelList'
+import { PreferenceEditor } from './preferences/PreferenceEditor'
 import { AiInspector, type InspectorProps } from './AiInspector'
 import {
   AI_EFFORT_LABELS,
@@ -28,6 +30,7 @@ import {
 } from './aiOrganizePanelModel'
 
 interface AiOrganizeComposerProps extends InspectorProps {
+  conversation: import('./conversation/controller').Conversation
   onResumeQueue: () => void
   phase: AiOrganizePhase
   sessionsLoaded: boolean
@@ -53,6 +56,7 @@ interface AiOrganizeComposerProps extends InspectorProps {
 const effortLabel = (effort: AiReasoningEffort) => translate(AI_EFFORT_LABELS[effort])
 
 export function AiOrganizeComposer({
+  conversation,
   phase,
   sessionsLoaded,
   composerRef,
@@ -79,6 +83,8 @@ export function AiOrganizeComposer({
   onSendPrompt,
   onStopRun,
 }: AiOrganizeComposerProps) {
+  const personalBlocked=useSyncExternalStore(conversation.subscribe,conversation.independentBlocked,conversation.independentBlocked)
+  const memoryBusy=personalBlocked||!sessionsLoaded||phase==='loading'||phase==='applying'
   const prefersReducedMotion = useReducedMotion()
   const hasComposerText = composerValue.trim().length > 0
   const canSend =
@@ -137,12 +143,12 @@ export function AiOrganizeComposer({
 
   const handleSelectModel = (model: string) => {
     setModelMenuOpen(false)
-    onUpdateAiConfig({ model })
+    if(!conversation.independentBlocked())onUpdateAiConfig({ model })
   }
 
   const handleSelectEffort = (effort: AiReasoningEffort) => {
     setEffortMenuOpen(false)
-    onUpdateAiConfig({ reasoningEffort: effort })
+    if(!conversation.independentBlocked())onUpdateAiConfig({ reasoningEffort: effort })
   }
 
   return (
@@ -195,7 +201,7 @@ export function AiOrganizeComposer({
                 ref={modelButtonRef}
                 type="button"
                 onClick={toggleModelMenu}
-                disabled={!canUseControls}
+                disabled={!canUseControls||personalBlocked}
                 aria-haspopup="dialog"
                 aria-expanded={modelMenuOpen}
                 title={translate('切换模型')}
@@ -238,7 +244,7 @@ export function AiOrganizeComposer({
                 ref={effortButtonRef}
                 type="button"
                 onClick={toggleEffortMenu}
-                disabled={!canUseControls}
+                disabled={!canUseControls||personalBlocked}
                 aria-haspopup="menu"
                 aria-expanded={effortMenuOpen}
                 title={translate('思考程度')}
@@ -301,12 +307,18 @@ export function AiOrganizeComposer({
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <AiInspector
+              structuredRules={
+                <PreferenceEditor
+                  key={session?.id}
+                  busy={memoryBusy}
+                />
+              }
               inspector={inspector}
               setInspector={setInspector}
               session={session}
               usage={usage}
               config={aiConfig}
-              busy={phase === 'loading' || phase === 'applying'}
+              busy={memoryBusy}
               onLocalCommand={onLocalCommand}
             />
             <button

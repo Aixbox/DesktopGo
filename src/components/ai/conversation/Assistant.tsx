@@ -9,6 +9,7 @@ import { isLayout, type Choice } from './scope'
 import { settingTargets } from '../settings/plan'
 import { textFor, statusZh } from './messages'
 import { assistantModules } from './extensions'
+import { Products } from '../product/Products'
 import { ResourceControls } from './ResourceControls'
 import { QuestionCard, PlanCard } from './Cards'
 
@@ -65,7 +66,6 @@ export function Assistant({
     ['图标管理', '查看所选图标的名称与用途', 'resources'],
     ['布局库', '比较布局版本，先不要应用', 'versions'],
     ['设置', '查看当前设置，先不要修改', 'settings'],
-    ['诊断与帮助', '解释当前网格设置和生效条件', 'settings'],
   ]
   function change(value: string) {
     if (value === 'resources' || value === 'versions') {
@@ -109,6 +109,7 @@ export function Assistant({
           ))}
         </fieldset>
       )}
+      <Products c={c} en={en} disabled={disabled} />
       <fieldset disabled={disabled} className="flex flex-wrap items-center gap-2">
         <select
           className="max-w-full rounded border border-border bg-background p-1"

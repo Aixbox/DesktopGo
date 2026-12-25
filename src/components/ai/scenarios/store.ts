@@ -23,29 +23,8 @@ import { layoutTargets, safeLabel, type LibrarySnapshot } from '../resources/lib
 import { publicValue, type SettingsSnapshot } from '../settings/query'
 import type { SearchSettings, SearchPreferenceKey } from '../../../lib/search/settings'
 
-export const appearanceKeys = [
-  'iconSize',
-  'iconCornerRadius',
-  'iconOpacity',
-  'titleLineCount',
-  'themeMode',
-  'themeAccentColor',
-  'folderMaterial',
-  'selectedForegroundTone',
-  'autoExtractThemeColor',
-  'launchpadBackgroundImage',
-  'launchpadBackgroundSource',
-  'launchpadBackgroundOverlay',
-  'launchpadBackgroundBlur',
-  'launchpadLabelTone',
-] as const
-export const windowKeys = ['windowMode', 'windowPersistent', 'desktopTileEnabled'] as const
-export const layoutKeys = ['dockEnabled', 'drawerModeEnabled'] as const
-export const scenarioKeys = [
-  ...appearanceKeys,
-  ...windowKeys,
-  ...layoutKeys,
-] as const satisfies readonly SettingKey[]
+import { scenarioKeys } from './fields'
+export * from './fields'
 export type ScenarioKey = (typeof scenarioKeys)[number]
 export type Rules = Partial<Record<PreferenceTopic, Exclude<PreferenceChoice, 'protect'> | null>>
 export type ScenarioSelection = {
@@ -220,7 +199,8 @@ export function saveScenario(
   expected: number,
   name: string,
   input: string | { selection: ScenarioSelection; snapshot: ScenarioSnapshot },
-  current: (targets: string[], scene: Scenario) => boolean
+  current: (targets: string[], scene: Scenario) => boolean,
+  beforeSave?: (scene: Scenario, copy: boolean)=>Promise<void>
 ) {
   return guarded(async () => {
     ensure(context.mode !== 'suggest' && context.source === 'scene', 'denied')
@@ -247,6 +227,7 @@ export function saveScenario(
     const targets = ['scenes', ...scenarioTargets(scene).slice(1), ...(source ? [source.id] : [])]
     unwrap(checkScope(context.scope, copy ? 'scene.copy' : 'scene.save', targets))
     ensure(current(targets, scene), 'denied')
+    if(beforeSave){await beforeSave(scene,copy);ensure(current(targets, scene),'denied')}
     await store.write(
       { ...state, revision: expected + 1, scenarios: [...state.scenarios, scene] },
       expected
