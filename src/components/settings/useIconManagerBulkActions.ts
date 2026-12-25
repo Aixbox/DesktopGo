@@ -1,9 +1,13 @@
 import { hiddenIcons } from '@/lib/hiddenIcons'
+import { checkLibrary, type ManagerApproval } from './iconManagerApproval'
 import { translate } from '@/lib/i18n'
 import { useToast } from '@/components/ui/toast'
 import type { IconManagerItem, IconMutationTarget } from '@/types'
 
 interface UseIconManagerBulkActionsOptions {
+  approval: ManagerApproval
+  allIcons: IconManagerItem[]
+  libraryVersion: string | null
   access?: string
   filteredIcons: IconManagerItem[]
   selectedIconIdSet: Set<string>
@@ -15,6 +19,9 @@ interface UseIconManagerBulkActionsOptions {
 
 /** 图标库批量隐藏/显示/删除：目标取自当前筛选下勾选的项，隐藏/显示支持整体撤销。 */
 export function useIconManagerBulkActions({
+  approval,
+  allIcons,
+  libraryVersion,
   access,
   filteredIcons,
   selectedIconIdSet,
@@ -59,14 +66,20 @@ export function useIconManagerBulkActions({
     if (targets.length === 0) return
 
     if (type === 'delete') {
-      const confirmed = window.confirm(
-        translate('确定将选中的 {count} 项移出图标库吗？不会删除原始程序、文件或文件夹。', {
-          count: targets.length,
-        })
-      )
-      if (!confirmed) return
+      return approval.run({
+        access,
+        message: translate(
+          '确定将选中的 {count} 项移出图标库吗？不会删除原始程序、文件或文件夹。',
+          { count: targets.length }
+        ),
+        read: () => checkLibrary(access, allIcons, libraryVersion),
+        commit: () => perform(type, targets),
+      })
     }
+    return perform(type, targets)
+  }
 
+  const perform = async (type: 'hide' | 'unhide' | 'delete', targets: IconMutationTarget[]) => {
     setMutating(true)
     try {
       const affected = await hiddenIcons.mutate(type, targets, access)
@@ -93,7 +106,7 @@ export function useIconManagerBulkActions({
         }
       )
     } catch (e) {
-      console.error('Failed to bulk update icon library items:', e)
+      if (!access) console.error('Failed to bulk update icon library items:', e)
       toast.error(translate('操作失败，请稍后重试。'), {
         key: 'icon-library-action',
         title: translate('图标库'),

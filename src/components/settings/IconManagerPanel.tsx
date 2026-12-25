@@ -10,10 +10,14 @@ import { filterIconManagerItems, getPathLeaf, type IconVisibilityFilter } from '
 import { cn } from '@/lib/utils'
 import { translate, useI18n } from '@/lib/i18n'
 import { getSetting, setSetting } from '@/lib/settingsStore'
+import { LAUNCHPAD_LAYOUT_RESET_EVENT } from '@/components/icon-grid/services/layoutStore'
 import {
-  LAUNCHPAD_LAYOUT_RESET_EVENT,
-  resetLaunchpadLayout,
-} from '@/components/icon-grid/services/layoutStore'
+  checkLibrary,
+  loadManagerView,
+  readResetBaseline,
+  resetApprovedLayouts,
+  useManagerApproval,
+} from './iconManagerApproval'
 import { useOpenAiWindow } from '@/components/ai/useOpenAiWindow'
 import { AddIconDialog } from '@/components/icons/AddIconDialog'
 import { InvalidIconScanDialog } from '@/components/settings/InvalidIconScanDialog'
@@ -117,6 +121,7 @@ function IconManagerList({
   const [listError, setListError] = useState<string | null>(null)
   const [layoutResetting, setLayoutResetting] = useState(false)
   const [allIcons, setAllIcons] = useState<IconManagerItem[]>([])
+  const [libraryVersion, setLibraryVersion] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<IconManagerViewMode>('list')
   const [searchInput, setSearchInput] = useState('')
   const [searchKeyword, setSearchKeyword] = useState('')
@@ -134,11 +139,17 @@ function IconManagerList({
     setListLoading(true)
     setListError(null)
     try {
-      const icons = await hiddenIcons.list(access)
-      if (request === requestVersion.current) setAllIcons(icons)
+      const { icons, version } = await loadManagerView(access)
+      if (request === requestVersion.current && hiddenIcons.snapshot().access === access) {
+        setAllIcons(icons)
+        setLibraryVersion(version)
+      }
     } catch (e) {
       if (request !== requestVersion.current || hiddenIcons.snapshot().access !== access) return
-      if (access) hiddenIcons.lock()
+      if (access) {
+        hiddenIcons.lock()
+        return
+      }
       setAllIcons([])
       setListError(String(e))
       toast.error(translate('加载图标库失败：{error}', { error: String(e) }), {
@@ -262,17 +273,40 @@ function IconManagerList({
     filteredIcons.length > 0 && filteredSelectedCount === filteredIcons.length
   const someFilteredSelected = filteredSelectedCount > 0 && !allFilteredSelected
 
-  // 批量删除是否作用于全部勾选项的源文件：全局开启，或勾选项全部为新建创建。
-  const bulkSelectedIcons = filteredIcons.filter(icon => selectedIconIdSet.has(icon.id))
-  const bulkDeletesSource =
-    deleteSourceFile ||
-    (deleteNewFileSource &&
-      bulkSelectedIcons.length > 0 &&
-      bulkSelectedIcons.every(icon => icon.origin === 'new'))
-
   const controlsDisabled = mutating || listLoading || layoutResetting
+  const approval = useManagerApproval(
+    useMemo(
+      () => ({
+        access,
+        filteredIcons,
+        selectedIconIdSet,
+        searchInput,
+        controlsDisabled,
+        pendingMutation,
+        editing,
+        addIconDialogOpen,
+        quickImportOpen,
+        libraryVersion,
+      }),
+      [
+        access,
+        filteredIcons,
+        selectedIconIdSet,
+        searchInput,
+        controlsDisabled,
+        pendingMutation,
+        editing,
+        addIconDialogOpen,
+        quickImportOpen,
+        libraryVersion,
+      ]
+    )
+  )
 
   const { handleBulkMutation } = useIconManagerBulkActions({
+    approval,
+    allIcons,
+    libraryVersion,
     access,
     filteredIcons,
     selectedIconIdSet,
@@ -283,12 +317,14 @@ function IconManagerList({
   })
 
   const handleToggleIconSelected = (id: string) => {
+    approval.invalidate()
     setSelectedIconIds(current =>
       current.includes(id) ? current.filter(item => item !== id) : [...current, id]
     )
   }
 
   const handleToggleSelectAll = () => {
+    approval.invalidate()
     setSelectedIconIds(current => {
       const currentSet = new Set(current)
       if (allFilteredSelected) {
@@ -344,7 +380,14 @@ function IconManagerList({
       const targets: IconMutationTarget[] = [{ id: mutation.icon.id }]
       const actionLabel =
         mutation.type === 'unhide' ? '显示' : mutation.type === 'delete' ? '删除' : '隐藏'
-      const affected = await hiddenIcons.mutate(mutation.type, targets, access)
+      const affected = await hiddenIcons.mutate(
+        mutation.type,
+        targets,
+        access,
+        mutation.type === 'delete' && iconDeletesSource(mutation.icon)
+          ? 'confirmed-single'
+          : undefined
+      )
       if (affected === null) return
       const visibilityMutation =
         mutation.type === 'delete' ? null : { type: mutation.type, id: mutation.icon.id }
@@ -380,28 +423,34 @@ function IconManagerList({
   }
 
   const handleResetLaunchpadIcons = async () => {
-    if (layoutResetting) return
-    const confirmed = window.confirm(
-      translate('确定要重置图标布局吗？这会清空当前宫格排序、文件夹和 Dock 排布。')
-    )
-    if (!confirmed) return
-
-    setLayoutResetting(true)
-    try {
-      await resetLaunchpadLayout()
-      await notifyMainWindow()
-      toast.success(translate('图标布局已重置。'), {
-        key: 'icon-library-layout',
-        title: translate('图标库'),
-      })
-    } catch (e) {
-      toast.error(translate('重置图标布局失败：{error}', { error: String(e) }), {
-        key: 'icon-library-layout',
-        title: translate('图标库'),
-      })
-    } finally {
-      setLayoutResetting(false)
-    }
+    if (controlsDisabled) return
+    await approval.run({
+      access,
+      message: translate('确定要重置图标布局吗？这会清空当前宫格排序、文件夹和 Dock 排布。'),
+      read: async () => {
+        const layouts = await readResetBaseline()
+        if (access && !(await checkLibrary(access, allIcons, libraryVersion))) return null
+        return layouts
+      },
+      commit: async baseline => {
+        setLayoutResetting(true)
+        try {
+          await resetApprovedLayouts(baseline)
+          await notifyMainWindow()
+          toast.success(translate('图标布局已重置。'), {
+            key: 'icon-library-layout',
+            title: translate('图标库'),
+          })
+        } catch (e) {
+          toast.error(translate('重置图标布局失败：{error}', { error: String(e) }), {
+            key: 'icon-library-layout',
+            title: translate('图标库'),
+          })
+        } finally {
+          setLayoutResetting(false)
+        }
+      },
+    })
   }
 
   // 该图标删除时是否会连同源文件：全局开关开启，或（仅新建开关开启且图标为新建创建）。
@@ -476,7 +525,10 @@ function IconManagerList({
             <div className="flex min-w-0 flex-[1_1_24rem] flex-wrap items-center gap-2">
               <Input
                 value={searchInput}
-                onChange={e => setSearchInput(e.target.value)}
+                onChange={e => {
+                  approval.invalidate()
+                  setSearchInput(e.target.value)
+                }}
                 placeholder={translate('搜索图标名称或路径')}
                 className="min-w-0 flex-[1_1_15rem]"
               />
@@ -614,9 +666,7 @@ function IconManagerList({
                     disabled={controlsDisabled}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    {bulkDeletesSource
-                      ? translate('删除所选（同时删除源文件）')
-                      : translate('删除所选（{count}）', { count: filteredSelectedCount })}
+                    {translate('删除所选（{count}）', { count: filteredSelectedCount })}
                   </Button>
                 </div>
               </motion.div>

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { checkInvalidScan, publicLibraryVersion, useManagerApproval } from './iconManagerApproval'
 import { invoke } from '@tauri-apps/api/core'
 import { AlertTriangle, CheckCircle2, EyeOff, RefreshCw, SearchX, Trash2, X } from 'lucide-react'
 import { hiddenIcons } from '@/lib/hiddenIcons'
@@ -35,6 +36,33 @@ export function InvalidIconScanDialog({
   const [open, setOpen] = useState(false)
   const [scan, setResults] = useState<InvalidIconEntry[]>([])
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const [version, setVersion] = useState<string | null>(null)
+  const approval = useManagerApproval(
+    useMemo(
+      () => ({
+        icons,
+        disabled,
+        scanning,
+        deleting,
+        changingVisibility,
+        open,
+        scan,
+        selectedKeys,
+        version,
+      }),
+      [icons, disabled, scanning, deleting, changingVisibility, open, scan, selectedKeys, version]
+    )
+  )
+  const close = () => {
+    approval.invalidate()
+    setOpen(false)
+  }
+  const refreshScan = async () => {
+    const result = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
+    setVersion(await publicLibraryVersion().catch(() => null))
+    setResults(result)
+    return result
+  }
   const iconsById = useMemo(() => new Map(icons.map(icon => [icon.id, icon])), [icons])
   const results = scan.filter(item => !item.hidden && iconsById.has(item.id))
   const invalidIconKey = (icon: InvalidIconEntry) => icon.id
@@ -44,11 +72,11 @@ export function InvalidIconScanDialog({
   const selectedIcons = results.filter(icon => selectedKeySet.has(invalidIconKey(icon)))
 
   const handleScan = async () => {
-    if (scanning || deleting || changingVisibility) return
+    if (disabled || scanning || deleting || changingVisibility) return
+    approval.invalidate()
     setScanning(true)
     try {
-      const scanResults = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
-      setResults(scanResults)
+      const scanResults = await refreshScan()
       setSelectedKeys(scanResults.map(invalidIconKey))
       setOpen(true)
     } catch (e) {
@@ -61,7 +89,13 @@ export function InvalidIconScanDialog({
     }
   }
 
+  const toggleAll = () => {
+    if (deleting || changingVisibility) return
+    approval.invalidate()
+    setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
+  }
   const handleToggle = (key: string) => {
+    approval.invalidate()
     setSelectedKeys(current =>
       current.includes(key) ? current.filter(item => item !== key) : [...current, key]
     )
@@ -71,42 +105,43 @@ export function InvalidIconScanDialog({
     const targets: IconMutationTarget[] = results
       .filter(icon => selectedKeySet.has(invalidIconKey(icon)))
       .map(icon => ({ id: icon.id }))
-    if (targets.length === 0 || deleting || changingVisibility) return
-
-    const confirmed = window.confirm(
-      translate('确定将选中的 {count} 个失效图标移出图标库吗？不会删除原始文件。', {
+    if (!open || disabled || scanning || targets.length === 0 || deleting || changingVisibility)
+      return
+    await approval.run({
+      message: translate('确定将选中的 {count} 个失效图标移出图标库吗？不会删除原始文件。', {
         count: targets.length,
-      })
-    )
-    if (!confirmed) return
-
-    setDeleting(true)
-    try {
-      const affected = await invoke<number>('delete_icons', {
-        targets,
-        preserveSourceFiles: true,
-      })
-      toast.success(translate('已移出 {count} 个失效图标。', { count: affected }), {
-        key: 'icon-library-invalid-delete',
-        title: translate('图标库'),
-      })
-      const remaining = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
-      setResults(remaining)
-      setSelectedKeys([])
-      await onRemoved()
-    } catch (e) {
-      toast.error(translate('删除失效图标失败：{error}', { error: String(e) }), {
-        key: 'icon-library-invalid-delete',
-        title: translate('图标库'),
-      })
-    } finally {
-      setDeleting(false)
-    }
+      }),
+      read: () => checkInvalidScan(scan, version),
+      commit: async () => {
+        setDeleting(true)
+        try {
+          const affected = await invoke<number>('delete_icons', {
+            targets,
+            preserveSourceFiles: true,
+          })
+          toast.success(translate('已移出 {count} 个失效图标。', { count: affected }), {
+            key: 'icon-library-invalid-delete',
+            title: translate('图标库'),
+          })
+          await refreshScan()
+          setSelectedKeys([])
+          await onRemoved()
+        } catch (e) {
+          toast.error(translate('删除失效图标失败：{error}', { error: String(e) }), {
+            key: 'icon-library-invalid-delete',
+            title: translate('图标库'),
+          })
+        } finally {
+          setDeleting(false)
+        }
+      },
+    })
   }
 
   const handleToggleVisibility = async () => {
     const targets: IconMutationTarget[] = selectedIcons.map(icon => ({ id: icon.id }))
-    if (targets.length === 0 || deleting || changingVisibility) return
+    if (disabled || scanning || targets.length === 0 || deleting || changingVisibility) return
+    approval.invalidate()
     setChangingVisibility(true)
     try {
       const affected = await hiddenIcons.hide(targets)
@@ -117,8 +152,7 @@ export function InvalidIconScanDialog({
         }),
         { key: 'icon-library-invalid-visibility', title: translate('图标库') }
       )
-      const remaining = await invoke<InvalidIconEntry[]>('scan_invalid_icons')
-      setResults(remaining)
+      const remaining = await refreshScan()
       setSelectedKeys(selectedKeys.filter(key => remaining.some(icon => icon.id === key)))
       await onRemoved()
     } catch (error) {
@@ -169,7 +203,7 @@ export function InvalidIconScanDialog({
                 variant="ghost"
                 size="icon"
                 aria-label={translate('关闭')}
-                onClick={() => setOpen(false)}
+                onClick={close}
                 disabled={deleting || changingVisibility}
                 className="shrink-0"
               >
@@ -196,18 +230,11 @@ export function InvalidIconScanDialog({
                     <Checkbox
                       checked={allSelected}
                       indeterminate={selectedCount > 0 && !allSelected}
-                      onToggle={() =>
-                        setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
-                      }
+                      onToggle={toggleAll}
                       disabled={deleting}
                       ariaLabel={translate('全选')}
                     />
-                    <span
-                      className="cursor-pointer select-none text-sm"
-                      onClick={() =>
-                        !deleting && setSelectedKeys(allSelected ? [] : results.map(invalidIconKey))
-                      }
-                    >
+                    <span className="cursor-pointer select-none text-sm" onClick={toggleAll}>
                       {translate('全选')}
                     </span>
                   </div>
@@ -240,7 +267,7 @@ export function InvalidIconScanDialog({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setOpen(false)}
+                onClick={close}
                 disabled={deleting || changingVisibility}
                 className="min-w-0 flex-1 sm:flex-none"
               >
