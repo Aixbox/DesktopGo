@@ -1,5 +1,4 @@
 import type { LocalUsageReport } from '../../../lib/aiUsage'
-import type { UsageTotals } from '../../ai/contracts'
 import { card, type Label, type Text } from './messages'
 
 import { dimensions, displayKey } from './format'
@@ -10,29 +9,25 @@ const states = {
   running: '运行中',
 } as const
 
-function Metrics({
-  data,
-  missing,
-  t,
-}: {
-  data: UsageTotals
-  missing?: LocalUsageReport['missing']
-  t: Text
-}) {
-  const tokens = (value: number, absent: number | undefined) => {
-    if (absent === data.requests && data.requests && !value) return t('未知')
-    if (absent || (absent === undefined && data.incomplete)) return value ? `${value}*` : t('未知')
-    return value
-  }
+type Slice = Pick<LocalUsageReport, 'totals' | 'coverage'>
+function tokens(slice: Slice, key: keyof Slice['coverage'], t: Text) {
+  const status = slice.coverage[key]
+  if (status === 'unknown') return t('未知')
+  const value = slice.totals[key]
+  return status === 'partial' ? `${value}*` : value
+}
+
+function Metrics({ slice, t }: { slice: Slice; t: Text }) {
+  const data = slice.totals
   const rows: [Label, string | number][] = [
     ['活跃会话', data.sessions],
     ['任务', data.tasks],
     ['模型请求', data.requests],
-    ['总 Token', tokens(data.totalTokens, undefined)],
-    ['输入', tokens(data.inputTokens, missing?.inputTokens)],
-    ['输出', tokens(data.outputTokens, missing?.outputTokens)],
-    ['模型缓存读取', tokens(data.cachedTokens, missing?.cachedTokens)],
-    ['模型缓存写入', tokens(data.cacheWriteTokens, missing?.cacheWriteTokens)],
+    ['总 Token', tokens(slice, 'totalTokens', t)],
+    ['输入', tokens(slice, 'inputTokens', t)],
+    ['输出', tokens(slice, 'outputTokens', t)],
+    ['模型缓存读取', tokens(slice, 'cachedTokens', t)],
+    ['模型缓存写入', tokens(slice, 'cacheWriteTokens', t)],
     ['联网查询', data.searches],
     ['检索失败', data.searchFailures],
     ['检索缓存命中', data.searchCacheHits],
@@ -76,8 +71,8 @@ function Metrics({
   )
 }
 
-function summary(data: UsageTotals, t: Text) {
-  return `${t('模型请求')} ${data.requests} · ${data.incomplete && !data.totalTokens ? t('未知') : data.totalTokens} Token${data.incomplete ? '*' : ''} · ${t('联网查询')} ${data.searches}`
+function summary(slice: Slice, t: Text) {
+  return `${t('模型请求')} ${slice.totals.requests} · ${tokens(slice, 'totalTokens', t)} Token · ${t('联网查询')} ${slice.totals.searches}`
 }
 
 export function Report({ report, t }: { report: LocalUsageReport | null; t: Text }) {
@@ -95,7 +90,7 @@ export function Report({ report, t }: { report: LocalUsageReport | null; t: Text
       ) : (
         <>
           <div className={card}>
-            <Metrics data={report.totals} missing={report.missing} t={t} />
+            <Metrics slice={report} t={t} />
           </div>
           {Object.entries({ day: '按日趋势', ...dimensions } as const).map(([by, label]) => {
             const groups = report.groups.filter(g => g.by === by)
@@ -103,12 +98,12 @@ export function Report({ report, t }: { report: LocalUsageReport | null; t: Text
             return (
               <section key={by} className={card}>
                 <h3 className="font-semibold">{t(label)}</h3>
-                {groups.map(({ key, totals }) => (
-                  <details key={key ?? ''}>
+                {groups.map(group => (
+                  <details key={group.key ?? ''}>
                     <summary className="cursor-pointer break-all">
-                      {displayKey(by, key, t)} · {summary(totals, t)}
+                      {displayKey(by, group.key, t)} · {summary(group, t)}
                     </summary>
-                    <Metrics data={totals} t={t} />
+                    <Metrics slice={group} t={t} />
                   </details>
                 ))}
               </section>
@@ -120,13 +115,13 @@ export function Report({ report, t }: { report: LocalUsageReport | null; t: Text
               <details key={d.taskId}>
                 <summary className="cursor-pointer break-words">
                   {time(d.startedAt)} · {displayKey('taskType', d.taskType, t)} ·{' '}
-                  {t(states[d.status])} · {summary(d.totals, t)}
+                  {t(states[d.status])} · {summary(d, t)}
                 </summary>
                 <p>
                   {t('会话')} {displayKey('session', d.sessionRef, t)} · {t('耗时')}{' '}
                   {d.startedAt ? `${d.durationMs} ms` : t('未知')}
                 </p>
-                <Metrics data={d.totals} missing={d.missing} t={t} />
+                <Metrics slice={d} t={t} />
               </details>
             ))}
           </section>

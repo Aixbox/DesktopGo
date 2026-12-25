@@ -112,6 +112,10 @@ function summarize(rows: Row[], prices: readonly UsagePrice[]) {
   const tools = new Map<string, number>()
   const tasks = new Set<string>()
   const missing = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0 }
+  // Coverage is about supplied fields, not their numeric values or pricing completeness.
+  // Legacy rollups may contain a known total but no request count or breakdown.
+  const absent = { ...missing, totalTokens: 0 }
+  let samples = 0
   const totals: UsageTotals = {
     sessions: new Set(rows.map(r => r.sessionRef)).size,
     tasks: 0,
@@ -134,10 +138,18 @@ function summarize(rows: Row[], prices: readonly UsagePrice[]) {
       case 'history': {
         const n = row.kind === 'model' ? 1 : row.requests
         totals.requests += n
+        samples++
+        if (row.kind === 'model') {
+          if (row.reported.inputTokens === undefined) absent.totalTokens++
+          if (row.reported.outputTokens === undefined) absent.totalTokens++
+        }
         if (row.kind === 'history' || !complete(row.reported)) totals.incomplete += n
         for (const k of fields) {
           totals[k] += row.reported[k] ?? 0
-          if (row.reported[k] === undefined) missing[k] += n
+          if (row.reported[k] === undefined) {
+            missing[k] += n
+            absent[k]++
+          }
         }
         totals.totalTokens +=
           row.kind === 'history'
@@ -161,7 +173,17 @@ function summarize(rows: Row[], prices: readonly UsagePrice[]) {
   totals.tasks = tasks.size
   totals.tools = Object.fromEntries(tools)
   costs.sort((a, b) => a.kind.localeCompare(b.kind))
-  return { totals, missing }
+  function status(count: number, expected = samples): 'known' | 'unknown' | 'partial' {
+    return !count ? 'known' : count === expected ? 'unknown' : 'partial'
+  }
+  const coverage = {
+    totalTokens: status(absent.totalTokens, samples * 2),
+    inputTokens: status(absent.inputTokens),
+    outputTokens: status(absent.outputTokens),
+    cachedTokens: status(absent.cachedTokens),
+    cacheWriteTokens: status(absent.cacheWriteTokens),
+  }
+  return { totals, missing, coverage }
 }
 
 function partition<T>(rows: Row[], key: (row: Row) => T) {
@@ -224,12 +246,13 @@ export function usageReport(
       (!filter.provider || filter.provider === provider(row)) &&
       (!filter.model || filter.model === model(row))
   )
-  const groups: UsageReport['groups'][number][] = []
+  const groups: (Pick<UsageReport['groups'][number], 'by' | 'key'> &
+    ReturnType<typeof summarize>)[] = []
   function group(by: UsageReport['groups'][number]['by'], keyFor: (row: Row) => string | null) {
     const source =
       by === 'provider' || by === 'model' ? selected.filter(r => r.kind !== 'task') : selected
     for (const [key, rows] of partition(source, keyFor))
-      groups.push({ by, key, totals: summarize(rows, prices).totals })
+      groups.push({ by, key, ...summarize(rows, prices) })
   }
   group('day', r => (r.startedAt ? day(r.startedAt) : null))
   groups.sort((a, b) => (a.key ?? '').localeCompare(b.key ?? ''))

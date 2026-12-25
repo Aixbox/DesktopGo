@@ -516,6 +516,43 @@ test('monthly reminders are optional, persist locally and only notify', async t 
   ui.dispose()
 })
 
+test('known zero, partially known zero and missing are consistent in each group, detail and total', async t => {
+  local(t)
+  await access.ready()
+  const zero = {
+    ...F4.events[1],
+    reported: { inputTokens: 0, outputTokens: 0, cachedTokens: 0 },
+    missing: ['cacheWriteTokens'],
+  }
+  assert.ok((await usagePort.record(zero)).ok)
+  const first = (await access.load({})).value
+  for (const item of [first, ...first.groups, ...first.details]) {
+    assert.equal(item.missing.cacheWriteTokens, 1)
+    assert.equal(item.coverage.cacheWriteTokens, 'unknown')
+    assert.equal(item.coverage.totalTokens, 'known')
+    assert.equal(item.coverage.cachedTokens, 'known')
+  }
+  const html = markup(first, en)
+  const count = 1 + first.groups.length + first.details.length
+  const values = (text, label) =>
+    [...text.matchAll(new RegExp(`>${label}</dt><dd[^>]*>([^<]*)</dd>`, 'g'))].map(m => m[1])
+  for (const label of ['Total tokens', 'Input', 'Output', 'Model cache read'])
+    assert.deepEqual(values(html, label), Array(count).fill('0'))
+  assert.deepEqual(values(html, 'Model cache write'), Array(count).fill('Unknown'))
+  assert.equal(html.split(' · 0 Token · ').length - 1, count - 1)
+  const blank = {
+    ...F4.extra[1],
+    sessionRef: zero.sessionRef,
+    model: zero.model,
+    taskId: zero.taskId,
+  }
+  assert.ok((await usagePort.record(blank)).ok)
+  const partial = markup((await access.load({})).value, en)
+  assert.deepEqual(values(partial, 'Input'), Array(count).fill('0*'))
+  assert.deepEqual(values(partial, 'Total tokens'), Array(count).fill('0*'))
+  assert.deepEqual(values(partial, 'Model cache write'), Array(count).fill('Unknown'))
+})
+
 test('AI-01: cold and warm settings entry revalidate scope, never forward values', async () => {
   const received = []
   let close
