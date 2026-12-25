@@ -79,16 +79,21 @@ pub fn get_icon_manager_items(
     icon_size: i32,
     scale: f64,
     hidden: bool,
+    audit_ids: Option<Vec<String>>,
 ) -> Result<Vec<IconManagerItem>, String> {
     #[cfg(windows)]
     return catalog_windows::operations::get_all_icon_manager_items_windows(
         &app_handle,
         catalog_windows::preview::display_size(icon_size, scale),
         hidden,
+        audit_ids,
     );
     #[cfg(not(windows))]
     {
         let _ = (app_handle, icon_size, scale, hidden);
+        if audit_ids.is_some() {
+            return Err("Icon audit unavailable".into());
+        }
         Ok(Vec::new())
     }
 }
@@ -129,14 +134,17 @@ pub fn delete_icons(
     }
 }
 
-pub fn scan_invalid_icons(app_handle: tauri::AppHandle) -> Result<Vec<InvalidIconEntry>, String> {
+pub fn scan_invalid_icons(
+    app_handle: tauri::AppHandle,
+    audit_ids: Option<Vec<String>>,
+) -> Result<Vec<InvalidIconEntry>, String> {
     #[cfg(windows)]
     {
-        catalog_windows::operations::scan_invalid_icons_windows(&app_handle)
+        catalog_windows::operations::scan_invalid_icons_windows(&app_handle, audit_ids)
     }
     #[cfg(not(windows))]
     {
-        let _ = app_handle;
+        let _ = (app_handle, audit_ids);
         Err("Not supported on this platform".to_string())
     }
 }

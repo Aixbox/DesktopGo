@@ -116,7 +116,42 @@ pub(in crate::icons) fn get_all_icon_manager_items_windows(
     app_handle: &tauri::AppHandle,
     side: u32,
     hidden: bool,
+    audit_ids: Option<Vec<String>>,
 ) -> Result<Vec<IconManagerItem>, String> {
+    if let Some(ids) = audit_ids {
+        if hidden {
+            return Err("Icon audit is visible-only".into());
+        }
+        use crate::storage_profile::{scoped_dir, Profile};
+        use tauri::Manager;
+        let entry_dir =
+            scoped_dir(&app_handle.state::<Profile>().local_root).join("icon-library-entries");
+        // Deliberately omit thumbnails, shell resolution and private display text.
+        return Ok(super::super::storage::audit_items(app_handle, ids)?
+            .into_iter()
+            .map(|item| IconManagerItem {
+                is_direct_shortcut: super::super::shell_entry::is_direct_shortcut(
+                    &item, &entry_dir,
+                ),
+                id: item.id,
+                path: item.path,
+                target_path: item.target_path,
+                item_type: item.item_type,
+                launch_arguments: item.launch_arguments,
+                working_directory: item.working_directory,
+                origin: item.origin,
+                hidden: false,
+                name: String::new(),
+                shell_path: String::new(),
+                custom_icon_path: String::new(),
+                icon_base64: String::new(),
+                icon_source: String::new(),
+                icon_color: String::new(),
+                icon_text: String::new(),
+                icon_text_color: String::new(),
+            })
+            .collect());
+    }
     let _library = lock_icon_library()?;
     Ok(snapshot_to_ordered_icon_manager_items(
         &snapshot_base_dir(app_handle)?,
