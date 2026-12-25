@@ -12,6 +12,7 @@ import {
 import { prepareOrganizedLayout } from './aiOrganizeLayout'
 import { adoptLayout, executeLayout, message } from './plans/legacy'
 import { equal } from './plans/layout'
+import { confirmed, confirmationLifetime } from './plans/confirmation'
 import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { PersistedLayout } from '../icon-grid/model'
 import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
@@ -74,6 +75,9 @@ interface Environment {
   defaultScrollGroupName: (index: number) => string
 }
 
+// Compared locally or folded into the opaque version, never sent as raw paths.
+const objectIdentity = (icon: DesktopIcon) => [icon.id, icon.path, icon.target_path, icon.item_type]
+
 async function readState(environment: Environment) {
   const { launchpadGridViewMode: scope, customNames, icons, dockEnabled } = environment.current()
   const layout = await readLayoutStrict(scope)
@@ -91,6 +95,8 @@ async function readState(environment: Environment) {
   const data = new TextEncoder().encode(
     JSON.stringify([
       scope,
+      dockEnabled,
+      icons.map(objectIdentity),
       layout?.revision,
       layout?.geometryKey,
       layout?.columns,
@@ -203,7 +209,20 @@ function buildPreview(
   return { scope: prepared.scope, layout, icons, version: state.snapshot.version, websites }
 }
 
+// The existing bridge routes chat commits to main. Reserve an in-flight
+// preview only in memory: this must never hold a journal lock across a dialog.
+const committing = new Set<string>()
 async function commitPreview(state: State, id: string) {
+  if (committing.has(id)) throw new Error(message('已取消应用。'))
+  committing.add(id)
+  try {
+    return await commitVisiblePreview(state, id)
+  } finally {
+    committing.delete(id)
+  }
+}
+
+async function commitVisiblePreview(state: State, id: string) {
   const preview = structuredClone(state.environment.currentPreview(id))
   const historyId = preview.sessionId ?? preview.snapshotId
   requireVersion(state.snapshot, preview.version)
@@ -212,9 +231,14 @@ async function commitPreview(state: State, id: string) {
   const visible = () => {
     const current = state.environment.currentPreview(id)
     if (
+      current.version !== preview.version ||
+      current.scope !== preview.scope ||
+      current.sessionId !== preview.sessionId ||
+      current.snapshotId !== preview.snapshotId ||
       current.previewRevision !== preview.previewRevision ||
       !equal(current.layout, preview.layout) ||
-      !equal(current.websites, preview.websites)
+      !equal(current.websites, preview.websites) ||
+      !equal(current.icons.map(objectIdentity), preview.icons.map(objectIdentity))
     )
       throw new Error(message('布局或图标已变更，请重新获取图标并预览。'))
     return current.layout
@@ -233,19 +257,29 @@ async function commitPreview(state: State, id: string) {
   }
   // Website creation is a separate L3 action, never implied by layout approval.
   const urls = preview.websites.map(site => normalizeWebsiteUrl(site.url))
+  const deadline = Date.now() + confirmationLifetime
   if (
     !urls.every(Boolean) ||
-    !window.confirm(
-      `${message('允许向两种模式共享的图标库添加以下网站？撤销布局不会删除网站。')}\n${urls.join('\n')}`
-    )
+    !(await confirmed(
+      `${message('允许向两种模式共享的图标库添加以下网站？撤销布局不会删除网站。')}\n${urls.join('\n')}`,
+      deadline
+    ))
   )
     throw new Error(message('已取消应用。'))
-  visible()
+  async function revalidate() {
+    const current = await readState(state.environment)
+    requireVersion(current.snapshot, state.snapshot.version)
+    if (!equal(current.layout, state.layout))
+      throw new Error(message('布局或图标已变更，请重新获取图标并预览。'))
+    visible()
+    if (Date.now() >= deadline) throw new Error(message('已取消应用。'))
+  }
   const created: string[] = []
   const replacements = new Map<string, string>()
   let icons = state.icons
   try {
     for (const addition of preview.websites) {
+      await revalidate()
       let icon = findWebsiteIcon(icons, addition.url)
       if (!icon) {
         const result = await createAiWebsiteIcon(addition)
