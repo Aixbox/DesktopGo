@@ -43,13 +43,25 @@ for (const scope of ['paged', 'scroll']) {
     let created = false
     let writes = 0
     mockIPC((command, args) => {
-      if (command === 'extract_website_icon')
-        return { url: args.url, title: 'Example', icon_base64: '' }
       if (command === 'create_icon_entry') {
+        assert.equal(args.aiManaged, true)
+        assert.equal(args.expectedVersion, 'a'.repeat(64))
         created = true
-        return { imported_count: 1 }
+        return {
+          imported_count: 1,
+          duplicate_count: 0,
+          managed_id: website.id,
+          managed_version: 'c'.repeat(64),
+          managed_library: 'b'.repeat(64),
+        }
       }
-      if (command === 'get_icons') return { changed: [...icons, website] }
+      if (command === 'get_icons')
+        return args.managedVersions.purpose === 'baseline'
+          ? { changed: [], managed_versions: { '': (created ? 'b' : 'a').repeat(64) } }
+          : {
+              changed: [{ id: website.id, target_path: website.target_path }],
+              managed_versions: { web: 'c'.repeat(64) },
+            }
       if (command === 'get_layout_payload') return db.get(args.key) ?? null
       if (command === 'set_layout_payload') {
         writes++

@@ -1,7 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
 import { applyAiGroupsToLayout, buildAiIconInputs, type AiGroup } from '../../lib/aiOrganize'
 import type { AiWebsiteAddition } from '@/lib/aiOrganizeSessions'
-import { loadVisibleIcons } from '../../lib/iconLibrary'
 import type { DesktopIcon, LaunchpadGridViewMode } from '../../types'
 import {
   buildPersistedLayout,
@@ -13,9 +11,15 @@ import { prepareOrganizedLayout } from './aiOrganizeLayout'
 import { adoptLayout, executeLayout, message } from './plans/legacy'
 import { equal } from './plans/layout'
 import { confirmed, confirmationLifetime } from './plans/confirmation'
-import { deriveWebsiteName, normalizeWebsiteUrl } from '../../lib/websiteIcon'
+import { normalizeWebsiteUrl } from '../../lib/websiteIcon'
 import type { PersistedLayout } from '../icon-grid/model'
-import { createAiWebsiteIcon, findWebsiteIcon } from './aiWebsiteIconService'
+import {
+  findWebsiteIcon,
+  normalizeAddition,
+  websiteBaseline,
+  websiteBatch,
+  websiteConflict,
+} from './aiWebsiteIconService'
 import { placeAiWebsiteIcon } from './aiWebsitePlacement'
 import { replacePreviewWebsiteKeys } from './previewWebsiteKeys'
 import { checkDraft } from './draftLayout'
@@ -162,14 +166,19 @@ function buildPreview(
   edited?: PersistedLayout
 ) {
   const icons = [...state.icons]
+  const unique = new Map<string, AiWebsiteAddition>()
+  for (const site of websites) {
+    const addition = normalizeAddition(site)
+    if (!unique.has(addition.url)) unique.set(addition.url, addition)
+  }
+  websites = [...unique.values()]
   const placements = websites.map(addition => {
-    const url = normalizeWebsiteUrl(addition.url)
-    if (!url) throw new Error(`网页地址无效：${addition.url}`)
+    const url = addition.url
     let icon = findWebsiteIcon(icons, url)
     if (!icon) {
       icon = {
         id: `preview-website-${icons.length}`,
-        name: addition.display_name.trim() || deriveWebsiteName(url),
+        name: addition.display_name,
         path: url,
         target_path: url,
         icon_base64: '',
@@ -256,10 +265,11 @@ async function commitVisiblePreview(state: State, id: string) {
     return { layout: preview.layout, planRef: ref }
   }
   // Website creation is a separate L3 action, never implied by layout approval.
-  const urls = preview.websites.map(site => normalizeWebsiteUrl(site.url))
+  const websites = preview.websites.map(normalizeAddition)
+  const urls = websites.map((site, index) => `${index + 1}. ${site.display_name} — ${site.url}`)
   const deadline = Date.now() + confirmationLifetime
+  const batch = websiteBatch(await websiteBaseline(), state.icons)
   if (
-    !urls.every(Boolean) ||
     !(await confirmed(
       `${message('允许向两种模式共享的图标库添加以下网站？撤销布局不会删除网站。')}\n${urls.join('\n')}`,
       deadline
@@ -267,6 +277,7 @@ async function commitVisiblePreview(state: State, id: string) {
   )
     throw new Error(message('已取消应用。'))
   async function revalidate() {
+    await batch.current()
     const current = await readState(state.environment)
     requireVersion(current.snapshot, state.snapshot.version)
     if (!equal(current.layout, state.layout))
@@ -274,29 +285,26 @@ async function commitVisiblePreview(state: State, id: string) {
     visible()
     if (Date.now() >= deadline) throw new Error(message('已取消应用。'))
   }
-  const created: string[] = []
   const replacements = new Map<string, string>()
-  let icons = state.icons
+  const icons = [...state.icons]
   try {
-    for (const addition of preview.websites) {
+    for (const [index, addition] of websites.entries()) {
+      const temporary = findWebsiteIcon(preview.icons, addition.url)
+      if (!temporary) throw websiteConflict()
       await revalidate()
       let icon = findWebsiteIcon(icons, addition.url)
       if (!icon) {
-        const result = await createAiWebsiteIcon(addition)
-        icons = await loadVisibleIcons(48)
-        icon = findWebsiteIcon(icons, result.url)
-        if (!icon) throw new Error('网页图标创建失败。')
-        if (result.imported_count > 0) created.push(icon.id)
+        icon = await batch.create(addition, index + 1)
+        icons.push(icon)
       }
-      const temporary = findWebsiteIcon(preview.icons, addition.url)
-      if (!temporary) throw new Error('网页图标创建失败。')
       if (temporary.id !== icon.id) replacements.set(temporary.id, icon.id)
     }
-    requireVersion((await readState(state.environment)).snapshot, state.snapshot.version)
+    await revalidate()
     const layout = replacePreviewWebsiteKeys(visible(), replacements)
     // The icon store refresh happens after commit. Include only the newly resolved
     // website handles; no URLs are copied into the durable plan journal.
     const snapshot = async () => {
+      await batch.current()
       const live = (await readState(state.environment)).snapshot
       const added = icons.filter(
         icon =>
@@ -313,10 +321,7 @@ async function commitVisiblePreview(state: State, id: string) {
     )
     return { layout, planRef: ref }
   } catch (error) {
-    // Never delete icons after an ambiguous acknowledgement if another writer
-    // has committed a layout that might reference them.
-    if (created.length && equal(await readLayoutStrict(preview.scope), state.layout))
-      await invoke('delete_icons', { targets: created.map(id => ({ id })) })
+    await batch.rollback()
     throw error
   }
 }

@@ -36,7 +36,9 @@ async function setup(t) {
   }
   const session = { launchpadGridViewMode: 'paged', icons, customNames: {} }
   const prompts = []
-  let active, dialog
+  let active,
+    dialog,
+    created = false
   globalThis.window = {
     crypto: globalThis.crypto,
     confirm: message => invoke('plugin:dialog|confirm', { message }),
@@ -54,15 +56,28 @@ async function setup(t) {
       return dialog.answer.promise
     }
     if (command === 'get_layout_payload') return db.get(args.key) ?? null
+    if (command === 'get_icons')
+      return args.managedVersions.purpose === 'baseline'
+        ? { changed: [], managed_versions: { '': (created ? 'b' : 'a').repeat(64) } }
+        : {
+            changed: [{ id: site.id, target_path: site.target_path }],
+            managed_versions: { [site.id]: 'c'.repeat(64) },
+          }
     calls.push(command)
     if (command === 'set_layout_payload') {
       assert.equal(args.expectedRevision, JSON.parse(db.get(args.key) ?? '{}').revision ?? 0)
       return void db.set(args.key, args.payload)
     }
-    if (command === 'extract_website_icon')
-      return { url: args.url, title: 'Example', icon_base64: '' }
-    if (command === 'create_icon_entry') return { imported_count: 1 }
-    if (command === 'get_icons') return { changed: [...icons, site] }
+    if (command === 'create_icon_entry') {
+      created = true
+      return {
+        imported_count: 1,
+        duplicate_count: 0,
+        managed_id: site.id,
+        managed_library: 'b'.repeat(64),
+        managed_version: 'c'.repeat(64),
+      }
+    }
     throw new Error(command)
   })
   const env = {
@@ -285,6 +300,6 @@ test('website L3 approval checks original preview, scope, baseline and duplicate
   approved.resolve(true)
   assert.equal((await approved.result).ok, true)
   assert.equal(calls.filter(c => c === 'create_icon_entry').length, 1)
-  assert.equal(calls.filter(c => c === 'extract_website_icon').length, 1)
+  assert.equal(calls.filter(c => c === 'extract_website_icon').length, 0)
   await assert.rejects(commit(), /变更/)
 })
